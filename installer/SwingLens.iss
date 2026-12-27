@@ -20,7 +20,7 @@ Source: "stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs igno
 Name: "{userstartup}\SwingLens Runner"; Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"""; WorkingDir: "{app}"
 Name: "{userprograms}\SwingLens Runner"; Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --settings"; WorkingDir: "{app}"
 [Run]
-Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --resume"; Flags: nowait runhidden
+Filename: "{app}\python.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --resume"; WorkingDir: "{app}"; Flags: nowait runhidden
 Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --settings"; Description: "Open SwingLens Runner settings"; Flags: postinstall nowait skipifsilent
 [UninstallRun]
 Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --stop"; Flags: waituntilterminated skipifdoesntexist
@@ -43,6 +43,11 @@ begin
     if not Exec(ExpandConstant('{app}\pythonw.exe'), '-I -B "' + ExpandConstant('{app}\bootstrap.py') + '" --stop', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
       Result := 'Unable to stop existing SwingLens Runner. Close its settings and retry.';
+      exit;
+    end;
+    if ResultCode <> 0 then
+    begin
+      Result := 'Existing SwingLens Runner stop command failed.';
       exit;
     end;
     LockFile := ExpandConstant('{localappdata}\SwingLens\State\launcher.lock');
