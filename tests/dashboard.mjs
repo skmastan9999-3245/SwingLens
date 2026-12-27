@@ -89,6 +89,10 @@ try{
   await button('Run backtest').click()
   await button('Use tested strategy').waitFor()
   assert.equal(histories,count)
+  await button('Runner Management').click()
+  const download=page.getByRole('link',{name:'Download Windows installer ↓'})
+  await download.waitFor()
+  assert.equal(await download.getAttribute('href'),'https://github.com/skmastan9999-3245/SwingLens/releases/latest/download/SwingLensSetup.exe')
   assert.deepEqual(errors,[])
   console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
 }catch(error){

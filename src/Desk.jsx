@@ -119,19 +119,20 @@ export function RunnerPanel({uid,engine,fresh,stamp}){
       {msg&&<p role="status">{msg}</p>}
     </div>
     <div className="box soft">
-      <h3>Windows x64 · Private releases</h3>
-      <p>The installer appears in GitHub Releases after the Windows tests and signing step pass. An empty release list means there is no published installer.</p>
+      <small>WINDOWS X64 · PRIVATE RELEASES</small>
+      <h3>{pc?'Automatic worker updates':'Install the runner once'}</h3>
+      <p>{pc?'This PC checks for signed worker updates at startup and every six hours. Use Check for updates at any time.':'Install on the Windows PC that holds your existing V7 FYERS data and V8.2 cloud credential. Sign in to GitHub in this browser to access the private release.'}</p>
       <div className="bar">
-        <a className="action" href={repo+'/releases'} target="_blank" rel="noreferrer">View published versions ↗</a>
-        <a className="outline" href={repo+'/releases/latest/download/SwingLensSetup.exe'} target="_blank" rel="noreferrer">Latest installer ↗</a>
+        <a className="action" href={repo+'/releases/latest/download/SwingLensSetup.exe'} target="_blank" rel="noreferrer">Download Windows installer ↓</a>
+        <a className="outline" href={repo+'/releases/latest'} target="_blank" rel="noreferrer">Version &amp; SHA-256 ↗</a>
       </div>
-      <p>Sign in to GitHub with access to this private project. The installer link works once the first release is published. Check the release notes before installing.</p>
-      <p>Install once on the V7 PC. In SwingLens Runner settings, save the read-only GitHub token and choose Open dashboard. The runner checks for signed releases at startup and every six hours.</p>
-      <details><summary>Release setup for the repository owner</summary>
-        <p>Only for first-time publishing. If you already have a signing key, keep it. Changing it invalidates future updates for installed copies.</p>
-        <p>Generate and back up a private key, save it in <a href={repo+'/settings/secrets/actions/new'} target="_blank" rel="noreferrer">GitHub Actions secrets</a> as <b>SWINGLENS_RELEASE_SEED_B64</b>, then start the <a href={repo+'/actions/workflows/runner.yml'} target="_blank" rel="noreferrer">Windows runner workflow</a> on main.</p>
-        <p><a href="/release-setup.html" target="_blank" rel="noreferrer">Open first-time signing setup ↗</a></p>
-        <a href={repo+'/blob/main/installer/README.md'} target="_blank" rel="noreferrer">Signing and installation guide ↗</a>
+      <details open={!pc}>
+        <summary>Pair this Windows PC</summary>
+        <p>1. Stop the old scanner. Install SwingLensSetup.exe and open SwingLens Runner from Start. Keep your existing data folder.</p>
+        <p>2. Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained GitHub token ↗</a> for the SwingLens repository only. Give it read-only access to Contents. Paste it into the Windows settings window and choose <b>Save, start and check</b>.</p>
+        <p>3. Choose <b>Open dashboard and pair this browser</b>. Allow local network access when prompted. Signing out clears this browser’s pairing.</p>
+        <p>4. Go to <b>Backtest → Paired PC · all cached stocks</b> to use the local history. The PC scanner needs its own valid FYERS login. Browser backtests work separately.</p>
+        <a href={repo+'/blob/main/installer/README.md'} target="_blank" rel="noreferrer">Installation and recovery guide ↗</a>
       </details>
     </div>
   </div>
@@ -265,7 +266,7 @@ export function Research({uid,tab,db,watch,onTab}){
       P('Calculating portfolio returns…')
       const output=await portfolio.finish()
       signal.throwIfAborted()
-      const report={id:saved?saved.id:Date.now(),source:request.source,settings,symbols:request.symbols,from:first,to:last,total,skipped,output}
+      const report={id:saved?saved.id:crypto.randomUUID(),source:request.source,settings,symbols:request.symbols,from:first,to:last,total,skipped,output}
       if(!saved){
         await storage(uid,'report',report)
         R(report)
