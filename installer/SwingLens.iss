@@ -20,6 +20,39 @@ Source: "stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs igno
 Name: "{userstartup}\SwingLens Runner"; Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"""; WorkingDir: "{app}"
 Name: "{userprograms}\SwingLens Runner"; Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --settings"; WorkingDir: "{app}"
 [Run]
+Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --resume"; Flags: nowait runhidden
 Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --settings"; Description: "Open SwingLens Runner settings"; Flags: postinstall nowait skipifsilent
 [UninstallRun]
 Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --stop"; Flags: waituntilterminated skipifdoesntexist
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  I: Integer;
+  LockFile: String;
+  F: Integer;
+begin
+  Result := '';
+  if FileExists(ExpandConstant('{app}\pythonw.exe')) then
+  begin
+    if not Exec(ExpandConstant('{app}\pythonw.exe'), '-I -B "' + ExpandConstant('{app}\bootstrap.py') + '" --stop', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    begin
+      Result := 'Unable to stop existing SwingLens Runner. Close its settings and retry.';
+      exit;
+    end;
+    LockFile := ExpandConstant('{localappdata}\SwingLens\State\launcher.lock');
+    for I := 1 to 60 do
+    begin
+      if not FileExists(LockFile) then exit;
+      F := FileOpen(LockFile, fmOpenReadWrite or fmShareExclusive);
+      if F >= 0 then
+      begin
+        FileClose(F);
+        exit;
+      end;
+      Sleep(1000);
+    end;
+    Result := 'Existing SwingLens Runner has not stopped. Close its settings and retry.';
+  end;
+end;
