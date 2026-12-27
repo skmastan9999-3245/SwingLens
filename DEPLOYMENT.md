@@ -1,0 +1,2 @@
+# V8 cloud foundation
+Vercel Vite preset, root ./, default build settings. No market data or credentials included. Existing V7 remains independent. Next: authenticated Supabase schema, local scanner migration, heartbeat, licensed data sync, signed updater with rollback. Never commit secrets.
