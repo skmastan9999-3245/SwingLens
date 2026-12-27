@@ -24,7 +24,16 @@ public final class Runner {
    if(trades.size()!=1 || !trades.getFirst().reason().equals("stop") || trades.getFirst().entry()!=165 || trades.getFirst().netReturn()>=-0.05) throw new IllegalStateException("Backtest execution fixture failed");
    var plans=StrategySignals.evaluate("NSE:TEST-EQ",bars);
    if(plans.stream().noneMatch(p->p.strategy().equals("Momentum breakout")&&p.trigger()>p.stop()&&p.target()>p.trigger()&&p.relativeVolume()==3.0)) throw new IllegalStateException("Trade plan fixture failed");
-   System.out.println("Java runtime, scanner, trade plans and backtest self-test passed"); return;
+   var temp=java.nio.file.Files.createTempDirectory("swinglens-cache-test");
+   var db=temp.resolve("candles.db");
+   try{
+    var cache=new CandleCache(db);
+    cache.initialize();
+    cache.write("NSE:TEST-EQ",bars);
+    cache.write("NSE:TEST-EQ",bars);
+    if(!cache.read("NSE:TEST-EQ").equals(bars)||!cache.read("NSE:OTHER-EQ").isEmpty())throw new IllegalStateException("SQLite round-trip or upsert failed");
+   }finally{java.nio.file.Files.deleteIfExists(db);java.nio.file.Files.deleteIfExists(temp);}
+   System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
   if(args.length==3 && args[0].equals("--scan-cache")){
    var cache=new CandleCache(java.nio.file.Path.of(args[1]));
