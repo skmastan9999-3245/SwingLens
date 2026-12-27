@@ -1,2 +1,2 @@
-# V8 cloud foundation
-Vercel Vite preset, root ./, default build settings. No market data or credentials included. Existing V7 remains independent. Next: authenticated Supabase schema, local scanner migration, heartbeat, licensed data sync, signed updater with rollback. Never commit secrets.
+# V8.1
+Vercel Vite preset. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in Production. Apply the previously supplied nine-table RLS schema and approve the user in app_users. Never put secret/service role keys in VITE variables. Login, membership and read-only data views use Supabase JS. Heartbeat is stale after 120 seconds. Local engine, updater, watchlist editing, backtest and fundamentals are pending. Verify login, refresh, logout, unauthorized access and database reads after deploy.
