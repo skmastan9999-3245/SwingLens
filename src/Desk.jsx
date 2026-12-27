@@ -1,0 +1,279 @@
+import React,{useState,useEffect,useRef} from 'react'
+import {broker,local,prices,storage,symbolsOf} from './market.js'
+import {clean,config,defaults,closedDay,shift} from './research.js'
+
+const fmt=(n,d=2)=>n==null?'—':n.toLocaleString('en-IN',{maximumFractionDigits:d,minimumFractionDigits:d})
+const cash=n=>n==null?'—':'₹'+fmt(n)
+const pct=n=>n==null?'—':fmt(n*100)+'%'
+const repo='https://github.com/skmastan9999-3245/SwingLens'
+const callback='https://swinglens-two.vercel.app/api/fyers'
+const fields=[
+ ['lookback','Breakout days'],['volume','Volume multiple'],['stop','Stop · ATR'],['reward','Target · R'],
+ ['hold','Max sessions'],['capital','Capital (₹)'],['risk','Risk per trade (%)'],['costs','Costs per side (bps)']
+]
+const title=s=>s.replace(/^NSE:/,'').replace(/-EQ$/,'')
+const Pair=({name,value})=><div className="pair"><small>{name}</small><strong>{value??'—'}</strong></div>
+export function useBroker(db,uid){
+  const [state,set]=useState({label:'Checking'})
+  const [retry,refresh]=useState(0)
+  useEffect(()=>{
+    if(!uid)return
+    let active=true,timer
+    set({label:'Checking'})
+    async function check(){
+      try{
+        const data=await broker(db,'status')
+        if(active)set({...data,label:data.connected?'Connected':data.expired?'Login expired':'Connect'})
+      }catch(e){if(active)set({label:'Recheck',error:e.message})}
+      if(active)timer=setTimeout(check,300000)
+    }
+    check()
+    return ()=>{active=false;clearTimeout(timer)}
+  },[uid,retry])
+  return {...state,check:()=>refresh(x=>x+1)}
+}
+
+export function BrokerPanel({db,state,fresh,engine}){
+  const [busy,wait]=useState(false)
+  const [error,fail]=useState(new URLSearchParams(location.search).get('broker')==='failed'?'Authorization failed or timed out. Check your registered callback and try again.':'')
+  async function connect(event){
+    event.preventDefault()
+    const form=event.currentTarget
+    wait(true);fail('')
+    try{
+      const app=form.elements.app.value.trim()
+      const raw=new TextEncoder().encode(app+':'+form.elements.secret.value.trim())
+      form.elements.secret.value=''
+      const bytes=await crypto.subtle.digest('SHA-256',raw)
+      raw.fill(0)
+      const hash=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('')
+      const {url}=await broker(db,'connect',{app,hash})
+      if(new URL(url).origin!=='https://api-t1.fyers.in')throw Error('Authorization unavailable.')
+      location.assign(url)
+    }catch(e){fail(e.message);wait(false)}
+  }
+  return <div className="two">
+    <div className="box">
+      <small>MARKET DATA · THIS BROWSER</small>
+      <h2>FYERS {state.connected?'connected':'authorization'}</h2>
+      {state.connected?<><p>Last verified {new Date(state.verifiedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST. Refreshing this page rechecks the session.</p>
+        <button className="outline" onClick={async()=>{try{await broker(db,'disconnect');state.check()}catch(e){fail(e.message)}}}>Disconnect this browser</button></>:
+        <form className="stack" onSubmit={connect}>
+          <label>App ID<input required name="app" autoComplete="off" placeholder="Your FYERS App ID including -100"/></label>
+          <label>App secret<input required name="secret" type="password" autoComplete="off" placeholder="Used for this authorization"/></label>
+          <button disabled={busy} className="primary">{busy?'Opening FYERS…':'Connect FYERS ↗'}</button>
+        </form>}
+      <button onClick={state.check}>Check connection</button>
+      {(error||state.error)&&<p role="alert">{error||state.error}</p>}
+    </div>
+    <div className="box soft">
+      <h3>One-time app setup</h3>
+      <p>Register this exact redirect URI in your <a target="_blank" rel="noreferrer" href="https://myapi.fyers.in/dashboard/">FYERS app</a>.</p>
+      <code>{callback}</code><button className="outline" onClick={e=>{const b=e.currentTarget;navigator.clipboard.writeText(callback).then(()=>b.textContent='Copied').catch(()=>b.textContent='Select the URL to copy')}}>Copy URI</button>
+      <p>Complete login and 2FA at FYERS. The app secret is hashed locally. SwingLens exchanges the authorization code on its server and keeps the broker session in a secure HTTP-only cookie. Reconnect after daily expiry.</p>
+      <p><b>Windows scanner</b> · {fresh?(engine?.fyers_connected?'FYERS verified on PC':'PC broker login required'):'No recent heartbeat'}. It uses the PC’s separate saved credentials. Browser access works independently.</p>
+    </div>
+  </div>
+}
+export function RunnerPanel({uid,engine,fresh,stamp}){
+  const [pc,set]=useState(),[msg,say]=useState('')
+  const paired=!!localStorage.getItem('runner:'+uid)
+  useEffect(()=>{
+    if(!paired)return
+    let live=true
+    const read=()=>local(uid,'status').then(x=>live&&set(x)).catch(()=>live&&set(null))
+    read();const id=setInterval(read,15000)
+    return ()=>{live=false;clearInterval(id)}
+  },[paired,uid])
+  async function send(action){
+    try{await local(uid,action);say('Request received on this PC. Status refreshes automatically.')}
+    catch(e){say(e.message)}
+  }
+  return <div className="two">
+    <div className="box">
+      <small>WINDOWS · {pc?'PAIRED HERE':fresh?'CLOUD HEARTBEAT':'OFFLINE OR STALE'}</small><h2>Managed runner</h2>
+      <div className="facts">
+        <Pair name="Version" value={pc?.version||engine?.engine_version}/>
+        <Pair name="Scanner" value={pc?.paused?'Paused':fresh?engine?.scanner_running?'Scanning':'Idle':'Unknown'}/>
+        <Pair name="Last scan coverage" value={engine?fmt(engine.scanned_symbols,0)+' / '+fmt(engine.total_symbols,0):null}/>
+        <Pair name="Cached symbols" value={pc?.symbols}/>
+        <Pair name="Candles" value={pc?fmt(pc.candles,0):null}/>
+        <Pair name="History retries" value={pc?.retry}/>
+      </div>
+      <p>Last heartbeat · {stamp(engine?.last_heartbeat)} IST</p>
+      {engine?.error_message&&<p role="alert">{engine.error_message}</p>}
+      {pc&&<><p>{pc.message}</p><div className="bar">
+        <button className="outline" onClick={()=>send(pc.paused?'resume':'pause')}>{pc.paused?'Resume':'Pause'} scanner</button>
+        <button className="outline" onClick={()=>send('check')}>Check for updates</button>
+      </div></>}
+      {paired&&pc===null&&<p>This browser can’t reach the PC. Open the paired dashboard on the runner PC and allow local network access.</p>}
+      {msg&&<p role="status">{msg}</p>}
+    </div>
+    <div className="box soft">
+      <h3>Windows x64 · Private releases</h3>
+      <p>The installer appears in GitHub Releases after the Windows tests and signing step pass. An empty release list means there is no published installer.</p>
+      <a className="action" href={repo+'/releases'} target="_blank" rel="noreferrer">View runner releases ↗</a>
+      <p>Install once on the V7 PC. In SwingLens Runner settings, save the read-only GitHub token and choose Open dashboard. The runner checks for signed releases at startup and every six hours.</p>
+      <details><summary>Release setup for the repository owner</summary>
+        <p>Only for first-time publishing. If you already have a signing key, keep it. Changing it invalidates future updates for installed copies.</p>
+        <a href={repo+'/blob/main/installer/README.md'} target="_blank" rel="noreferrer">Signing and installation guide ↗</a>
+      </details>
+    </div>
+  </div>
+}
+
+function Chart({curve,base}){
+  const values=[base,...curve.map(r=>r.equity)]
+  const max=Math.max(...values),min=Math.min(...values),span=max-min||1
+  const y=n=>max===min?70:12+118*(max-n)/span
+  const line=values.map((v,i)=>[i*760/(values.length-1),y(v)].join(',')).join(' ')
+  return <div className="chart">
+    <div className="spread"><b>Portfolio value</b><span>{cash(min)} – {cash(max)}</span></div>
+    <svg viewBox="0 0 760 142" role="img" aria-label="Portfolio equity across the test period" preserveAspectRatio="none">
+      {[12,51,90,130].map(v=><path key={v} d={'M0 '+v+'h760'} stroke="#e7edf2"/>)}
+      <path d={'M0 '+y(base)+'h760'} stroke="#8d9bb0" strokeDasharray="5 4"/>
+      <polyline fill="none" stroke={values.at(-1)>=base?'#007a63':'#ba3a30'} strokeWidth="2.5" points={line}/>
+    </svg>
+    <div className="spread"><span>{curve[0].date}</span><span>{curve.at(-1).date}</span></div>
+  </div>
+}
+function Results({run,activate,selected}){
+  const {output:o,settings:p}=run
+  const [filter,F]=useState('')
+  const trades=o.trades.filter(t=>t.symbol.includes(filter.toUpperCase()))
+  return <>
+    <div className="spread wrap"><h2>Backtest results</h2>
+      <button className="action" disabled={!o.trades.length||selected} onClick={()=>activate(run)}>{selected?'Active on this browser':'Use tested strategy'}</button></div>
+    <p>{run.source} · {o.start} to {o.end} · {o.eligible} eligible of {run.total} requested · {p.lookback} days · {p.volume}× volume · {p.stop} ATR · {p.reward}R · {p.hold} sessions · {cash(p.capital)} · {p.risk}% risk · {p.costs} bps per side</p>
+    <div className="facts wide">
+      <Pair name="Ending value" value={cash(o.equity)}/><Pair name="Net return" value={pct(o.net)}/>
+      <Pair name="Max drawdown" value={pct(o.dd)}/><Pair name="CAGR" value={pct(o.cagr)}/>
+      <Pair name="Completed trades" value={o.trades.length}/><Pair name="Win rate" value={pct(o.winRate)}/>
+      <Pair name="Profit factor" value={o.profitFactor===null?'—':fmt(o.profitFactor)}/><Pair name="Skipped for capital" value={o.skipped}/>
+    </div>
+    <Chart curve={o.curve} base={p.capital}/>
+    {o.open>0&&<p role="alert">{o.open} open positions lack a final price. Equity uses their last close less costs.</p>}
+    {run.skipped?.length>0&&<p>Missing prices · {run.skipped.join(', ')}</p>}
+    <details open><summary>Trade history · {trades.length}</summary>
+      <input aria-label="Filter trades by symbol" placeholder="Filter by symbol" value={filter} onChange={e=>F(e.target.value)}/>
+      <div className="scroll"><table><thead><tr>{['Symbol','Signal','Buy date','Entry','SL','Target','Qty','Exit date','Exit','Reason','Net P&L'].map(k=><th key={k}>{k}</th>)}</tr></thead>
+        <tbody>{trades.map(t=><tr key={t.symbol+t.opened}><td>{title(t.symbol)}</td><td>{t.signal}</td><td>{t.opened}</td><td>{cash(t.entry)}</td><td>{cash(t.sl)}</td><td>{cash(t.target)}</td><td>{t.qty}</td><td>{t.closed}</td><td>{cash(t.exit)}</td><td>{t.reason}</td><td>{cash(t.pnl)}</td></tr>)}</tbody></table></div>
+      {!trades.length&&<p>No completed trades for this selection.</p>}
+    </details>
+    <p className="note">Hypothetical results. Coverage varies by listing date. Current symbols can introduce survivorship bias. Splits, dividends, historical membership, liquidity at execution and exact taxes are unverified. Test a separate period before choosing settings.</p>
+  </>
+}
+
+function Scan({tab,active,run}){
+  const growth=tab==='Multibagger research'
+  const shown=growth?run:active
+  if(!shown)return <p>{growth?'Run a backtest with at least 253 daily candles to screen your symbols.':'Run a backtest and choose Use tested strategy to display buy plans here.'}</p>
+  const output=shown.output
+  const rows=growth?output.leaders:output.latest
+  const stale=output.end!==closedDay()
+  return <>
+    <h3>{growth?'Long-term momentum shortlist':'Active strategy · Buy plans'}</h3>
+    <p>{growth?'At least 40% over 252 sessions and 15% over 126, within 15% of the annual high, bullish EMA trend and ₹5 crore average turnover. Price-based leads for further research. No forecast of doubling.':
+      'Next-session buy limit at the signal close. Skip an opening at or below the stop. Orders expire after one session.'}</p>
+    <p className={stale?'warn':'note'}>{stale?'Historical snapshot only · ':''}{output.end} · {output.eligible} eligible symbols · {growth?'Last completed study':shown.settings.lookback+'-day breakout / '+shown.settings.reward+'R'}</p>
+    <div className="scroll"><table><thead><tr>{(growth?['Symbol','Close','12 months','6 months','From high','Avg turnover (Cr)']:['Symbol','Entry','Stop-loss','Target','Risk/share','Volume']).map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>
+      {rows.map(q=><tr key={q.symbol}><td><b>{title(q.symbol)}</b></td>{(growth?[cash(q.close),pct(q.year),pct(q.half),pct(q.off),fmt(q.turnover/1e7)]:
+        [cash(q.entry),cash(q.sl),cash(q.target),cash(q.entry-q.sl),fmt(q.rv)+'×']).map((v,i)=><td key={i}>{v}</td>)}</tr>)}
+    </tbody></table></div>
+    {!rows.length&&<p>No matches on this date in the tested universe.</p>}
+  </>
+}
+
+export function Research({uid,tab,db,watch,onTab}){
+  const [params,set]=useState(defaults),[symbols,choose]=useState('RELIANCE, CDSL, BEL')
+  const [from,A]=useState(shift(closedDay(),-730)),[to,B]=useState(closedDay())
+  const [source,S]=useState('FYERS'),[progress,P]=useState(''),[error,E]=useState('')
+  const [run,R]=useState(),[active,U]=useState(),[loaded,L]=useState(false)
+  const task=useRef(null)
+  useEffect(()=>{
+    let live=true
+    Promise.all(['report','active'].map(k=>storage(uid,k))).then(([r,a])=>{
+      if(!live)return
+      R(r);U(a);L(true)
+      if(r){set(r.settings);A(r.from);B(r.to);choose(r.symbols);S(r.source)}
+    }).catch(e=>E(e.message))
+    return ()=>{live=false;task.current?.abort()}
+  },[uid])
+  async function test(event){
+    event.preventDefault()
+    if(task.current)return
+    const ctrl=new AbortController()
+    task.current=ctrl
+    const signal=ctrl.signal
+    let worker
+    try{
+      E('');P('Loading saved prices…')
+      const settings=config(params)
+      if(!from||!to||from>=to||to>closedDay())throw Error('Select a past period ending on a completed session.')
+      let series={},skipped=[],total=0
+      if(source==='Runner'){
+        let page=0
+        do{
+          signal.throwIfAborted()
+          const response=await local(uid,'history',{page,from:shift(from,-340),to})
+          total=response.total
+          for(const [s,bars] of Object.entries(response.data))series[s]=clean(bars,shift(from,-340),to)
+          page+=response.count
+          P('Reading PC cache · '+page+' / '+total)
+          if(page>=total||!response.count)break
+        }while(true)
+      }else{
+        const names=symbolsOf(symbols)
+        total=names.length
+        const pricesData=await prices(db,uid,names,from,to,P,signal)
+        series=pricesData.series;skipped=pricesData.skipped
+      }
+      signal.throwIfAborted()
+      P('Testing entries, exits and position sizes…')
+      worker=new Worker(new URL('./simulation.worker.js',import.meta.url),{type:'module'})
+      const output=await new Promise((resolve,reject)=>{
+        signal.addEventListener('abort',()=>reject(new Error('Cancelled')),{once:true})
+        worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.value)
+        worker.onerror=()=>reject(Error('Calculation failed. Check the browser memory and try a smaller universe.'))
+        worker.postMessage([series,settings,from,to])
+      })
+      const report={id:Date.now(),source,settings,symbols,from,to,total,skipped,output}
+      await storage(uid,'report',report)
+      R(report)
+      if(active&&JSON.stringify(active.settings)===JSON.stringify(settings)&&active.symbols===symbols&&active.source===source&&to===closedDay()){
+        await storage(uid,'active',report);U(report)
+      }
+    }catch(e){E(signal.aborted?'Stopped. Downloaded prices have been saved.':e.message)}
+    finally{worker?.terminate();task.current=null;P('')}
+  }
+  async function activate(report){
+    try{await storage(uid,'active',report);U(report);onTab('Breakout scanner')}catch(e){E(e.message)}
+  }
+  return <>
+    {['Breakout scanner','Multibagger research'].includes(tab)&&<section className="panel desk"><Scan tab={tab} active={active} run={run}/><button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
+    <section hidden={tab!=='Backtest'} className="panel desk">
+      <div className="spread wrap"><h2>Daily momentum breakout</h2><small>LONG ONLY · NSE</small></div>
+      <p>Close above the prior resistance high, rising trend alignment (close &gt; EMA 50 &gt; EMA 200), stronger volume and at least ₹5 crore average daily turnover. Stops use a 14-session ATR with a 10% distance cap.</p>
+      <form onSubmit={test}>
+        <fieldset disabled={!!progress}>
+          <div className="formgrid">
+            <label>Data source<select value={source} onChange={e=>S(e.target.value)}><option value="FYERS">FYERS + browser cache</option><option value="Runner">Paired PC · all cached stocks</option></select></label>
+            <label>From<input type="date" required min={source==='FYERS'?shift(closedDay(),-1824):undefined} value={from} onChange={e=>A(e.target.value)}/></label>
+            <label>Through<input type="date" max={closedDay()} required value={to} onChange={e=>B(e.target.value)}/></label>
+          </div>
+          {source==='FYERS'&&<div className="bar"><label className="grow">Symbols<input value={symbols} required onChange={e=>choose(e.target.value)}/></label>
+            {!!watch?.length&&<button type="button" className="outline" onClick={()=>choose(watch.map(w=>w.symbol).join(', '))}>Use watchlist</button>}</div>}
+          <div className="formgrid rules">{fields.map(([k,label])=><label key={k}>{label}<input required type="number" step="any" min="0" value={params[k]} onChange={e=>set({...params,[k]:e.target.value===''?'':Number(e.target.value)})}/></label>)}</div>
+          <details><summary>Execution and risk assumptions</summary>
+            <p>Buy limit at the completed signal close, valid next session only. Skip gaps below the stop. A stop takes priority on ambiguous days, including gaps through the stop. No same-day target on a late fill unless the close confirms it. Mark holdings daily, charge costs on both sides and liquidate at the period end where a price exists. Rank by relative volume, up to five positions and 20% of portfolio per position. Risk is a sizing input. Gaps can exceed it.</p>
+            <p>Daily FYERS data is cached on this browser. The first 200 bars are needed for trend confirmation. An additional 340 calendar days are requested where available. Use the paired runner to test the PC cache without further FYERS calls.</p>
+          </details>
+          <button className="action" disabled={!loaded}>Run backtest</button>
+        </fieldset>
+        {progress&&<div role="status" data-working="true">{progress} <button type="button" onClick={()=>task.current?.abort()}>Cancel</button></div>}
+        {error&&<p role="alert">{error}</p>}
+      </form>
+      {run&&<Results run={run} activate={activate} selected={active?.id===run.id}/>}
+    </section>
+  </>
+}
