@@ -26,6 +26,36 @@ def indicators(d):
     d["breakout"]=(d.close>d.high20)&(d.relvol>=1.5)&(d.close>d.ema20)&(d.ema20>d.ema50)
     return d
 
+def sync_history(api,symbols,limit=20):
+    """Refresh a bounded batch; persist completed requests across restarts."""
+    today=datetime.now(IST).date()
+    end=today-timedelta(days=1)
+    start=end-timedelta(days=400)
+    path=ROOT/"fyers_history.sqlite3"
+    with sqlite3.connect(path,timeout=20) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS v82_history_sync(symbol TEXT PRIMARY KEY, checked TEXT NOT NULL)")
+        checked=dict(db.execute("SELECT symbol,checked FROM v82_history_sync"))
+        pending=[s for s in symbols if checked.get(s)!=today.isoformat()]
+        for symbol in pending[:limit]:
+            time.sleep(3)
+            response=api.history({"symbol":symbol,"resolution":"D","date_format":"1","range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"})
+            if response.get("s")!="ok":
+                print("History request unsuccessful:",symbol)
+                break
+            rows=[]
+            for candle in response.get("candles",[]):
+                if len(candle)!=6: continue
+                ts,o,h,l,c,v=candle
+                day=datetime.fromtimestamp(ts,IST).date()
+                if day>=today or any(number(x) is None for x in (o,h,l,c,v)): continue
+                if min(o,h,l,c)<=0 or v<0 or h<max(o,c,l) or l>min(o,c,h): continue
+                rows.append((symbol,day.isoformat(),o,h,l,c,v))
+            if rows:
+                db.executemany("INSERT OR REPLACE INTO candles(symbol,date,open,high,low,close,volume) VALUES(?,?,?,?,?,?,?)",rows)
+                db.execute("INSERT OR REPLACE INTO v82_history_sync VALUES(?,?)",(symbol,today.isoformat()))
+                db.commit()
+        print("History checked today:",db.execute("SELECT COUNT(*) FROM v82_history_sync WHERE checked=?",(today.isoformat(),)).fetchone()[0],"/",len(symbols))
+
 def main():
     import sys
     sys.path.insert(0,str(ROOT))
@@ -77,7 +107,9 @@ def main():
                 heartbeat(True,False,error_message=None)
                 now=datetime.now(IST)
                 if now.weekday()>=5 or not (9,15)<=(now.hour,now.minute)<(15,30):
-                    print("Outside weekday market window; heartbeat only")
+                    print("Outside weekday market window; bounded history synchronization")
+                    sync_history(api,symbols,limit=10)
+                    heartbeat(True,False,error_message=None)
                     time.sleep(60); continue
                 done=0
                 for i in range(0,len(symbols),50):
@@ -95,6 +127,8 @@ def main():
                     publish_signals(rows)
                     heartbeat(True,True,done,error_message=None)
                 heartbeat(True,False,done,last_scan_at=stamp(),error_message=None)
+                sync_history(api,symbols,limit=10)
+                heartbeat(True,False,done)
                 print("Quotes synchronized:",done)
                 # Keep heartbeat fresh during cooldown. No streaming subscriptions.
                 for _ in range(6):
