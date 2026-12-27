@@ -35,6 +35,8 @@ jobs:
       - name: Verify setup was compiled
         run: |
           if (!(Test-Path installer/Output/SwingLensSetup.exe)) { throw 'Installer missing' }
+      - name: End-to-end installer lifecycle (isolated Windows VM)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installer/e2e.ps1
       - name: Preserve tested runtime without the temporary signing identity
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
