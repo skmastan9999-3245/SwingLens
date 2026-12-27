@@ -26,6 +26,30 @@ def indicators(d):
     d["breakout"]=(d.close>d.high20)&(d.relvol>=1.5)&(d.close>d.ema20)&(d.ema20>d.ema50)
     return d
 
+class RateLimitedAPI:
+    """Conservative local budget, shared across engine restarts; not broker quota discovery."""
+    def __init__(self, api):
+        self.api=api
+    def call(self, method, payload):
+        with sqlite3.connect(ROOT/"v82_budget.sqlite3",timeout=30) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS requests(ts REAL)")
+            db.execute("BEGIN IMMEDIATE")
+            now=time.time()
+            db.execute("DELETE FROM requests WHERE ts<?",(now-86400,))
+            count,last=db.execute("SELECT COUNT(*),MAX(ts) FROM requests").fetchone()
+            if count>=4000: raise RuntimeError("Local daily request budget exhausted")
+            if last is not None: time.sleep(max(0,3-(now-last)))
+            db.execute("INSERT INTO requests VALUES(?)",(time.time(),))
+            db.commit()
+        return getattr(self.api,method)(payload)
+    def quotes(self,payload): return self.call("quotes",payload)
+    def history(self,payload): return self.call("history",payload)
+
+def history_start(end,count,last):
+    if count>=250 and last:
+        return min(end,max(end-timedelta(days=400),datetime.fromisoformat(last).date()-timedelta(days=7)))
+    return end-timedelta(days=400)
+
 def sync_history(api,symbols,limit=20):
     """Refresh a bounded batch; persist completed requests across restarts."""
     today=datetime.now(IST).date()
@@ -35,12 +59,15 @@ def sync_history(api,symbols,limit=20):
     with sqlite3.connect(path,timeout=20) as db:
         db.execute("CREATE TABLE IF NOT EXISTS v82_history_sync(symbol TEXT PRIMARY KEY, checked TEXT NOT NULL)")
         checked=dict(db.execute("SELECT symbol,checked FROM v82_history_sync"))
-        pending=[s for s in symbols if checked.get(s)!=today.isoformat()]
+        pending=sorted((s for s in symbols if checked.get(s)!=today.isoformat()),key=lambda s: (checked.get(s,""),s))
         for symbol in pending[:limit]:
-            time.sleep(3)
+            count,last=db.execute("SELECT COUNT(*),MAX(date) FROM candles WHERE symbol=?",(symbol,)).fetchone()
+            start=history_start(end,count,last)
             response=api.history({"symbol":symbol,"resolution":"D","date_format":"1","range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"})
             if response.get("s")!="ok":
                 print("History request unsuccessful:",symbol)
+                db.execute("INSERT OR REPLACE INTO v82_history_sync VALUES(?,?)",(symbol,today.isoformat()))
+                db.commit()
                 break
             rows=[]
             for candle in response.get("candles",[]):
@@ -52,8 +79,8 @@ def sync_history(api,symbols,limit=20):
                 rows.append((symbol,day.isoformat(),o,h,l,c,v))
             if rows:
                 db.executemany("INSERT OR REPLACE INTO candles(symbol,date,open,high,low,close,volume) VALUES(?,?,?,?,?,?,?)",rows)
-                db.execute("INSERT OR REPLACE INTO v82_history_sync VALUES(?,?)",(symbol,today.isoformat()))
-                db.commit()
+            db.execute("INSERT OR REPLACE INTO v82_history_sync VALUES(?,?)",(symbol,today.isoformat()))
+            db.commit()
         print("History checked today:",db.execute("SELECT COUNT(*) FROM v82_history_sync WHERE checked=?",(today.isoformat(),)).fetchone()[0],"/",len(symbols))
 
 def main():
@@ -101,7 +128,7 @@ def main():
             try:
                 token=keyring.get_password(SERVICE,client)
                 if not token: raise RuntimeError("Authenticate using V7 first")
-                api=fyersModel.FyersModel(client_id=client,token=token,is_async=False,log_path="")
+                api=RateLimitedAPI(fyersModel.FyersModel(client_id=client,token=token,is_async=False,log_path=""))
                 probe=api.quotes({"symbols":"NSE:RELIANCE-EQ"})
                 if probe.get("s")!="ok" or not any(q.get("s")=="ok" for q in probe.get("d",[])): raise RuntimeError("FYERS quote verification failed")
                 heartbeat(True,False,error_message=None)
@@ -113,7 +140,6 @@ def main():
                     time.sleep(60); continue
                 done=0
                 for i in range(0,len(symbols),50):
-                    time.sleep(3)
                     batch=symbols[i:i+50]
                     response=api.quotes({"symbols":",".join(batch)})
                     if response.get("s")!="ok": raise RuntimeError("FYERS batch failed")
