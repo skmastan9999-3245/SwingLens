@@ -1,5 +1,19 @@
-// A single EOD rule for both watch plans and historical testing. All dates are IST.
-export const defaults={lookback:55, volume:1.5, stop:2, reward:2.5, hold:30, capital:100000, risk:1, costs:20}
+// Share each end-of-day rule between finalized plans and historical tests.
+export const strategies={
+  breakout:{name:'Daily momentum breakout',label:'Resistance days',lookback:55,volume:1.5,stop:2,reward:2.5,hold:30,
+    rule:'Close above the highest high of the preceding lookback period with a surge in volume.'},
+  pullback:{name:'EMA pullback',label:'Pullback EMA days',lookback:20,volume:1.1,stop:1.5,reward:2,hold:15,
+    rule:'After a close above the chosen EMA, price touches that average and recovers to close above both the EMA and the previous high.'},
+  sweep:{name:'Liquidity sweep reversal',label:'Support days',lookback:20,volume:1.25,stop:2,reward:2,hold:12,
+    rule:'Price undercuts the previous support low and closes back above it, with a bullish candle closing in the top third of its range.'},
+  base:{name:'Tight base breakout',label:'Base days',lookback:30,volume:1.8,stop:1.75,reward:3,hold:40,
+    rule:'Close above a base whose high is at most 12% above its low. The preceding five sessions must average less volume than the preceding 20.'}
+}
+export function preset(strategy,current){
+  const {lookback,volume,stop,reward,hold}=strategies[strategy]
+  return {...current,strategy,lookback,volume,stop,reward,hold}
+}
+export const defaults={strategy:'breakout',lookback:55, volume:1.5, stop:2, reward:2.5, hold:30, capital:100000, risk:1, costs:20}
 export const iso=t=>new Date(t).toISOString().slice(0,10)
 export const shift=(d,n)=>iso(Date.parse(d)+n*86400000)
 export function closedDay(now=Date.now()){
@@ -10,6 +24,7 @@ export function closedDay(now=Date.now()){
 }
 export function config(input){
   const p={...defaults,...input}
+  if(!Object.hasOwn(strategies,p.strategy))throw Error('Select a supported strategy.')
   for(const [k,min,max,int] of [['lookback',20,120,1],['volume',1,10],['stop',1,5],['reward',1,6],['hold',1,120,1],['capital',1000,1e10],['risk',.1,5],['costs',0,200]]){
     if(!Number.isFinite(p[k])||p[k]<min||p[k]>max||(int&&!Number.isInteger(p[k])))throw Error('Check '+k+' ('+min+' to '+max+').')
   }
@@ -34,25 +49,39 @@ export function study(symbol,bars,input){
   const p=config(input)
   const plans=new Map()
   let fast=0,slow=0,atr=0,vol=0,turnover=0,reset=0,screen=null
-  const highs=[]
+  const highs=[],lows=[]
+  let average=0,shortVolume=0
   for(let i=0;i<bars.length;i++){
     const b=bars[i],prev=bars[i-1]?.c??b.c
     // Pause after large discontinuities until a new trend has formed.
     if(i && (Math.abs(b.o/prev-1)>.35||Date.parse(b.date)-Date.parse(bars[i-1].date)>12*86400000))reset=i
-    if(i===reset){fast=slow=b.c;atr=b.h-b.l}
+    if(i===reset){average=fast=slow=b.c;atr=b.h-b.l}
+    const priorAverage=average
+    average+=(b.c-average)*2/(p.lookback+1)
     fast+=(b.c-fast)*2/51
     slow+=(b.c-slow)*2/201
     atr+=(Math.max(b.h-b.l,Math.abs(b.h-prev),Math.abs(b.l-prev))-atr)/14
     while(highs.length&&highs[0]<i-p.lookback)highs.shift()
-    const level=bars[highs[0]]?.h
+    while(lows.length&&lows[0]<i-p.lookback)lows.shift()
+    const high=bars[highs[0]]?.h,low=bars[lows[0]]?.l
+    const level=p.strategy==='sweep'?low:p.strategy==='pullback'?average:high
     const rv=vol>0?b.v*20/vol:0
     const trend=i-reset>=199 && b.c>fast && fast>slow && turnover/20>=50000000
-    if(trend && b.c>level && rv>=p.volume && atr>0 && p.stop*atr/b.c<=.10 && b.c>0){
+    const trigger=p.strategy==='pullback'?
+      prev>priorAverage&&b.l<=average&&b.c>average&&b.c>bars[i-1]?.h:
+      p.strategy==='sweep'?
+      b.l<low&&b.c>low&&b.c>b.o&&b.c>=b.h-(b.h-b.l)/3:
+      p.strategy==='base'?
+      b.c>high&&high<=low*1.12&&shortVolume*4<vol:b.c>high
+    if(trend && trigger && rv>=p.volume && atr>0 && p.stop*atr/b.c<=.10 && b.c>0){
       const entry=money(b.c),sl=money(entry-p.stop*atr),target=money(entry+p.reward*(entry-sl))
       if(entry>sl&&sl>0)plans.set(b.date,{symbol,date:b.date,entry,sl,target,level,rv})
     }
     while(highs.length&&bars[highs.at(-1)].h<=b.h)highs.pop()
     highs.push(i)
+    while(lows.length&&bars[lows.at(-1)].l>=b.l)lows.pop()
+    lows.push(i)
+    shortVolume+=b.v-(bars[i-5]?.v??0)
     vol+=b.v-(bars[i-20]?.v??0)
     turnover+=b.c*b.v-(i>=20?bars[i-20].v*bars[i-20].c:0)
     if(i===bars.length-1&&i-reset>=252){

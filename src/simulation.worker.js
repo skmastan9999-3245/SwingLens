@@ -1,14 +1,28 @@
+// Imported directly into the app bundle. Yield between blocks so a separate
+// worker URL, cross-origin imports and an extra copy of the data are unnecessary.
 import {clean,createSimulation} from './research.js'
-let portfolio
-self.onmessage=({data})=>{
-  try {
-    if(data.start)portfolio=createSimulation(...data.start)
-    if(data.batch){
-      const {batch,from,to}=data
-      for(const symbol in batch)batch[symbol]=clean(batch[symbol],from,to)
-      portfolio.add(batch)
+
+export function startStudy(settings,start,end,signal){
+  const portfolio=createSimulation(settings,start,end)
+  const pause=async()=>{
+    await new Promise(resolve=>setTimeout(resolve,0))
+    signal.throwIfAborted()
+  }
+  async function add(series,from,to){
+    let batch={}
+    for(const [symbol,bars] of Object.entries(series)){
+      signal.throwIfAborted()
+      batch[symbol]=from?clean(bars,from,to):bars
+      if(Object.keys(batch).length===10){
+        portfolio.add(batch)
+        batch={}
+        await pause()
+      }
     }
-    if(data.series)portfolio.add(data.series)
-    self.postMessage({value:data.finish?portfolio.finish():true})
-  }catch(e){self.postMessage({error:e.message})}
+    portfolio.add(batch)
+  }
+  return {add,async finish(){
+    await pause()
+    return portfolio.finish()
+  }}
 }

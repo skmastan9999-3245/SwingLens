@@ -1,6 +1,7 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {broker,local,prices,storage,symbolsOf} from './market.js'
-import {config,defaults,closedDay,shift} from './research.js'
+import {startStudy} from './simulation.worker.js'
+import {config,defaults,closedDay,shift,preset,strategies} from './research.js'
 
 const fmt=(n,d=2)=>n==null?'—':n.toLocaleString('en-IN',{maximumFractionDigits:d,minimumFractionDigits:d})
 const cash=n=>n==null?'—':'₹'+fmt(n)
@@ -158,7 +159,7 @@ function Results({run,activate,selected}){
   return <>
     <div className="spread wrap"><h2>Backtest results</h2>
       <button className="action" disabled={!o.trades.length||selected} onClick={()=>activate(run)}>{selected?'Active on this browser':'Use tested strategy'}</button></div>
-    <p>{run.source} · {o.start} to {o.end} · {o.eligible} eligible of {run.total} requested · {p.lookback} days · {p.volume}× volume · {p.stop} ATR · {p.reward}R · {p.hold} sessions · {cash(p.capital)} · {p.risk}% risk · {p.costs} bps per side</p>
+    <p><b>{strategies[p.strategy||'breakout'].name}</b> · {run.source} · {o.start} to {o.end} · {o.eligible} eligible of {run.total} requested · {p.lookback} days · {p.volume}× volume · {p.stop} ATR · {p.reward}R · {p.hold} sessions · {cash(p.capital)} · {p.risk}% risk · {p.costs} bps per side</p>
     <div className="facts wide">
       <Pair name="Ending value" value={cash(o.equity)}/><Pair name="Net return" value={pct(o.net)}/>
       <Pair name="Max drawdown" value={pct(o.dd)}/><Pair name="CAGR" value={pct(o.cagr)}/>
@@ -189,7 +190,7 @@ function Scan({tab,active,run}){
     <h3>{growth?'Long-term momentum shortlist':'Active strategy · Buy plans'}</h3>
     <p>{growth?'At least 40% over 252 sessions and 15% over 126, within 15% of the annual high, bullish EMA trend and ₹5 crore average turnover. Price-based leads for further research. No forecast of doubling.':
       'Next-session buy limit at the signal close. Skip an opening at or below the stop. Orders expire after one session.'}</p>
-    <p className={stale?'warn':'note'}>{stale?'Historical snapshot only · ':''}{output.end} · {output.eligible} eligible symbols · {growth?'Last completed study':shown.settings.lookback+'-day breakout / '+shown.settings.reward+'R'}</p>
+    <p className={stale?'warn':'note'}>{stale?'Historical snapshot only · ':''}{output.end} · {output.eligible} eligible symbols · {growth?'Last completed study':strategies[shown.settings.strategy||'breakout'].name+' · '+shown.settings.lookback+' days / '+shown.settings.reward+'R'}</p>
     <div className="scroll"><table><thead><tr>{(growth?['Symbol','Close','12 months','6 months','From high','Avg turnover (Cr)']:['Symbol','Entry','Stop-loss','Target','Risk/share','Volume']).map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>
       {rows.map(q=><tr key={q.symbol}><td><b>{title(q.symbol)}</b></td>{(growth?[cash(q.close),pct(q.year),pct(q.half),pct(q.off),fmt(q.turnover/1e7)]:
         [cash(q.entry),cash(q.sl),cash(q.target),cash(q.entry-q.sl),fmt(q.rv)+'×']).map((v,i)=><td key={i}>{v}</td>)}</tr>)}
@@ -209,7 +210,7 @@ export function Research({uid,tab,db,watch,onTab}){
     Promise.all(['report','active'].map(k=>storage(uid,k))).then(([r,a])=>{
       if(!live)return
       R(r);U(a);L(true)
-      if(r){set(r.settings);A(r.from);B(r.to);choose(r.symbols);S(r.source)}
+      if(r){set({...defaults,...r.settings});A(r.from);B(r.to);choose(r.symbols);S(r.source)}
     }).catch(e=>E(e.message))
     return ()=>{live=false;task.current?.abort()}
   },[uid])
@@ -229,7 +230,6 @@ export function Research({uid,tab,db,watch,onTab}){
     task.current=ctrl
     refreshing.current=!!saved
     const signal=ctrl.signal
-    let worker
     try{
       E('');P('Loading saved prices…')
       const request=saved||{source,symbols,from,to,settings:params}
@@ -240,26 +240,14 @@ export function Research({uid,tab,db,watch,onTab}){
       const warmup=shift(first,-340)
       if(request.source==='Runner'&&shift(warmup,2400)<last)throw Error('Choose up to five years of cached history.')
       let skipped=[],total=0
-      worker=new Worker(new URL('./simulation.worker.js',import.meta.url),{type:'module'})
-      const send=data=>new Promise((resolve,reject)=>{
-        signal.throwIfAborted()
-        const stop=()=>reject(Error('Cancelled'))
-        signal.addEventListener('abort',stop,{once:true})
-        worker.onmessage=e=>{
-          signal.removeEventListener('abort',stop)
-          e.data.error?reject(Error(e.data.error)):resolve(e.data.value)
-        }
-        worker.onerror=()=>reject(Error('Calculation failed. Check browser memory and try a smaller universe.'))
-        worker.postMessage(data)
-      })
-      await send({start:[settings,first,last]})
+      const portfolio=startStudy(settings,first,last,signal)
       if(request.source==='Runner'){
         let page=0
         do{
           signal.throwIfAborted()
           const response=await local(uid,'history',{page,from:warmup,to:last})
           total=response.total
-          await send({batch:response.data,from:warmup,to:last})
+          await portfolio.add(response.data,warmup,last)
           page+=response.count
           P('Testing PC cache · '+page+' / '+total)
           if(page>=total||!response.count)break
@@ -270,12 +258,12 @@ export function Research({uid,tab,db,watch,onTab}){
         for(let i=0;i<total;i+=40){
           const block=names.slice(i,i+40)
           const pricesData=await prices(db,uid,block,first,last,msg=>P(total>40?(i+' of '+total+' done · '+msg):msg),signal)
-          await send({series:pricesData.series})
+          await portfolio.add(pricesData.series)
           skipped.push(...pricesData.skipped)
         }
       }
       P('Calculating portfolio returns…')
-      const output=await send({finish:true})
+      const output=await portfolio.finish()
       signal.throwIfAborted()
       const report={id:saved?saved.id:Date.now(),source:request.source,settings,symbols:request.symbols,from:first,to:last,total,skipped,output}
       if(!saved){
@@ -287,12 +275,25 @@ export function Research({uid,tab,db,watch,onTab}){
         await storage(uid,'active',report);U(report)
       }
     }catch(e){E(signal.aborted?'Stopped. Downloaded prices have been saved.':e.message)}
-    finally{worker?.terminate();task.current=null;P('')}
+    finally{task.current=null;P('')}
   }
   async function activate(report){
     try{await storage(uid,'active',report);U(report);onTab('Breakout scanner')}catch(e){E(e.message)}
   }
+  const strategy=strategies[params.strategy]
   return <>
+    {tab==='Strategies'&&<section className="panel desk">
+      <div className="spread wrap"><h2>Choose a swing strategy</h2><small>LONG ONLY · DAILY CLOSE</small></div>
+      <p>Test a rule on your symbols, review the trades, then choose <b>Use tested strategy</b> to show entries, stops and targets on the scanner. Changing a preset preserves your capital, costs and risk settings.</p>
+      {active&&<p className="good">Active · {strategies[active.settings.strategy||'breakout'].name} · Last prices {active.output.end}</p>}
+      <div className="two">{Object.entries(strategies).map(([key,x])=><article className="box" key={key}>
+        <small>{x.lookback} DAYS · {x.volume}× VOLUME</small><h3>{x.name}</h3>
+        <p>{x.rule}</p>
+        <p>Stop {x.stop} ATR · Target {x.reward}R · Up to {x.hold} sessions</p>
+        <button className="action" disabled={!loaded||!!progress} onClick={()=>{set(preset(key,params));onTab('Backtest')}}>Test {x.name}</button>
+      </article>)}</div>
+      <p>These are research rules. Results depend on data coverage and execution assumptions.</p>
+    </section>}
     {['Breakout scanner','Multibagger research'].includes(tab)&&<section className="panel desk"><Scan tab={tab} active={active} run={run}/>
       {tab==='Breakout scanner'&&active&&<>
         <p className="note">Opening the scanner checks for a new completed day using the selected strategy and its original source. Your saved backtest stays unchanged.</p>
@@ -302,8 +303,10 @@ export function Research({uid,tab,db,watch,onTab}){
       </>}
       <button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
     <section hidden={tab!=='Backtest'} className="panel desk">
-      <div className="spread wrap"><h2>Daily momentum breakout</h2><small>LONG ONLY · NSE</small></div>
-      <p>Close above the prior resistance high, rising trend alignment (close &gt; EMA 50 &gt; EMA 200), stronger volume and at least ₹5 crore average daily turnover. Stops use a 14-session ATR with a 10% distance cap.</p>
+      <div className="spread wrap"><h2>Strategy backtest</h2><small>LONG ONLY · NSE</small></div>
+      <div className="formgrid"><label>Strategy<select value={params.strategy} disabled={!loaded||!!progress} onChange={e=>set(preset(e.target.value,params))}>
+        {Object.entries(strategies).map(([key,item])=><option key={key} value={key}>{item.name}</option>)}</select></label></div>
+      <p>{strategy.rule} All strategies require close &gt; EMA 50 &gt; EMA 200 and at least ₹5 crore average daily turnover. Volume is compared with the previous 20 sessions. Stops use a 14-session ATR with a 10% distance cap.</p>
       <form onSubmit={test}>
         <fieldset disabled={!!progress}>
           <div className="formgrid">
@@ -313,7 +316,7 @@ export function Research({uid,tab,db,watch,onTab}){
           </div>
           {source==='FYERS'&&<div className="bar"><label className="grow">Symbols<input value={symbols} required onChange={e=>choose(e.target.value)}/></label>
             {!!watch?.length&&<button type="button" className="outline" onClick={()=>choose(watch.map(w=>w.symbol).join(', '))}>Use watchlist</button>}</div>}
-          <div className="formgrid rules">{fields.map(([k,label])=><label key={k}>{label}<input required type="number" step="any" min="0" value={params[k]} onChange={e=>set({...params,[k]:e.target.value===''?'':Number(e.target.value)})}/></label>)}</div>
+          <div className="formgrid rules">{fields.map(([k,label])=><label key={k}>{k==='lookback'?strategy.label:label}<input required type="number" step="any" min="0" value={params[k]} onChange={e=>set({...params,[k]:e.target.value===''?'':Number(e.target.value)})}/></label>)}</div>
           <details><summary>Execution and risk assumptions</summary>
             <p>Buy limit at the completed signal close, valid next session only. Skip gaps below the stop. A stop takes priority on ambiguous days, including gaps through the stop. No same-day target on a late fill unless the close confirms it. Mark holdings daily, charge costs on both sides and liquidate at the period end where a price exists. Rank by relative volume, up to five positions and 20% of portfolio per position. Risk is a sizing input. Gaps can exceed it.</p>
             <p>Daily FYERS data is cached on this browser. The first 200 bars are needed for trend confirmation. An additional 340 calendar days are requested where available. Use the paired runner to test the PC cache without further FYERS calls.</p>

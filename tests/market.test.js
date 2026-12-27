@@ -132,15 +132,37 @@ test('PC batches match a single portfolio with no duplicate entries or future ba
   assert.ok(expected.trades.every(t=>!('window' in t)))
 })
 
-test('worker accepts both browser and PC history and completes the real message sequence',async t=>{
-  const replies=[]
-  globalThis.self={postMessage:message=>replies.push(message)}
-  t.after(()=>{delete globalThis.self})
-  await import('../src/simulation.worker.js')
-  const send=data=>{self.onmessage({data});return replies.pop()}
-  assert.equal(send({start:[{},date(200),date(264)]}).value,true)
-  assert.equal(send({series:{A:sample()}}).value,true)
+test('inline calculation supports both histories without a Worker, and cancels',async()=>{
+  const {startStudy}=await import('../src/simulation.worker.js')
+  const ctrl=new AbortController()
+  const p=startStudy({},date(200),date(264),ctrl.signal)
+  await p.add({A:sample()})
   const rows=sample().map(({date,o,h,l,c,v})=>[date,o,h,l,c,v])
-  assert.equal(send({batch:{B:rows},from:date(0),to:date(264)}).value,true)
-  assert.deepEqual(send({finish:true}).value,simulate({A:sample(),B:sample()},{},date(200),date(264)))
+  await p.add({B:rows},date(0),date(264))
+  assert.deepEqual(await p.finish(),simulate({A:sample(),B:sample()},{},date(200),date(264)))
+  ctrl.abort()
+  await assert.rejects(p.add({C:sample()}),{name:'AbortError'})
+})
+
+test('each preset has a distinct trigger and preserves custom capital and risk',async()=>{
+  const {preset}=await import('../src/research.js')
+  const rule=key=>preset(key,{capital:45555,risk:0.7})
+  const fires=(key,x)=>study('A',x,rule(key)).plans.has(date(260))
+  assert.equal(rule('base').capital,45555)
+  assert.equal(rule('sweep').risk,0.7)
+  assert.ok(fires('breakout',bars))
+  for(const key of ['pullback','sweep','base'])assert.ok(!fires(key,bars))
+  const dip=sample()
+  dip[260].l-=4
+  assert.ok(fires('pullback',dip))
+  const sweep=sample()
+  sweep[260].l-=8
+  sweep[260].c-=1
+  sweep[260].o-=2
+  assert.ok(fires('sweep',sweep))
+  assert.ok(!fires('breakout',sweep))
+  const base=sample()
+  for(let n=255;n<260;n++)base[n].v/=2
+  assert.ok(fires('base',base))
+  assert.throws(()=>config({strategy:'missing'}))
 })
