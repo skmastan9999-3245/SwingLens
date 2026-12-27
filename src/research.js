@@ -68,79 +68,94 @@ export function study(symbol,bars,input){
 // Enter with a buy limit on the next session only. Reserve all capital before
 // processing sales. Each date uses only the previous close for ranking and sizing.
 export function simulate(series,input,start,end) {
+  const portfolio=createSimulation(input,start,end)
+  portfolio.add(series)
+  return portfolio.finish()
+}
+
+// Keep just the bars needed for possible fills. A five-year NSE study can then
+// process one batch at a time without holding every stock in browser memory.
+export function createSimulation(input,start,end) {
   const p=config(input)
   if(!start||start>=end)throw Error('Choose a valid date range.')
   const fee=p.costs/10000
   let cash=p.capital,equity=cash,peak=cash,dd=0,eligible=0,skipped=0
   const positions=new Map(),trades=[],curve=[],latest=[],leaders=[],calendar=new Set(),events=new Map()
-  const bySymbol=new Map()
-  for(const [symbol,raw] of Object.entries(series)){
-    const bars=raw.filter(x=>x.date<=end)
-    if(!bars.length || bars.at(-1).date<start)continue
-    const {plans,screen}=study(symbol,bars,p)
-    if(bars.length>=200)eligible++
-    if(screen)leaders.push(screen)
-    const last=plans.get(bars.at(-1).date)
-    if(last)latest.push(last)
-    bySymbol.set(symbol,bars)
-    for(let i=0;i<bars.length;i++){
-      const b=bars[i]
-      if(b.date<start)continue
-      calendar.add(b.date)
-      const order=plans.get(bars[i-1]?.date)
-      if(order){
-        if(!events.has(b.date))events.set(b.date,[])
-        events.get(b.date).push({order,i})
+  const seen=new Set()
+  function add(series){
+    for(const [symbol,raw] of Object.entries(series)){
+      if(seen.has(symbol))continue
+      seen.add(symbol)
+      const bars=raw.filter(x=>x.date<=end)
+      if(!bars.length || bars.at(-1).date<start)continue
+      const {plans,screen}=study(symbol,bars,p)
+      if(bars.length>=200)eligible++
+      if(screen)leaders.push(screen)
+      const last=plans.get(bars.at(-1).date)
+      if(last)latest.push(last)
+      for(let i=0;i<bars.length;i++){
+        const b=bars[i]
+        if(b.date<start)continue
+        calendar.add(b.date)
+        const order=plans.get(bars[i-1]?.date)
+        if(order){
+          if(!events.has(b.date))events.set(b.date,[])
+          events.get(b.date).push({order,i,window:bars.slice(i,i+p.hold)})
+        }
       }
     }
   }
-  const dates=[...calendar].sort()
-  if(!dates.length)throw Error('No daily prices in this period. Check the dates and data source.')
-  if(!eligible)throw Error('At least 200 completed daily candles are needed for trend confirmation.')
-  for(let n=0;n<dates.length;n++){
-    const d=dates[n]
-    const orders=events.get(d)||[]
-    orders.sort((a,b)=>b.order.rv-a.order.rv||a.order.symbol.localeCompare(b.order.symbol))
-    for(const {order:q,i} of orders){
-      const b=bySymbol.get(q.symbol)[i]
-      if(n>0&&q.date!==dates[n-1] || Date.parse(d)-Date.parse(q.date)>7*86400000)continue
-      if(positions.has(q.symbol)||b.o<=q.sl||b.l>q.entry)continue
-      const entry=Math.min(q.entry,b.o)
-      const qty=Math.floor(Math.min(equity*p.risk/100/(q.entry-q.sl+fee*(q.entry+q.sl)),
-        Math.min(cash,equity/5)/(q.entry*(1+fee))))
-      if(qty<1||positions.size>=5){skipped++;continue}
-      const basis=qty*entry*(1+fee)
-      cash-=basis
-      positions.set(q.symbol,{...q,signal:q.date,opened:d,entry,basis,qty,i,held:0,mark:entry})
-    }
-    for(const [s,pos] of positions){
-      const b=bySymbol.get(s)[pos.i]
-      if(!b||b.date!==d)continue
-      pos.i++;pos.held++;pos.mark=b.c
-      let price,reason
-      if(b.l<=pos.sl){price=Math.min(pos.sl,b.o);reason='Stop'}
-      else if(b.h>=pos.target&&(pos.held>1||b.o<=pos.entry||b.c>=pos.target)){
-        price=pos.target;reason='Target'
-      }else if(pos.held>=p.hold || n===dates.length-1){
-        price=b.c;reason=pos.held>=p.hold?'Time':'Period end'
+  function finish(){
+    const dates=[...calendar].sort()
+    if(!dates.length)throw Error('No daily prices in this period. Check the dates and data source.')
+    if(!eligible)throw Error('At least 200 completed daily candles are needed for trend confirmation.')
+    for(let n=0;n<dates.length;n++){
+      const d=dates[n]
+      const orders=events.get(d)||[]
+      orders.sort((a,b)=>b.order.rv-a.order.rv||a.order.symbol.localeCompare(b.order.symbol))
+      for(const {order:q,i,window} of orders){
+        const b=window[0]
+        if(n>0&&q.date!==dates[n-1] || Date.parse(d)-Date.parse(q.date)>7*86400000)continue
+        if(positions.has(q.symbol)||b.o<=q.sl||b.l>q.entry)continue
+        const entry=Math.min(q.entry,b.o)
+        const qty=Math.floor(Math.min(equity*p.risk/100/(q.entry-q.sl+fee*(q.entry+q.sl)),
+          Math.min(cash,equity/5)/(q.entry*(1+fee))))
+        if(qty<1||positions.size>=5){skipped++;continue}
+        const basis=qty*entry*(1+fee)
+        cash-=basis
+        positions.set(q.symbol,{...q,signal:q.date,opened:d,entry,basis,qty,i,window,held:0,mark:entry})
       }
-      if(reason){
-        const net=pos.qty*price*(1-fee)
-        cash+=net
-        trades.push({...pos,exit:price,closed:d,reason,pnl:net-pos.basis})
-        positions.delete(s)
+      for(const [s,pos] of positions){
+        const b=pos.window[pos.held]
+        if(!b||b.date!==d)continue
+        pos.i++;pos.held++;pos.mark=b.c
+        let price,reason
+        if(b.l<=pos.sl){price=Math.min(pos.sl,b.o);reason='Stop'}
+        else if(b.h>=pos.target&&(pos.held>1||b.o<=pos.entry||b.c>=pos.target)){
+          price=pos.target;reason='Target'
+        }else if(pos.held>=p.hold || n===dates.length-1){
+          price=b.c;reason=pos.held>=p.hold?'Time':'Period end'
+        }
+        if(reason){
+          const net=pos.qty*price*(1-fee)
+          cash+=net
+          const {window,...trade}=pos
+          trades.push({...trade,exit:price,closed:d,reason,pnl:net-pos.basis})
+          positions.delete(s)
+        }
       }
+      equity=cash+[...positions.values()].reduce((t,v)=>t+v.qty*v.mark*(1-fee),0)
+      peak=Math.max(peak,equity);dd=Math.min(dd,equity/peak-1)
+      curve.push({date:d,equity})
     }
-    equity=cash+[...positions.values()].reduce((t,v)=>t+v.qty*v.mark*(1-fee),0)
-    peak=Math.max(peak,equity);dd=Math.min(dd,equity/peak-1)
-    curve.push({date:d,equity})
+    const win=trades.filter(t=>t.pnl>0),loss=trades.filter(t=>t.pnl<0)
+    const days=(Date.parse(dates.at(-1))-Date.parse(dates[0]))/86400000
+    const sum=a=>a.reduce((t,v)=>t+v.pnl,0)
+    return {start:dates[0],end:dates.at(-1),eligible,skipped,curve,latest:latest.filter(q=>q.date===dates.at(-1)),
+      leaders:leaders.filter(q=>q.date===dates.at(-1)).sort((a,b)=>b.year-a.year),trades,
+      equity,dd,open:positions.size,net:equity/p.capital-1,
+      winRate:trades.length?win.length/trades.length:null,profitFactor:loss.length?sum(win)/-sum(loss):null,
+      cagr:days>=365?(equity/p.capital)**(365.25/days)-1:null}
   }
-  const win=trades.filter(t=>t.pnl>0),loss=trades.filter(t=>t.pnl<0)
-  const days=(Date.parse(dates.at(-1))-Date.parse(dates[0]))/86400000
-  const sum=a=>a.reduce((t,v)=>t+v.pnl,0)
-  return {start:dates[0],end:dates.at(-1),eligible,skipped,curve,latest:latest.filter(q=>q.date===dates.at(-1)),
-    leaders:leaders.filter(q=>q.date===dates.at(-1)).sort((a,b)=>b.year-a.year),trades,
-    equity,dd,open:positions.size,net:equity/p.capital-1,
-    winRate:trades.length?win.length/trades.length:null,profitFactor:loss.length?sum(win)/-sum(loss):null,
-    cagr:days>=365?(equity/p.capital)**(365.25/days)-1:null}
+  return {add,finish}
 }

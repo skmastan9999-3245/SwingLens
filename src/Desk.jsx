@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {broker,local,prices,storage,symbolsOf} from './market.js'
-import {clean,config,defaults,closedDay,shift} from './research.js'
+import {config,defaults,closedDay,shift} from './research.js'
 
 const fmt=(n,d=2)=>n==null?'—':n.toLocaleString('en-IN',{maximumFractionDigits:d,minimumFractionDigits:d})
 const cash=n=>n==null?'—':'₹'+fmt(n)
@@ -69,11 +69,12 @@ export function BrokerPanel({db,state,fresh,engine}){
           <button disabled={busy} className="primary">{busy?'Opening FYERS…':'Connect FYERS ↗'}</button>
         </form>}
       <button onClick={state.check}>Check connection</button>
+      {state.connected&&<p className="good">Ready to backtest. Select <b>Backtest → FYERS + browser cache</b>. The PC runner is optional for this data source.</p>}
       {(error||state.error)&&<p role="alert">{error||state.error}</p>}
     </div>
     <div className="box soft">
       <h3>Set up the web app once</h3>
-      <p>Open the <a target="_blank" rel="noreferrer" href="https://myapi.fyers.in/dashboard/">FYERS API Dashboard ↗</a>. Choose <b>Create non-trading app</b> for SwingLens Web. Keep the existing Windows app unchanged.</p>
+      <p>Open the <a target="_blank" rel="noreferrer" href="https://fyers.in/web/api-dashboard/user-apps">FYERS API Dashboard ↗</a>. Choose <b>Create non-trading app</b> for SwingLens Web. Keep the existing Windows app unchanged.</p>
       <p>Paste this exact Redirect URL into FYERS without an extra slash or query string.</p>
       <code>{callback}</code><button className="outline" onClick={e=>{const b=e.currentTarget;navigator.clipboard.writeText(callback).then(()=>b.textContent='Copied').catch(()=>b.textContent='Select the URL to copy')}}>Copy Redirect URL</button>
       <p>Use the ID and secret belonging to that same app. If FYERS shows <b>redirectUrl mismatch</b>, compare the saved URL and App ID, then start a new login here.</p>
@@ -212,48 +213,77 @@ export function Research({uid,tab,db,watch,onTab}){
     }).catch(e=>E(e.message))
     return ()=>{live=false;task.current?.abort()}
   },[uid])
-  async function test(event){
-    event.preventDefault()
+  const latestDay=closedDay(),attempted=useRef('')
+  const refreshing=useRef(false)
+  useEffect(()=>{
+    if(tab!=='Breakout scanner'||!loaded||!active||active.output.end>=latestDay||task.current)return
+    const key=active.id+':'+latestDay
+    if(attempted.current===key)return
+    attempted.current=key
+    test(null,active)
+  },[tab,loaded,active,latestDay])
+  async function test(event,saved){
+    event?.preventDefault()
     if(task.current)return
     const ctrl=new AbortController()
     task.current=ctrl
+    refreshing.current=!!saved
     const signal=ctrl.signal
     let worker
     try{
       E('');P('Loading saved prices…')
-      const settings=config(params)
-      if(!from||!to||from>=to||to>closedDay())throw Error('Select a past period ending on a completed session.')
-      let series={},skipped=[],total=0
-      if(source==='Runner'){
+      const request=saved||{source,symbols,from,to,settings:params}
+      const settings=config(request.settings)
+      const first=saved&&request.from<shift(latestDay,-1824)?shift(latestDay,-1824):request.from
+      const last=saved?latestDay:request.to
+      if(!first||!last||first>=last||last>latestDay)throw Error('Select a past period ending on a completed session.')
+      const warmup=shift(first,-340)
+      if(request.source==='Runner'&&shift(warmup,2400)<last)throw Error('Choose up to five years of cached history.')
+      let skipped=[],total=0
+      worker=new Worker(new URL('./simulation.worker.js',import.meta.url),{type:'module'})
+      const send=data=>new Promise((resolve,reject)=>{
+        signal.throwIfAborted()
+        const stop=()=>reject(Error('Cancelled'))
+        signal.addEventListener('abort',stop,{once:true})
+        worker.onmessage=e=>{
+          signal.removeEventListener('abort',stop)
+          e.data.error?reject(Error(e.data.error)):resolve(e.data.value)
+        }
+        worker.onerror=()=>reject(Error('Calculation failed. Check browser memory and try a smaller universe.'))
+        worker.postMessage(data)
+      })
+      await send({start:[settings,first,last]})
+      if(request.source==='Runner'){
         let page=0
         do{
           signal.throwIfAborted()
-          const response=await local(uid,'history',{page,from:shift(from,-340),to})
+          const response=await local(uid,'history',{page,from:warmup,to:last})
           total=response.total
-          for(const [s,bars] of Object.entries(response.data))series[s]=clean(bars,shift(from,-340),to)
+          await send({batch:response.data,from:warmup,to:last})
           page+=response.count
-          P('Reading PC cache · '+page+' / '+total)
+          P('Testing PC cache · '+page+' / '+total)
           if(page>=total||!response.count)break
         }while(true)
       }else{
-        const names=symbolsOf(symbols)
+        const names=symbolsOf(request.symbols)
         total=names.length
-        const pricesData=await prices(db,uid,names,from,to,P,signal)
-        series=pricesData.series;skipped=pricesData.skipped
+        for(let i=0;i<total;i+=40){
+          const block=names.slice(i,i+40)
+          const pricesData=await prices(db,uid,block,first,last,msg=>P(total>40?(i+' of '+total+' done · '+msg):msg),signal)
+          await send({series:pricesData.series})
+          skipped.push(...pricesData.skipped)
+        }
       }
+      P('Calculating portfolio returns…')
+      const output=await send({finish:true})
       signal.throwIfAborted()
-      P('Testing entries, exits and position sizes…')
-      worker=new Worker(new URL('./simulation.worker.js',import.meta.url),{type:'module'})
-      const output=await new Promise((resolve,reject)=>{
-        signal.addEventListener('abort',()=>reject(new Error('Cancelled')),{once:true})
-        worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.value)
-        worker.onerror=()=>reject(Error('Calculation failed. Check the browser memory and try a smaller universe.'))
-        worker.postMessage([series,settings,from,to])
-      })
-      const report={id:Date.now(),source,settings,symbols,from,to,total,skipped,output}
-      await storage(uid,'report',report)
-      R(report)
-      if(active&&JSON.stringify(active.settings)===JSON.stringify(settings)&&active.symbols===symbols&&active.source===source&&to===closedDay()){
+      const report={id:saved?saved.id:Date.now(),source:request.source,settings,symbols:request.symbols,from:first,to:last,total,skipped,output}
+      if(!saved){
+        await storage(uid,'report',report)
+        R(report)
+      }
+      if(saved||(active&&JSON.stringify(active.settings)===JSON.stringify(settings)&&active.symbols===symbols&&active.source===source&&to===latestDay)){
+        if(saved&&output.end<saved.output.end)throw Error('Saved plans are newer than the available data. Check history synchronization.')
         await storage(uid,'active',report);U(report)
       }
     }catch(e){E(signal.aborted?'Stopped. Downloaded prices have been saved.':e.message)}
@@ -263,7 +293,14 @@ export function Research({uid,tab,db,watch,onTab}){
     try{await storage(uid,'active',report);U(report);onTab('Breakout scanner')}catch(e){E(e.message)}
   }
   return <>
-    {['Breakout scanner','Multibagger research'].includes(tab)&&<section className="panel desk"><Scan tab={tab} active={active} run={run}/><button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
+    {['Breakout scanner','Multibagger research'].includes(tab)&&<section className="panel desk"><Scan tab={tab} active={active} run={run}/>
+      {tab==='Breakout scanner'&&active&&<>
+        <p className="note">Opening the scanner checks for a new completed day using the selected strategy and its original source. Your saved backtest stays unchanged.</p>
+        {progress&&<p role="status">{progress} <button type="button" onClick={()=>task.current?.abort()}>Cancel</button></p>}
+        {refreshing.current&&error&&<p role="alert">{error}</p>}
+        <button className="action" disabled={!!progress} onClick={()=>test(null,active)}>Refresh buy plans</button>{' '}
+      </>}
+      <button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
     <section hidden={tab!=='Backtest'} className="panel desk">
       <div className="spread wrap"><h2>Daily momentum breakout</h2><small>LONG ONLY · NSE</small></div>
       <p>Close above the prior resistance high, rising trend alignment (close &gt; EMA 50 &gt; EMA 200), stronger volume and at least ₹5 crore average daily turnover. Stops use a 14-session ATR with a 10% distance cap.</p>

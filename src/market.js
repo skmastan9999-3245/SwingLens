@@ -71,7 +71,7 @@ export async function prices(db,uid,symbols,from,to,onProgress,signal){
       }
     }
     if(!cached.bars.length)skipped.push(s)
-    else result[s]=cached.bars.filter(b=>b.date<=to)
+    else result[s]=cached.bars.filter(b=>b.date>=first&&b.date<=to)
   }
   return {series:result,skipped}
 }

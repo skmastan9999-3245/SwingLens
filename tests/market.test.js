@@ -121,3 +121,26 @@ test('first-release setup keeps its script pinned and cannot make network reques
   assert.match(page,/connect-src 'none'/)
   assert.doesNotMatch(script,/fetch|Storage|sendBeacon|console|XMLHttpRequest/)
 })
+
+test('PC batches match a single portfolio with no duplicate entries or future bars in trade history',async()=>{
+  const {createSimulation}=await import('../src/research.js')
+  const batch=createSimulation({},date(200),date(264))
+  batch.add({A:sample(),B:sample()})
+  batch.add({B:sample(),C:sample()})
+  const expected=simulate({A:sample(),B:sample(),C:sample()},{},date(200),date(264))
+  assert.deepEqual(batch.finish(),expected)
+  assert.ok(expected.trades.every(t=>!('window' in t)))
+})
+
+test('worker accepts both browser and PC history and completes the real message sequence',async t=>{
+  const replies=[]
+  globalThis.self={postMessage:message=>replies.push(message)}
+  t.after(()=>{delete globalThis.self})
+  await import('../src/simulation.worker.js')
+  const send=data=>{self.onmessage({data});return replies.pop()}
+  assert.equal(send({start:[{},date(200),date(264)]}).value,true)
+  assert.equal(send({series:{A:sample()}}).value,true)
+  const rows=sample().map(({date,o,h,l,c,v})=>[date,o,h,l,c,v])
+  assert.equal(send({batch:{B:rows},from:date(0),to:date(264)}).value,true)
+  assert.deepEqual(send({finish:true}).value,simulate({A:sample(),B:sample()},{},date(200),date(264)))
+})

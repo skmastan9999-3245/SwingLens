@@ -16,6 +16,10 @@ const connection=useBroker(db,approved===true?uid:null)
 function T(value){sessionStorage.setItem('lastTab',value);changeTab(value)}
 useEffect(()=>{
   if(approved!==true||!uid)return
+  if(new URLSearchParams(location.search).get('broker')==='verified'){
+    history.replaceState(null,'',location.pathname)
+    T('FYERS')
+  }
   const pending=sessionStorage.getItem('pending-runner')
   if(pending){localStorage.setItem('runner:'+uid,pending);sessionStorage.removeItem('pending-runner');T('Runner Management')}
   const refresh=async()=>{
@@ -43,7 +47,7 @@ if(!session)return <form className="login" onSubmit={login}><h1>◈ SwingLens</h
 if(approved!==true)return <div className="login"><h1>SwingLens</h1><p>{approved===false?'Account not approved.':'Checking account access…'}</p>{error&&<p role="alert">{error}</p>}<button className="primary" onClick={logout}>Sign out</button></div>;
 const engine=data?.engine,age=now-Date.parse(engine?.last_heartbeat),fresh=online&&Number.isFinite(age)&&age>=-30000&&age<120000,fyers=fresh&&engine?.fyers_connected===true;
 const rows=tab==='Breakout scanner'?data?.signals:tab==='Watchlist'?data?.watch:data?.quotes;const columns=tab==='Breakout scanner'?['symbol','price','breakout_level','volume_ratio','status','detected_at']:tab==='Watchlist'?['symbol','notes','created_at']:['symbol','ltp','change_pct','volume','updated_at'];
-return <div className="shell"><aside><h2>◈ SwingLens</h2><small>NSE RESEARCH · V8.3</small><nav>{tabs.map(t=><button key={t} className={tab===t?'active':''} onClick={()=>T(t)}>{t}</button>)}</nav><button onClick={logout}>Sign out</button><footer>Last market update: {stamp(engine?.last_scan_at)} IST<br/>Cloud · 8.3 · {__BUILD__.slice(0,7)}</footer></aside><main><header><div><small>SWING TRADING / {tab.toUpperCase()}</small><h1>{tab}</h1></div><div className="statuses"><span className={online?'good':'offline'}>● Database {online?'connected':'unavailable'}</span><button className={connection.connected?'good':'outline'} onClick={()=>T('FYERS')}>FYERS · {connection.label}</button></div></header>{error&&<p role="alert">{error} — displayed data may be stale.</p>}<section className="metrics">{[['Market universe',data?.total],['Recorded signals',data?.signalCount],['PC broker',fyers?'Verified':fresh?'Reconnect':'Unknown'],['Scanner heartbeat',fresh?'Fresh':'Offline / stale']].map(([a,b])=><article key={a}><small>{a}</small><h2>{b??'—'}</h2></article>)}</section><Research key={uid} tab={tab} uid={uid} db={db} watch={data?.watch} onTab={T}/>
+return <div className="shell"><aside><h2>◈ SwingLens</h2><small>NSE RESEARCH · V8.3</small><nav>{tabs.map(t=><button key={t} className={tab===t?'active':''} onClick={()=>T(t)}>{t}</button>)}</nav><button onClick={logout}>Sign out</button><footer>Last market update: {stamp(engine?.last_scan_at)} IST<br/>Cloud · 8.3 · {__BUILD__.slice(0,7)}</footer></aside><main><header><div><small>SWING TRADING / {tab.toUpperCase()}</small><h1>{tab}</h1></div><div className="statuses"><span className={online?'good':'offline'}>● Database {online?'connected':'unavailable'}</span><button className={connection.connected?'good':'outline'} onClick={()=>T('FYERS')}>FYERS · {connection.label}</button></div></header>{error&&<p role="alert">{error} — displayed data may be stale.</p>}<section className="metrics">{[['Market universe',data?.total],['Recorded signals',data?.signalCount],['PC broker',fyers?'Verified':fresh?'Reconnect':'Awaiting runner'],['PC scanner',fresh?'Heartbeat OK':'No heartbeat']].map(([a,b])=><article key={a}><small>{a}</small><h2>{b??'—'}</h2></article>)}</section><Research key={uid} tab={tab} uid={uid} db={db} watch={data?.watch} onTab={T}/>
 {tab!=='Backtest'&&tab!=='Multibagger research'&&<section className="panel">
 <h2>{tab==='Overview'?'Market overview':tab==='Breakout scanner'?'PC scanner · Provisional signals':tab}</h2>
 {tab==='Runner Management'?<RunnerPanel engine={engine} uid={uid} fresh={fresh} stamp={stamp}/>:
