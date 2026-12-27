@@ -26,12 +26,16 @@ Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --setti
 Filename: "{app}\pythonw.exe"; Parameters: "-I -B ""{app}\bootstrap.py"" --stop"; Flags: waituntilterminated skipifdoesntexist
 
 [Code]
+function CreateFileW(Name: String; Access, Share, Security, Creation, Flags, Template: LongWord): LongWord;
+  external 'CreateFileW@kernel32.dll stdcall';
+function CloseHandle(Handle: LongWord): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
   I: Integer;
   LockFile: String;
-  F: Integer;
+  F: LongWord;
 begin
   Result := '';
   if FileExists(ExpandConstant('{app}\pythonw.exe')) then
@@ -45,10 +49,10 @@ begin
     for I := 1 to 60 do
     begin
       if not FileExists(LockFile) then exit;
-      F := FileOpen(LockFile, fmOpenReadWrite or fmShareExclusive);
-      if F >= 0 then
+      F := CreateFileW(LockFile, $C0000000, 0, 0, 3, $80, 0);
+      if F <> $FFFFFFFF then
       begin
-        FileClose(F);
+        CloseHandle(F);
         exit;
       end;
       Sleep(1000);
