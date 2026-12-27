@@ -1,0 +1,24 @@
+name: Dashboard regression
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'api/**', 'tests/*.js', 'tests/*.mjs', 'package.json', 'vite.config.js', '.github/workflows/dashboard.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VITE_SUPABASE_URL: https://swinglensfixture.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: fixture-only
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: npm install --no-save playwright@1.56.1
+      - run: npm run build
+      - run: npx playwright install chromium
+      - run: node tests/dashboard.mjs

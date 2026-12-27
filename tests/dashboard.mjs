@@ -1,0 +1,96 @@
+// Production Vite bundle, synthetic responses and a fresh local browser profile.
+// All cloud and broker calls are mocked. No live account or secrets required.
+import {preview} from 'vite'
+import {chromium} from 'playwright'
+import assert from 'node:assert/strict'
+
+const site=await preview({preview:{host:'127.0.0.1',port:4182,strictPort:true}})
+const browser=await chromium.launch()
+const page=await browser.newPage()
+page.setDefaultTimeout(15000)
+await page.clock.setFixedTime(new Date("2026-12-28T02:41:00+05:30"))
+const errors=[]
+page.on('pageerror',error=>errors.push(error.message))
+const uid='11111111-1111-1111-1111-111111111111'
+const user={id:uid,email:'test@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{}}
+let histories=0,checks=0
+const symbols=new Set()
+const last='2026-12-25'
+function candles(from,to){
+  const bars=[]
+  for(let ms=Date.parse(from);ms<=Date.parse(to);ms+=86400000){
+    const dt=new Date(ms)
+    if([0,6].includes(dt.getUTCDay()))continue
+    const i=(ms-Date.parse('2024-01-01'))/86400000
+    const c=100+i*.16
+    const highVolume=i%31===0||dt.toISOString().slice(0,10)===last
+    bars.push([ms/1000,c-.05,c+.08,c-.28,c,highVolume?3000000:1000000])
+  }
+  return bars
+}
+const button=name=>page.getByRole('button',{name,exact:true})
+try{
+  await page.route('**/*',async route=>{
+    const req=route.request()
+    const url=new URL(req.url())
+    const json=value=>route.fulfill({json:value,headers:{'Access-Control-Allow-Origin':'*'}})
+    if(url.hostname==='swinglensfixture.supabase.co'){
+      if(url.pathname==='/auth/v1/token')return json({access_token:'fixture',refresh_token:'fixture',token_type:'bearer',expires_in:3600,user})
+      if(url.pathname==='/auth/v1/user')return json(user)
+      if(url.pathname==='/rest/v1/app_users')return json([{user_id:uid}])
+      return json([])
+    }
+    if(url.hostname!=='127.0.0.1')return route.abort()
+    if(url.pathname==='/api/fyers'){
+      const body=req.postDataJSON()
+      if(body.action==='status'){
+        checks++
+        return json({connected:true,verifiedAt:new Date().toISOString()})
+      }
+      histories++
+      symbols.add(body.symbol)
+      return json({connected:true,candles:candles(body.from,body.to)})
+    }
+    return route.continue()
+  })
+  await page.goto('http://127.0.0.1:4182/')
+  await page.getByLabel('Email').fill(user.email)
+  await page.getByLabel('Password').fill('fixture')
+  await button('Sign in').click()
+  await button('FYERS · Connected').waitFor()
+  await button('Strategies').click()
+  await button('Test Daily momentum breakout').click()
+  assert.equal(await page.getByLabel('Strategy',{exact:true}).locator('option').count(),4)
+  await page.getByLabel('From',{exact:true}).fill('2024-12-25')
+  await page.getByLabel('Through',{exact:true}).fill(last)
+  await page.getByLabel('Symbols',{exact:true}).fill('RELIANCE, CDSL, BEL')
+  await button('Run backtest').click()
+  await button('Use tested strategy').click({timeout:50000})
+  assert.deepEqual([...symbols],['NSE:RELIANCE-EQ','NSE:CDSL-EQ','NSE:BEL-EQ'])
+  assert.ok(histories>=9)
+  await page.getByText('Active strategy · Buy plans',{exact:true}).waitFor()
+  const rows=page.locator('.desk:visible tbody tr')
+  assert.equal(await rows.count(),3)
+  for(const row of await rows.all()){
+    const cells=await row.locator('td').allTextContents()
+    const [entry,sl,target]=cells.slice(1,4).map(s=>Number(s.replace(/[₹,]/g,'')))
+    assert.ok(entry>sl&&target>entry)
+  }
+  const count=histories
+  await page.reload()
+  await button('FYERS · Connected').waitFor()
+  await page.getByText('Active strategy · Buy plans',{exact:true}).waitFor()
+  assert.ok(checks>=2)
+  await button('Backtest').click()
+  await button('Run backtest').click()
+  await button('Use tested strategy').waitFor()
+  assert.equal(histories,count)
+  assert.deepEqual(errors,[])
+  console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
+}catch(error){
+  console.error(errors,await page.locator('[role="alert"]').allTextContents())
+  throw error
+}finally{
+  await browser.close()
+  site.httpServer.close()
+}
