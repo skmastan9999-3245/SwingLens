@@ -73,10 +73,16 @@ def main():
         tmp.write_text(json.dumps(dict(message=message, version=version, time=time.time())), encoding="utf8")
         tmp.replace(home / "worker.json")
 
+    report("Worker process started. Checking parent pipe.")
+    phase = "parent pipe"
     # A private parent pipe is used solely for lifetime management.
     def watch_parent():
         try:
+            if sys.stdin is None:
+                report("Startup failed: parent stdin unavailable")
+                return
             sys.stdin.buffer.read(1)
+            log.warning("Parent pipe closed; worker exiting")
         finally:
             os._exit(0)
 
@@ -84,7 +90,9 @@ def main():
     # pythonw has no standard output handles on some Windows installations.
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf8")
     try:
+        phase = "runtime self-test"
         self_test()
+        phase = "V7 profile and cache"
         import engine
         from keyring.backends.Windows import WinVaultKeyring
         source = engine.ROOT.resolve()
@@ -94,6 +102,7 @@ def main():
             snapshot(source / name, cache / name)
         engine.CACHE = cache
         engine.init_cache()
+        phase = "Windows credential vault"
         store = WinVaultKeyring()
 
         def ready():
@@ -102,7 +111,8 @@ def main():
             tmp.replace(marker)
             report("Local engine ready. Verifying cloud and FYERS.")
 
+        phase = "V7 profile and cloud credential validation"
         engine.main(managed=(store, PROJECT, service_name, ready, report, version))
     except Exception as exc:
-        report(f"Startup failed ({type(exc).__name__}). Check the V7 profile and saved V8.2 cloud credential.")
+        report(f"Startup failed at {phase} ({type(exc).__name__}). Check the V7 profile and saved V8.2 cloud credential.")
         return 1
