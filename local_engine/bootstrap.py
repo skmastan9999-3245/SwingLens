@@ -70,10 +70,12 @@ class Supervisor:
                    SWINGLENS_HOME=str(self.root))
         for name in ("SWINGLENS_SUPABASE_SECRET", "SWINGLENS_SUPABASE_URL"):
             env.pop(name, None)
+        LOG.info("Launching verified worker %s", version)
         self.child = subprocess.Popen(
             [str(HERE / "python.exe") if (HERE / "python.exe").is_file() else sys.executable, "-I", "-B", str(app)], cwd=self.root, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        LOG.info("Worker launched pid=%s", self.child.pid)
         return marker
 
     def start(self):
@@ -109,10 +111,11 @@ class Supervisor:
             self.close()
             self.marker = self.launch(version)
             if not self.healthy(version):
+                LOG.warning("Candidate %s failed readiness; exit=%s; marker=%s", version, self.child.poll(), self.marker.exists())
                 raise RuntimeError("Worker did not become ready")
             self.slots.confirm_healthy(version)
         except Exception as exc:
-            LOG.warning("Update failed (%s)", type(exc).__name__)
+            LOG.warning("Update failed (%s)", safe_error(exc))
             self.close()
             old = self.slots.rollback()
             self.marker = self.launch(old)
