@@ -14,6 +14,12 @@ STORAGE = {"release-assets.githubusercontent.com", "objects.githubusercontent.co
 SERVICE = "SwingLens release downloads"
 
 
+class ReleaseHTTPError(OSError):
+    def __init__(self, status):
+        self.status = int(status)
+        super().__init__(f"Release HTTP {self.status}")
+
+
 def github_get(endpoint, limit, token, binary=False):
     host, target = API, PREFIX + endpoint
     headers = {"User-Agent": "SwingLens-Windows", "Authorization": "Bearer " + token,
@@ -34,7 +40,7 @@ def github_get(endpoint, limit, token, binary=False):
                 headers = {"User-Agent": "SwingLens-Windows"}
                 continue
             if response.status != 200:
-                raise OSError(f"Release HTTP {response.status}")
+                raise ReleaseHTTPError(response.status)
             if int(response.getheader("Content-Length", "0")) > limit:
                 raise ValueError("Response too large")
             out = bytearray()
