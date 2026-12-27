@@ -1,0 +1,38 @@
+package com.swinglens;
+import java.net.*;
+import java.net.http.*;
+import java.time.*;
+import java.util.*;
+import java.nio.charset.StandardCharsets;
+public final class FyersClient {
+ private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
+ private final String auth;
+ private long nextNanos;
+ private Instant cooldown=Instant.EPOCH;
+ public FyersClient(String client,String token){
+  if(client==null||client.isBlank()||token==null||token.isBlank())throw new IllegalArgumentException("Missing FYERS credentials");
+  auth=token.startsWith(client+":")?token:client+":"+token;
+ }
+ private synchronized void pace() throws InterruptedException {
+  if(Instant.now().isBefore(cooldown))throw new IllegalStateException("FYERS cooldown active");
+  long delay=nextNanos-System.nanoTime();
+  if(delay>0)Thread.sleep(Duration.ofNanos(delay));
+  nextNanos=System.nanoTime()+1_600_000_000L;
+ }
+ public String history(String symbol,LocalDate from,LocalDate to) throws Exception {
+  if(!symbol.startsWith("NSE:")||to.isBefore(from)||to.isAfter(from.plusDays(364)))throw new IllegalArgumentException("Invalid history range");
+  return request("history",Map.of("symbol",symbol,"resolution","D","date_format","1","range_from",from.toString(),"range_to",to.toString(),"cont_flag","0"));
+ }
+ public String quotes(String symbols) throws Exception {return request("quotes",Map.of("symbols",symbols));}
+ private String request(String endpoint,Map<String,String> params) throws Exception {
+  pace();
+  var query=new StringJoiner("&");
+  params.forEach((k,v)->query.add(URLEncoder.encode(k,StandardCharsets.UTF_8)+"="+URLEncoder.encode(v,StandardCharsets.UTF_8)));
+  var req=HttpRequest.newBuilder(URI.create("https://api-t1.fyers.in/data/"+endpoint+"?"+query)).timeout(Duration.ofSeconds(25)).header("Authorization",auth).GET().build();
+  var response=http.send(req,HttpResponse.BodyHandlers.ofString());
+  if(response.statusCode()==429){synchronized(this){cooldown=Instant.now().plusSeconds(300);}throw new IllegalStateException("FYERS rate limited");}
+  if(response.statusCode()==401||response.statusCode()==403)throw new IllegalStateException("FYERS authentication required");
+  if(response.statusCode()!=200)throw new IllegalStateException("FYERS HTTP "+response.statusCode());
+  return response.body();
+ }
+}
