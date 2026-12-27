@@ -24,7 +24,18 @@ public final class Runner {
    if(trades.size()!=1 || !trades.getFirst().reason().equals("stop") || trades.getFirst().entry()!=165 || trades.getFirst().netReturn()>=-0.05) throw new IllegalStateException("Backtest execution fixture failed");
    System.out.println("Java runtime, scanner and backtest self-test passed"); return;
   }
-  System.err.println("V9 prototype: live service not configured. Use --self-test.");
+  if(args.length==3 && args[0].equals("--scan-cache")){
+   var cache=new CandleCache(java.nio.file.Path.of(args[1]));
+   var symbols=java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[2])).stream().map(String::strip).filter(s->s.startsWith("NSE:")).distinct().toList();
+   var histories=new TreeMap<String,List<BreakoutScanner.Candle>>();
+   for(var symbol:symbols)histories.put(symbol,cache.read(symbol));
+   var plans=new ArrayList<StrategySignals.Plan>();
+   for(var item:histories.entrySet())plans.addAll(StrategySignals.evaluate(item.getKey(),item.getValue()));
+   var json=new com.fasterxml.jackson.databind.ObjectMapper();
+   System.out.println(json.writeValueAsString(Map.of("symbols",symbols.size(),"plans",plans)));
+   return;
+  }
+  System.err.println("Use --self-test or --scan-cache <database> <symbols-file>. Live service not configured.");
   System.exit(2);
  }
 }
