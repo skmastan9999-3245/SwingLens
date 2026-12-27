@@ -60,7 +60,9 @@ try{
   await button('FYERS · Connected').waitFor()
   await button('Strategies').click()
   await button('Test Daily momentum breakout').click()
-  assert.equal(await page.getByLabel('Strategy',{exact:true}).locator('option').count(),4)
+  const selector=page.getByRole('combobox',{name:'Strategy',exact:true})
+  await selector.waitFor()
+  assert.equal(await selector.locator('option').count(),4)
   await page.getByLabel('From',{exact:true}).fill('2024-12-25')
   await page.getByLabel('Through',{exact:true}).fill(last)
   await page.getByLabel('Symbols',{exact:true}).fill('RELIANCE, CDSL, BEL')
@@ -90,7 +92,7 @@ try{
   assert.deepEqual(errors,[])
   console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
 }catch(error){
-  console.error(errors,await page.locator('[role="alert"]').allTextContents())
+  console.error(errors,await page.locator('[role="alert"]').allTextContents(),await page.locator('main').innerText({timeout:1500}).catch(()=>''))
   throw error
 }finally{
   await browser.close()

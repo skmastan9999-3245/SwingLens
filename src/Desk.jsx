@@ -304,7 +304,7 @@ export function Research({uid,tab,db,watch,onTab}){
       <button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
     <section hidden={tab!=='Backtest'} className="panel desk">
       <div className="spread wrap"><h2>Strategy backtest</h2><small>LONG ONLY · NSE</small></div>
-      <div className="formgrid"><label>Strategy<select value={params.strategy} disabled={!loaded||!!progress} onChange={e=>set(preset(e.target.value,params))}>
+      <div className="formgrid"><label>Strategy<select aria-label="Strategy" value={params.strategy} disabled={!loaded||!!progress} onChange={e=>set(preset(e.target.value,params))}>
         {Object.entries(strategies).map(([key,item])=><option key={key} value={key}>{item.name}</option>)}</select></label></div>
       <p>{strategy.rule} All strategies require close &gt; EMA 50 &gt; EMA 200 and at least ₹5 crore average daily turnover. Volume is compared with the previous 20 sessions. Stops use a 14-session ATR with a 10% distance cap.</p>
       <form onSubmit={test}>
