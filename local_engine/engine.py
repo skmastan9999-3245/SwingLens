@@ -30,20 +30,37 @@ def main():
     import sys
     sys.path.insert(0,str(ROOT))
     from swinglens_fyers_data import SERVICE
-    prefs=json.loads((ROOT/"swinglens_preferences.json").read_text())
-    client=prefs["client"]
+    prefs=json.loads((ROOT/"swinglens_preferences.json").read_text()) if (ROOT/"swinglens_preferences.json").exists() else {}
+    client=prefs.get("client") or input("FYERS App ID: ").strip()
     symbols=sorted(set(s.strip() for s in (ROOT/"nse_symbols.txt").read_text().splitlines() if s.strip().startswith("NSE:")))
     if not symbols: raise RuntimeError("Empty V7 symbol universe")
     url=os.environ.get("SWINGLENS_SUPABASE_URL") or input("Supabase project URL: ").strip()
     if not url.startswith("https://") or not url.endswith(".supabase.co"): raise ValueError("Use the HTTPS Supabase project URL")
-    secret=os.environ.get("SWINGLENS_SUPABASE_SECRET") or getpass("Supabase secret key (local only): ").strip()
+    secret=os.environ.get("SWINGLENS_SUPABASE_SECRET") or keyring.get_password("SwingLens Cloud",url) or getpass("Supabase secret key (local only): ").strip()
     if not secret.startswith("sb_secret_"): raise ValueError("Expected new Supabase secret key")
+    keyring.set_password("SwingLens Cloud",url,secret)
     http=requests.Session()
     http.headers.update({"apikey":secret,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"})
     def write(table,rows):
         if rows:
             res=http.post(url+"/rest/v1/"+table,json=rows,timeout=20)
             if not res.ok: raise RuntimeError("Database "+table+" HTTP "+str(res.status_code))
+    def publish_signals(rows):
+        today=datetime.now(IST).date().isoformat()
+        with sqlite3.connect((ROOT/"fyers_history.sqlite3").as_uri()+"?mode=ro",uri=True) as db:
+            for q in rows:
+                if not q["volume"] or not q["previous_close"]: continue
+                d=pd.read_sql_query("SELECT date,open,high,low,close,volume FROM candles WHERE symbol=? AND date<? ORDER BY date DESC LIMIT 120",db,params=(q["symbol"],today)).iloc[::-1]
+                if len(d)<50: continue
+                # Skip stale or potentially unadjusted corporate-action history.
+                if (datetime.fromisoformat(today)-datetime.fromisoformat(d.date.iloc[-1])).days>7 or abs(d.close.iloc[-1]/q["previous_close"]-1)>.02: continue
+                d=pd.concat([d,pd.DataFrame([dict(date=today,close=q["ltp"],high=q["high_price"],low=q["low_price"],open=q["open_price"],volume=q["volume"])])],ignore_index=True)
+                last=indicators(d).iloc[-1]
+                if not last.breakout: continue
+                params={"symbol":"eq."+q["symbol"],"signal_type":"eq.INTRADAY_BREAKOUT","detected_at":"gte."+today+"T00:00:00+05:30","select":"id","limit":1}
+                res=http.get(url+"/rest/v1/breakout_signals",params=params,timeout=20)
+                res.raise_for_status()
+                if not res.json(): write("breakout_signals",[dict(symbol=q["symbol"],signal_type="INTRADAY_BREAKOUT",timeframe="D",price=q["ltp"],breakout_level=float(last.high20),volume_ratio=float(last.relvol),status="NEW")])
     def heartbeat(connected,running,done=0,**extra):
         write("scanner_status",[dict(engine_id="local-engine",engine_version="8.2.0",fyers_connected=connected,scanner_running=running,total_symbols=len(symbols),scanned_symbols=done,live_subscriptions=0,last_heartbeat=stamp(),**extra)])
     for i in range(0,len(symbols),250):
@@ -72,15 +89,19 @@ def main():
                     for q in response.get("d",[]):
                         v=q.get("v",{}); s=q.get("n")
                         if q.get("s")!="ok" or s not in batch or number(v.get("lp")) is None: continue
-                        vol=number(v.get("volume"))
+                        vol=number(v.get("volume",v.get("vol_traded_today")))
                         rows.append(dict(symbol=s,ltp=number(v.get("lp")),open_price=number(v.get("open_price")),high_price=number(v.get("high_price")),low_price=number(v.get("low_price")),previous_close=number(v.get("prev_close_price")),change_pct=number(v.get("chp")),volume=int(vol) if vol is not None else None,updated_at=stamp()))
                     write("market_quotes",rows); done+=len(rows)
+                    publish_signals(rows)
                     heartbeat(True,True,done,error_message=None)
                 heartbeat(True,False,done,last_scan_at=stamp(),error_message=None)
                 print("Quotes synchronized:",done)
                 # Keep heartbeat fresh during cooldown. No streaming subscriptions.
                 for _ in range(6):
-                    time.sleep(60); heartbeat(True,False,done)
+                    time.sleep(60)
+                    probe=api.quotes({"symbols":"NSE:RELIANCE-EQ"})
+                    if probe.get("s")!="ok" or not any(q.get("s")=="ok" for q in probe.get("d",[])): raise RuntimeError("FYERS verification failed")
+                    heartbeat(True,False,done)
             except Exception as e:
                 print("Engine error:",type(e).__name__)
                 try: heartbeat(False,False,error_message=type(e).__name__)
