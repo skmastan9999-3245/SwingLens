@@ -82,6 +82,8 @@ try{
   await page.getByText('Active strategy · Buy plans',{exact:true}).waitFor()
   assert.ok(checks>=2)
   await button('Backtest').click()
+  await button('Active on this browser').waitFor()
+  await page.getByLabel('Target · R',{exact:true}).fill('3')
   await button('Run backtest').click()
   await button('Use tested strategy').waitFor()
   assert.equal(histories,count)
