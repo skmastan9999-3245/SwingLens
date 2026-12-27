@@ -22,7 +22,9 @@ public final class Runner {
    fixture.add(new BreakoutScanner.Candle(LocalDate.of(2025,1,1).plusDays(60),165,180,150,170,1000));
    var trades=Backtest.run("NSE:TEST-EQ",fixture,0.05,1.5,10,0.001);
    if(trades.size()!=1 || !trades.getFirst().reason().equals("stop") || trades.getFirst().entry()!=165 || trades.getFirst().netReturn()>=-0.05) throw new IllegalStateException("Backtest execution fixture failed");
-   System.out.println("Java runtime, scanner and backtest self-test passed"); return;
+   var plans=StrategySignals.evaluate("NSE:TEST-EQ",bars);
+   if(plans.stream().noneMatch(p->p.strategy().equals("Momentum breakout")&&p.trigger()>p.stop()&&p.target()>p.trigger()&&p.relativeVolume()==3.0)) throw new IllegalStateException("Trade plan fixture failed");
+   System.out.println("Java runtime, scanner, trade plans and backtest self-test passed"); return;
   }
   if(args.length==3 && args[0].equals("--scan-cache")){
    var cache=new CandleCache(java.nio.file.Path.of(args[1]));
@@ -30,9 +32,12 @@ public final class Runner {
    var histories=new TreeMap<String,List<BreakoutScanner.Candle>>();
    for(var symbol:symbols)histories.put(symbol,cache.read(symbol));
    var plans=new ArrayList<StrategySignals.Plan>();
-   for(var item:histories.entrySet())plans.addAll(StrategySignals.evaluate(item.getKey(),item.getValue()));
+   try(var pool=Executors.newFixedThreadPool(Math.max(1,Runtime.getRuntime().availableProcessors()))){
+    var tasks=histories.entrySet().stream().<Callable<List<StrategySignals.Plan>>>map(item->()->StrategySignals.evaluate(item.getKey(),item.getValue())).toList();
+    for(var result:pool.invokeAll(tasks))plans.addAll(result.get());
+   }
    var json=new com.fasterxml.jackson.databind.ObjectMapper();
-   System.out.println(json.writeValueAsString(Map.of("symbols",symbols.size(),"plans",plans)));
+   System.out.println(json.writeValueAsString(Map.of("symbols",symbols.size(),"symbolsWithHistory",histories.values().stream().filter(v->v.size()>=55).count(),"generatedAt",java.time.Instant.now().toString(),"plans",plans)));
    return;
   }
   System.err.println("Use --self-test or --scan-cache <database> <symbols-file>. Live service not configured.");
