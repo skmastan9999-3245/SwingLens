@@ -256,6 +256,11 @@ def main(managed=None):
     try:
         while True:
             try:
+                if managed and (CACHE.parent / "pause").exists():
+                    heartbeat(False, False, error_message="Scanner paused on PC")
+                    last_probe = 0
+                    time.sleep(10)
+                    continue
                 if not synced:
                     for i in range(0,len(symbols),250):
                         write("stocks",[dict(symbol=s,exchange="NSE",is_active=True) for s in symbols[i:i+250]])
@@ -277,6 +282,8 @@ def main(managed=None):
                     time.sleep(30); continue
                 done=0
                 for i in range(0,len(symbols),50):
+                    if managed and (CACHE.parent / "pause").exists():
+                        break
                     batch=symbols[i:i+50]
                     response=api.quotes({"symbols":",".join(batch)})
                     if response.get("s")!="ok": raise RuntimeError("FYERS batch failed")
@@ -289,11 +296,15 @@ def main(managed=None):
                     write("market_quotes",rows); done+=len(rows)
                     publish_signals(rows)
                     heartbeat(True,True,done,error_message=None)
+                if managed and (CACHE.parent / "pause").exists():
+                    continue
                 heartbeat(True,False,done,last_scan_at=stamp(),error_message=None)
                 history(api, done)
                 print("Quotes synchronized:",done)
                 # Keep heartbeat fresh during cooldown. No streaming subscriptions.
                 for _ in range(6):
+                    if managed and (CACHE.parent / "pause").exists():
+                        break
                     time.sleep(60)
                     probe=api.quotes({"symbols":"NSE:RELIANCE-EQ"})
                     if probe.get("s")!="ok" or not any(q.get("s")=="ok" for q in probe.get("d",[])): raise RuntimeError("FYERS verification failed")

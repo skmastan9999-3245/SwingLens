@@ -6,7 +6,7 @@ This build is for the existing private SwingLens project. It expects the V7 fold
 
 1. Create a random 32-byte signing seed locally with a trusted cryptographic random generator. Encode the 32 bytes as standard Base64. Keep a secure backup with the owner. Never share it in chat or commit it. Use the same key for all future releases.
 2. Save it as the [Actions secret](https://github.com/skmastan9999-3245/SwingLens/settings/secrets/actions/new) named `SWINGLENS_RELEASE_SEED_B64`. Protect the main branch and restrict release workflow changes to trusted maintainers.
-3. Open [Windows runner](https://github.com/skmastan9999-3245/SwingLens/actions/workflows/runner.yml) and run on main. Future pushes with a new installer/VERSION trigger tests and publishing automatically. The release tag is immutable by convention. Never reuse a published version.
+3. Open [Windows runner](https://github.com/skmastan9999-3245/SwingLens/actions/workflows/runner.yml) and run on main. Future runner changes on main automatically trigger tests and publishing. The workflow adds its run number to the patch in installer/VERSION, so a new worker gets a new version without manual edits. The release tag is immutable by convention. Never reuse a published version.
 4. Download SwingLensSetup.exe only from the private [repository releases](https://github.com/skmastan9999-3245/SwingLens/releases). The installer is the trust anchor. Check its SHA-256 against the release record. Payload signing is separate from Windows Authenticode. This project does not supply an Authenticode certificate.
 
 ## Once on the PC

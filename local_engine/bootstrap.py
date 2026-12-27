@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(HERE))
 
+from pc_bridge import pair, serve
 from release_verify import version_tuple
 from update_feed import REPO, SERVICE, download
 from update_slots import Slots, atomic_json, exclusive, verify_folder
@@ -219,6 +220,8 @@ def settings(root):
     ttk.Button(buttons, text="Save, start and check", command=start).pack(side="left")
     ttk.Button(buttons, text="Stop runner", command=lambda: (root / "stop").touch()).pack(side="left", padx=6)
     ttk.Button(buttons, text="Remove update token", command=disable).pack(side="left")
+    ttk.Button(frame, text="Open dashboard and pair this browser",
+               command=lambda: webbrowser.open(pair(root))).grid(sticky="ew", pady=12)
     refresh()
     window.mainloop()
 
@@ -241,7 +244,12 @@ def main():
             LOG.setLevel(logging.INFO)
             try:
                 slots = Slots(root, (HERE / "release.pub").read_bytes())
-                Supervisor(slots, HERE / "bundled").run()
+                server = serve(root)
+                try:
+                    Supervisor(slots, HERE / "bundled").run()
+                finally:
+                    server.shutdown()
+                    server.server_close()
             except Exception as exc:
                 status(root, f"Runner unavailable ({type(exc).__name__}). Check installation.")
                 return 1

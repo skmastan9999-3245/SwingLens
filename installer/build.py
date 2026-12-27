@@ -60,7 +60,7 @@ def runtime():
     subprocess.run([sys.executable, "-m", "pip", "install", "--no-compile",
                     "--target", str(STAGE / "Lib" / "site-packages"),
                     "-r", str(ENGINE / "requirements.txt")], check=True)
-    for name in ("bootstrap.py", "release_verify.py", "update_slots.py", "update_feed.py"):
+    for name in ("bootstrap.py", "pc_bridge.py", "release_verify.py", "update_slots.py", "update_feed.py"):
         shutil.copy2(ENGINE / name, STAGE)
     exe = str(STAGE / "python.exe")
     subprocess.run([exe, "-I", "-B", "-c",

@@ -206,3 +206,11 @@ class History(unittest.TestCase):
         self.addCleanup(db.close)
         self.assertEqual(db.execute("select count(*) from candles").fetchone()[0],0)
         self.assertEqual(self.db.execute("select count(*) from candles").fetchone()[0],1)
+
+class BuildVersion(unittest.TestCase):
+    def test_auto_release(self):
+        from version import version
+        self.assertEqual(version("8.3.0",21),"8.3.21")
+        self.assertGreater(version_tuple(version("8.3.0",10)),version_tuple(version("8.3.0",9)))
+        with self.assertRaises(ValueError):
+            version("8.3.0",0)
