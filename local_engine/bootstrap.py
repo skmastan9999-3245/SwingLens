@@ -16,11 +16,22 @@ if __name__ == "__main__":
 
 from pc_bridge import pair, serve
 from release_verify import version_tuple
-from update_feed import REPO, SERVICE, download
+from update_feed import REPO, SERVICE, download, ReleaseHTTPError
 from update_slots import Slots, atomic_json, exclusive, verify_folder
 
 LOG = logging.getLogger("SwingLens")
 INTERVAL = 6 * 3600
+
+
+def safe_error(exc):
+    # Never expose credentials, URLs, headers or arbitrary exception text.
+    if isinstance(exc, ReleaseHTTPError):
+        hints = {401: "Check token validity", 403: "Check repository Contents permission or rate limit",
+                 404: "Check private repository access and stable release availability"}
+        return f"HTTP {exc.status}: {hints.get(exc.status, 'Release request failed')}"
+    if isinstance(exc, OSError):
+        return f"{type(exc).__name__} (errno={exc.errno}, winerror={getattr(exc, 'winerror', None)})"
+    return type(exc).__name__
 
 
 def vault():
@@ -60,7 +71,7 @@ class Supervisor:
         for name in ("SWINGLENS_SUPABASE_SECRET", "SWINGLENS_SUPABASE_URL"):
             env.pop(name, None)
         self.child = subprocess.Popen(
-            [sys.executable, "-I", "-B", str(app)], cwd=self.root, env=env,
+            [str(HERE / "python.exe") if (HERE / "python.exe").is_file() else sys.executable, "-I", "-B", str(app)], cwd=self.root, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return marker
@@ -129,7 +140,7 @@ class Supervisor:
                     version = self.slots.stage(work, floor)
         except Exception as exc:
             # Never include request headers, temporary URLs or server response text.
-            status(self.root, f"Update check failed ({type(exc).__name__}). Kept installed version.")
+            status(self.root, f"Update check failed ({safe_error(exc)}). Kept installed version.")
             return
         return self.switch(version)
 
@@ -147,7 +158,7 @@ class Supervisor:
                 if self.child.poll() is not None:
                     if time.monotonic() - started > 300:
                         delay = 5
-                    LOG.warning("Worker stopped. Retrying in %d seconds", delay)
+                    LOG.warning("Worker stopped (exit=%s). Retrying in %d seconds", self.child.returncode, delay)
                     self.close()
                     for _ in range(delay):
                         if (self.root / "stop").exists():
@@ -207,7 +218,7 @@ def settings(root):
                 token.delete(0, "end")
             (root / "stop").unlink(missing_ok=True)
             (root / "check").touch()
-            subprocess.Popen([sys.executable, "-I", "-B", str(HERE / "bootstrap.py")], cwd=HERE)
+            subprocess.Popen([str(HERE / "python.exe") if (HERE / "python.exe").is_file() else sys.executable, "-I", "-B", str(HERE / "bootstrap.py")], cwd=HERE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:
             messagebox.showerror("SwingLens", "Check the fine-grained token and Windows Credential Manager.")
 
@@ -251,7 +262,7 @@ def main():
                     server.shutdown()
                     server.server_close()
             except Exception as exc:
-                status(root, f"Runner unavailable ({type(exc).__name__}). Check installation.")
+                status(root, f"Runner unavailable ({safe_error(exc)}). Check installation.")
                 return 1
     except OSError:
         return 1  # Another launcher owns the file lock.
