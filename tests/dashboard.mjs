@@ -83,7 +83,7 @@ try{
   await button('FYERS · Connected').waitFor()
   await page.getByText('Active strategy · Buy plans',{exact:true}).waitFor()
   assert.ok(checks>=2)
-  await button('Backtest').click()
+  await button('Open backtest').click()
   await button('Active on this browser').waitFor()
   await page.getByLabel('Target · R',{exact:true}).fill('3')
   await button('Run backtest').click()
