@@ -1,11 +1,12 @@
 """Offline per-symbol breakout event study; not a capital-constrained portfolio."""
 import sqlite3
+from contextlib import closing
 import pandas as pd
 
 def run(db_path, start, end, holding_days=10, cost_bps=30):
     if not 1 <= holding_days <= 252 or not 0 <= cost_bps < 10000:
         raise ValueError("Invalid parameters")
-    with sqlite3.connect(db_path) as db:
+    with closing(sqlite3.connect(db_path)) as db, db:
         data = pd.read_sql_query(
             "SELECT symbol,date,open,high,low,close,volume FROM candles WHERE date<=? ORDER BY symbol,date",
             db, params=(end,))

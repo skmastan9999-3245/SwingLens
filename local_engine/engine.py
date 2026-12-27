@@ -1,5 +1,6 @@
 """SwingLens polling bridge. The managed launcher supplies isolated cache and vault settings."""
 import os, json, time, sqlite3, math
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from getpass import getpass
@@ -33,7 +34,7 @@ class AuthRequired(RuntimeError):
 
 
 def init_cache():
-    with sqlite3.connect(CACHE / "fyers_history.sqlite3", timeout=20) as db:
+    with closing(sqlite3.connect(CACHE / "fyers_history.sqlite3", timeout=20)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS candles(
             symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume INTEGER,
             PRIMARY KEY(symbol,date))""")
@@ -71,7 +72,7 @@ class RateLimitedAPI:
     def __init__(self, api):
         self.api=api
     def call(self, method, payload):
-        with sqlite3.connect(CACHE/"v82_budget.sqlite3",timeout=30) as db:
+        with closing(sqlite3.connect(CACHE/"v82_budget.sqlite3",timeout=30)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS requests(ts REAL)")
             db.execute("CREATE TABLE IF NOT EXISTS cooldown(id INTEGER PRIMARY KEY, until REAL)")
             db.execute("BEGIN IMMEDIATE")
@@ -93,7 +94,7 @@ class RateLimitedAPI:
             code=str(response.get("code",""))
             message=str(response.get("message","")).lower()
             if code in ("429","-429") or "rate limit" in message or "too many requests" in message:
-                with sqlite3.connect(CACHE/"v82_budget.sqlite3") as db:
+                with closing(sqlite3.connect(CACHE/"v82_budget.sqlite3")) as db, db:
                     db.execute("INSERT OR REPLACE INTO cooldown VALUES(1,?)",(time.time()+300,))
                 raise Throttled()
             if code in ("401","403","-8","-15","-16","-17") or "invalid token" in message:
@@ -116,7 +117,7 @@ def sync_history(api, symbols, limit=20):
     end = last_close(datetime.now(IST))
     target = end - timedelta(days=1824)
     failed = 0
-    with sqlite3.connect(CACHE / "fyers_history.sqlite3", timeout=20) as db:
+    with closing(sqlite3.connect(CACHE / "fyers_history.sqlite3", timeout=20)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS sl_span(symbol TEXT PRIMARY KEY, first TEXT, last TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS sl_retry(symbol TEXT PRIMARY KEY, retry_at REAL, attempts INTEGER)")
         spans = {s:(datetime.fromisoformat(a).date(),datetime.fromisoformat(b).date())
@@ -218,7 +219,7 @@ def main(managed=None):
             if not 200 <= res.status_code < 300: raise RuntimeError("Database "+table+" HTTP "+str(res.status_code))
     def publish_signals(rows):
         today=datetime.now(IST).date().isoformat()
-        with sqlite3.connect((CACHE/"fyers_history.sqlite3").as_uri()+"?mode=ro",uri=True) as db:
+        with closing(sqlite3.connect((CACHE/"fyers_history.sqlite3").as_uri()+"?mode=ro",uri=True)) as db, db:
             for q in rows:
                 if not q["volume"] or not q["previous_close"]: continue
                 d=pd.read_sql_query("SELECT date,open,high,low,close,volume FROM candles WHERE symbol=? AND date<? ORDER BY date DESC LIMIT 120",db,params=(q["symbol"],today)).iloc[::-1]
