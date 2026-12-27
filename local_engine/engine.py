@@ -41,6 +41,31 @@ def init_cache():
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS sl_symbol_date ON candles(symbol,date)")
 
 
+class MarketData:
+    """FYERS v3 market-data-only transport. Keep credentials on the original host."""
+    def __init__(self, client, token):
+        import requests
+        self.http = requests.Session()
+        self.http.trust_env = False
+        auth = token if token.startswith(client + ":") else client + ":" + token
+        self.http.headers["Authorization"] = auth
+
+    def _request(self, endpoint, params):
+        r = self.http.get("https://api-t1.fyers.in/data/" + endpoint, params=params,
+                          timeout=(5,20), allow_redirects=False)
+        if r.status_code in (401,403,429):
+            return {"s":"error","code":r.status_code}
+        if r.status_code != 200:
+            raise OSError("FYERS data unavailable")
+        return r.json()
+
+    def history(self, params):
+        return self._request("history", params)
+
+    def quotes(self, params):
+        return self._request("quotes", params)
+
+
 class RateLimitedAPI:
     """Conservative local budget, shared across engine restarts; not broker quota discovery."""
     def __init__(self, api):
@@ -55,54 +80,80 @@ class RateLimitedAPI:
             count,last=db.execute("SELECT COUNT(*),MAX(ts) FROM requests").fetchone()
             until=db.execute("SELECT until FROM cooldown WHERE id=1").fetchone()
             if count>=4000 or (until and until[0]>now): raise Throttled()
-            if last is not None: time.sleep(max(0,3-(now-last)))
+            if method == "history" and count >= 3600:
+                raise Throttled()  # retain room for broker checks and scans
+            if last is not None:
+                if last > now + 5:
+                    raise Throttled()
+                time.sleep(max(0,1.6-(now-last)))
             db.execute("INSERT INTO requests VALUES(?)",(time.time(),))
             db.commit()
         response=getattr(self.api,method)(payload)
         if isinstance(response,dict):
             code=str(response.get("code",""))
             message=str(response.get("message","")).lower()
-            if code=="429" or "rate limit" in message or "too many requests" in message:
+            if code in ("429","-429") or "rate limit" in message or "too many requests" in message:
                 with sqlite3.connect(CACHE/"v82_budget.sqlite3") as db:
                     db.execute("INSERT OR REPLACE INTO cooldown VALUES(1,?)",(time.time()+300,))
                 raise Throttled()
-            if code in ("401","403","-8","-16","-17") or "invalid token" in message:
+            if code in ("401","403","-8","-15","-16","-17") or "invalid token" in message:
                 raise AuthRequired()
         return response
     def quotes(self,payload): return self.call("quotes",payload)
     def history(self,payload): return self.call("history",payload)
 
-def history_start(end,count,last):
-    if count>=250 and last:
-        return min(end,max(end-timedelta(days=400),datetime.fromisoformat(last).date()-timedelta(days=7)))
-    return end-timedelta(days=400)
+def last_close(now):
+    day = now.date()
+    if now.hour < 16:
+        day -= timedelta(days=1)
+    while day.weekday() > 4:
+        day -= timedelta(days=1)
+    return day
+
 
 def sync_history(api, symbols, limit=20):
-    """One failed symbol does not invalidate a successful FYERS quote probe."""
-    today = datetime.now(IST).date()
-    end = today - timedelta(days=1)
+    """Cover a rolling five-year target, one <=365-day window per symbol per turn."""
+    end = last_close(datetime.now(IST))
+    target = end - timedelta(days=1824)
     failed = 0
     with sqlite3.connect(CACHE / "fyers_history.sqlite3", timeout=20) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS v82_history_sync(symbol TEXT PRIMARY KEY, checked TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS sl_span(symbol TEXT PRIMARY KEY, first TEXT, last TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS sl_retry(symbol TEXT PRIMARY KEY, retry_at REAL, attempts INTEGER)")
-        checked = dict(db.execute("SELECT symbol,checked FROM v82_history_sync"))
+        spans = {s:(datetime.fromisoformat(a).date(),datetime.fromisoformat(b).date())
+                 for s,a,b in db.execute("SELECT * FROM sl_span")}
         retry = {s:(t,n) for s,t,n in db.execute("SELECT * FROM sl_retry")}
-        pending = sorted((s for s in symbols if checked.get(s) != today.isoformat()
-                          and retry.get(s,(0,))[0] <= time.time()),
-                         key=lambda s: (s in retry, checked.get(s,""), s))
-        for symbol in pending[:limit]:
-            count,last = db.execute("SELECT COUNT(*),MAX(date) FROM candles WHERE symbol=?", (symbol,)).fetchone()
-            start = history_start(end, count, last)
+        pending = []
+        for symbol in symbols:
+            if retry.get(symbol,(0,))[0] > time.time():
+                continue
+            if symbol not in spans:
+                # Keep imported V7 bars. The first refresh also repairs holes in the last year.
+                pending.append((0,0,symbol,end-timedelta(days=364),end))
+                continue
+            first,last = spans[symbol]
+            if last < end:
+                start = max(target,last-timedelta(days=3))
+                pending.append((1,last.toordinal(),symbol,start,min(start+timedelta(days=364),end)))
+            elif first > target:
+                pending.append((2,-first.toordinal(),symbol,max(target,first-timedelta(days=365)),first-timedelta(days=1)))
+        pending.sort()
+        for priority,_,symbol,start,until in pending[:limit]:
             rows = {}
             try:
                 result = api.history(dict(symbol=symbol, resolution="D", date_format="1",
-                                          range_from=start.isoformat(), range_to=end.isoformat(), cont_flag="1"))
+                                          range_from=start.isoformat(), range_to=until.isoformat(), cont_flag="0"))
+                if priority == 2 and isinstance(result,dict) and result.get("s") == "no_data":
+                    # FYERS explicitly has no bars for this older interval, e.g. before listing.
+                    db.execute("UPDATE sl_span SET first=? WHERE symbol=?", (start.isoformat(),symbol))
+                    db.execute("DELETE FROM sl_retry WHERE symbol=?", (symbol,))
+                    db.commit()
+                    continue
                 if not isinstance(result,dict) or result.get("s") != "ok":
                     raise ValueError("History unavailable")
                 for candle in result["candles"]:
                     ts,o,h,low,c,v = map(float, candle)
                     day = datetime.fromtimestamp(ts, IST).date()
-                    if (not start <= day <= end or not all(map(math.isfinite, (o,h,low,c,v)))
+                    if (not start <= day <= until or not all(map(math.isfinite, (o,h,low,c,v)))
                             or not 0 < low <= min(o,c) <= max(o,c) <= h or not 0 <= v < 2**63):
                         raise ValueError("Invalid daily candle")
                     rows[day] = (symbol, day.isoformat(), o,h,low,c,int(v))
@@ -121,14 +172,15 @@ def sync_history(api, symbols, limit=20):
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT(symbol,date) DO UPDATE SET open=excluded.open,
                 high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume""", rows.values())
             db.execute("DELETE FROM sl_retry WHERE symbol=?", (symbol,))
-            db.execute("INSERT OR REPLACE INTO v82_history_sync VALUES(?,?)", (symbol,today.isoformat()))
+            db.execute("""INSERT INTO sl_span VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET
+                          first=min(first,excluded.first), last=max(last,excluded.last)""",
+                       (symbol,start.isoformat(),until.isoformat()))
             db.commit()
     return failed
 
 
 def main(managed=None):
     import requests
-    from fyers_apiv3 import fyersModel
     prefs_path = ROOT / "swinglens_preferences.json"
     prefs = json.loads(prefs_path.read_text(encoding="utf-8-sig")) if prefs_path.exists() else {}
     symbols = sorted({s.strip() for s in (ROOT/"nse_symbols.txt").read_text(encoding="utf-8-sig").splitlines()
@@ -158,6 +210,7 @@ def main(managed=None):
     if not managed:
         keyring.set_password("SwingLens Cloud",url,secret)
     http=requests.Session()
+    http.trust_env = False
     http.headers.update({"apikey":secret,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"})
     def write(table,rows):
         if rows:
@@ -185,8 +238,10 @@ def main(managed=None):
         try:
             failed = sync_history(api,symbols,limit=10)
             issue = f"History retry scheduled for {failed} symbols" if failed else None
-        except (AuthRequired, Throttled):
+        except AuthRequired:
             raise
+        except Throttled:
+            issue = "History paused for request budget"
         except Exception as exc:
             issue = "History paused (" + type(exc).__name__ + ")"
         if issue:
@@ -196,6 +251,7 @@ def main(managed=None):
     if managed:
         ready()
     synced = False
+    last_probe = 0
     try:
         while True:
             try:
@@ -206,15 +262,18 @@ def main(managed=None):
                     synced = True
                 token=keyring.get_password(SERVICE,client)
                 if not token: raise AuthRequired()
-                api=RateLimitedAPI(fyersModel.FyersModel(client_id=client,token=token,is_async=False,log_path=""))
-                probe=api.quotes({"symbols":"NSE:RELIANCE-EQ"})
-                if probe.get("s")!="ok" or not any(q.get("s")=="ok" for q in probe.get("d",[])): raise RuntimeError("FYERS quote verification failed")
+                api=RateLimitedAPI(MarketData(client, token))
+                if time.monotonic() - last_probe > 90 or not last_probe:
+                    last_probe = 0
+                    probe=api.quotes({"symbols":"NSE:RELIANCE-EQ"})
+                    if probe.get("s")!="ok" or not any(q.get("s")=="ok" for q in probe.get("d",[])): raise RuntimeError("FYERS quote verification failed")
+                    last_probe = time.monotonic()
                 heartbeat(True,False,error_message=None)
                 now=datetime.now(IST)
                 if now.weekday()>=5 or not (9,15)<=(now.hour,now.minute)<(15,30):
                     print("Outside weekday market window; bounded history synchronization")
                     history(api)
-                    time.sleep(60); continue
+                    time.sleep(30); continue
                 done=0
                 for i in range(0,len(symbols),50):
                     batch=symbols[i:i+50]
@@ -239,11 +298,13 @@ def main(managed=None):
                     if probe.get("s")!="ok" or not any(q.get("s")=="ok" for q in probe.get("d",[])): raise RuntimeError("FYERS verification failed")
                     heartbeat(True,False,done)
             except Throttled:
+                last_probe = 0
                 report("FYERS calls paused for rate limit or local budget")
                 try: heartbeat(False,False,error_message="Request budget paused. Retrying automatically.")
                 except Exception: pass
                 time.sleep(60)
             except Exception as e:
+                last_probe = 0
                 report("Renew FYERS authorization in V7" if isinstance(e, AuthRequired) else "Engine error · "+type(e).__name__)
                 try: heartbeat(False,False,error_message=type(e).__name__)
                 except Exception: pass

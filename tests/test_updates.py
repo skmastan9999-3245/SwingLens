@@ -172,13 +172,13 @@ class History(unittest.TestCase):
 
     def test_bad_data_never_checkpoints_or_blocks_next_symbol(self):
         api = Mock()
-        ts = int((datetime.now(engine.IST)-timedelta(days=2)).timestamp())
+        ts = int(datetime.combine(engine.last_close(datetime.now(engine.IST)),datetime.min.time(),engine.IST).timestamp())
         api.history.side_effect = [dict(s="error"), TimeoutError(),
              dict(s="ok",candles=[[ts,10,11,4,float("nan"),100]]),
              dict(s="ok",candles=[[ts,10,11,4,9,100]])]
         symbols = ["3BBLACKBIO","B","C","D"]
         self.assertEqual(engine.sync_history(api,symbols),3)
-        self.assertEqual(engine.sync_history(api,symbols),0)
+        self.assertEqual(engine.sync_history(api,symbols[:3]),0)
         self.assertEqual(api.history.call_count,4)
         self.assertEqual(self.db.execute("select symbol from candles").fetchall(),[("D",)])
         self.assertEqual(self.db.execute("select count(*) from sl_retry").fetchone()[0],3)

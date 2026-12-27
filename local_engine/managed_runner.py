@@ -47,9 +47,8 @@ def self_test():
     import backtest_v83
     import keyring
     import requests
-    from fyers_apiv3 import fyersModel
     import pandas as pd
-    assert callable(fyersModel.FyersModel) and callable(backtest_v83.run)
+    assert callable(engine.MarketData) and callable(backtest_v83.run)
     frame = pd.DataFrame({"close": range(100, 160), "high": range(101, 161), "volume": [100]*60})
     if engine.indicators(frame).iloc[-1].breakout:
         raise RuntimeError("Signal check failed")
