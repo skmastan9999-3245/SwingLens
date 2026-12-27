@@ -82,6 +82,10 @@ test('approved OAuth, redirect validation, page reload verification, expiry and 
     throw Error('Unexpected endpoint')
   })
   const start=await call(req({action:'connect',app:'EXAMPLE-100',hash:'a'.repeat(64)}))
+  const login=new URL(start.value.url)
+  assert.equal(login.origin,'https://api-t1.fyers.in')
+  assert.deepEqual(login.searchParams.getAll('redirect_uri'),[origin+'/api/fyers'])
+  assert.equal(login.searchParams.get('client_id'),'EXAMPLE-100')
   const state=new URL(start.value.url).searchParams.get('state')
   const flow=start.headers['Set-Cookie'].split(';')[0]
   const bad=await call(req({},flow,{state:'wrong',auth_code:'fake'}))
@@ -106,4 +110,14 @@ test('approved OAuth, redirect validation, page reload verification, expiry and 
   const cross=req({action:'status'},saved)
   cross.headers.origin='https://elsewhere.invalid'
   assert.equal((await call(cross)).code,403)
+})
+
+test('first-release setup keeps its script pinned and cannot make network requests',async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const {createHash}=await import('node:crypto')
+  const page=await readFile(new URL('../public/release-setup.html',import.meta.url),'utf8')
+  const script=page.split('<script>')[1].split('</script>')[0].replaceAll('\r\n','\n')
+  assert.ok(page.includes("script-src 'sha256-"+createHash('sha256').update(script).digest('base64')+"'"))
+  assert.match(page,/connect-src 'none'/)
+  assert.doesNotMatch(script,/fetch|Storage|sendBeacon|console|XMLHttpRequest/)
 })

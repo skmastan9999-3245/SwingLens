@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'sha256-XoIGI/k2RlkgzqdYpvB0ti89tYgS8PncgP56LSWg41U='; connect-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First release · SwingLens</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.6 system-ui;background:#edf3fa;color:#17324d;margin:0}main{max-width:690px;margin:5vw auto;padding:clamp(18px,5vw,45px);border-radius:16px;background:white}h1{line-height:1.15}a{color:#105b90}small{letter-spacing:.07em}li{margin-top:18px}button{background:#145388;font:inherit;color:white;padding:10px 18px;border:none;border-radius:8px;cursor:pointer}button:disabled{background:#68798a;cursor:default}code{overflow-wrap:anywhere;background:#edf3fa}#status{color:#035e53;font-weight:600}
+</style>
+<main>
+<small>SWINGLENS / REPOSITORY OWNER</small>
+<h1>Sign the first Windows release</h1>
+<p>Use only on a private, trusted device. Skip this page if a signing key already exists. Changing the key prevents installed copies from accepting new updates.</p>
+<ol>
+<li>Open <a target="_blank" rel="noopener noreferrer" href="https://github.com/skmastan9999-3245/SwingLens/settings/secrets/actions/new">New repository secret</a> and enter the name <code>SWINGLENS_RELEASE_SEED_B64</code>.</li>
+<li>Generate one random 32-byte signing key here. This page copies the Base64 value to your clipboard without displaying, saving or uploading it. Turn off clipboard sync and history first. Never send the key in chat.</li>
+</ol>
+<button id="create">Generate and copy key</button>
+<p role="status" id="status"></p>
+<ol start="3">
+<li>Save a private backup in your password manager. Paste the same value into GitHub’s <b>Secret</b> box, then select <b>Add secret</b>. Clear your clipboard afterwards.</li>
+<li>Open <a target="_blank" rel="noopener noreferrer" href="https://github.com/skmastan9999-3245/SwingLens/actions/workflows/runner.yml">Windows runner</a>, select <b>Run workflow</b>, and run on <b>main</b>. Check <a target="_blank" rel="noopener noreferrer" href="https://github.com/skmastan9999-3245/SwingLens/releases">Releases</a> for SwingLensSetup.exe. Future runner pushes start this process automatically.</li>
+</ol>
+<p><a href="/">Return to SwingLens</a></p>
+</main>
+<script>
+const button=document.getElementById('create')
+const message=document.getElementById('status')
+button.onclick=async()=>{
+  if(window.top!==window.self||location.origin!=='https://swinglens-two.vercel.app')return
+  button.disabled=true
+  const seed=crypto.getRandomValues(new Uint8Array(32))
+  try{
+    await navigator.clipboard.writeText(btoa(String.fromCharCode(...seed)))
+    message.textContent='Copied once. Back up the key privately and paste it into GitHub before copying anything else.'
+  }catch{
+    button.disabled=false
+    message.textContent='Unable to copy. Check clipboard access and try again.'
+  }finally{seed.fill(0)}
+}
+</script>
+</html>

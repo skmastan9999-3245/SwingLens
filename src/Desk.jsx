@@ -52,6 +52,11 @@ export function BrokerPanel({db,state,fresh,engine}){
       location.assign(url)
     }catch(e){fail(e.message);wait(false)}
   }
+  useEffect(()=>{
+    const reset=()=>wait(false)
+    window.addEventListener('pageshow',reset)
+    return ()=>window.removeEventListener('pageshow',reset)
+  },[])
   return <div className="two">
     <div className="box">
       <small>MARKET DATA · THIS BROWSER</small>
@@ -59,7 +64,7 @@ export function BrokerPanel({db,state,fresh,engine}){
       {state.connected?<><p>Last verified {new Date(state.verifiedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST. Refreshing this page rechecks the session.</p>
         <button className="outline" onClick={async()=>{try{await broker(db,'disconnect');state.check()}catch(e){fail(e.message)}}}>Disconnect this browser</button></>:
         <form className="stack" onSubmit={connect}>
-          <label>App ID<input required name="app" autoComplete="off" placeholder="Your FYERS App ID including -100"/></label>
+          <label>App ID<input required name="app" autoComplete="off" placeholder="Full ID for your web app, including its suffix"/></label>
           <label>App secret<input required name="secret" type="password" autoComplete="off" placeholder="Used for this authorization"/></label>
           <button disabled={busy} className="primary">{busy?'Opening FYERS…':'Connect FYERS ↗'}</button>
         </form>}
@@ -67,10 +72,12 @@ export function BrokerPanel({db,state,fresh,engine}){
       {(error||state.error)&&<p role="alert">{error||state.error}</p>}
     </div>
     <div className="box soft">
-      <h3>One-time app setup</h3>
-      <p>Register this exact redirect URI in your <a target="_blank" rel="noreferrer" href="https://myapi.fyers.in/dashboard/">FYERS app</a>.</p>
-      <code>{callback}</code><button className="outline" onClick={e=>{const b=e.currentTarget;navigator.clipboard.writeText(callback).then(()=>b.textContent='Copied').catch(()=>b.textContent='Select the URL to copy')}}>Copy URI</button>
-      <p>Complete login and 2FA at FYERS. The app secret is hashed locally. SwingLens exchanges the authorization code on its server and keeps the broker session in a secure HTTP-only cookie. Reconnect after daily expiry.</p>
+      <h3>Set up the web app once</h3>
+      <p>Open the <a target="_blank" rel="noreferrer" href="https://myapi.fyers.in/dashboard/">FYERS API Dashboard ↗</a>. Choose <b>Create non-trading app</b> for SwingLens Web. Keep the existing Windows app unchanged.</p>
+      <p>Paste this exact Redirect URL into FYERS without an extra slash or query string.</p>
+      <code>{callback}</code><button className="outline" onClick={e=>{const b=e.currentTarget;navigator.clipboard.writeText(callback).then(()=>b.textContent='Copied').catch(()=>b.textContent='Select the URL to copy')}}>Copy Redirect URL</button>
+      <p>Use the ID and secret belonging to that same app. If FYERS shows <b>redirectUrl mismatch</b>, compare the saved URL and App ID, then start a new login here.</p>
+      <p>Complete login and 2FA at FYERS. The app secret is hashed locally. SwingLens exchanges the authorization code on its server and keeps the broker session in a secure HTTP-only cookie. FYERS requires fresh authorization after 6:30 am IST each day.</p>
       <p><b>Windows scanner</b> · {fresh?(engine?.fyers_connected?'FYERS verified on PC':'PC broker login required'):'No recent heartbeat'}. It uses the PC’s separate saved credentials. Browser access works independently.</p>
     </div>
   </div>
@@ -102,7 +109,7 @@ export function RunnerPanel({uid,engine,fresh,stamp}){
       </div>
       <p>Last heartbeat · {stamp(engine?.last_heartbeat)} IST</p>
       {engine?.error_message&&<p role="alert">{engine.error_message}</p>}
-      {pc&&<><p>{pc.message}</p><div className="bar">
+      {pc&&<><p>{pc.message}</p><p>{pc.worker}</p><div className="bar">
         <button className="outline" onClick={()=>send(pc.paused?'resume':'pause')}>{pc.paused?'Resume':'Pause'} scanner</button>
         <button className="outline" onClick={()=>send('check')}>Check for updates</button>
       </div></>}
@@ -112,10 +119,16 @@ export function RunnerPanel({uid,engine,fresh,stamp}){
     <div className="box soft">
       <h3>Windows x64 · Private releases</h3>
       <p>The installer appears in GitHub Releases after the Windows tests and signing step pass. An empty release list means there is no published installer.</p>
-      <a className="action" href={repo+'/releases'} target="_blank" rel="noreferrer">View runner releases ↗</a>
+      <div className="bar">
+        <a className="action" href={repo+'/releases'} target="_blank" rel="noreferrer">View published versions ↗</a>
+        <a className="outline" href={repo+'/releases/latest/download/SwingLensSetup.exe'} target="_blank" rel="noreferrer">Latest installer ↗</a>
+      </div>
+      <p>Sign in to GitHub with access to this private project. The installer link works once the first release is published. Check the release notes before installing.</p>
       <p>Install once on the V7 PC. In SwingLens Runner settings, save the read-only GitHub token and choose Open dashboard. The runner checks for signed releases at startup and every six hours.</p>
       <details><summary>Release setup for the repository owner</summary>
         <p>Only for first-time publishing. If you already have a signing key, keep it. Changing it invalidates future updates for installed copies.</p>
+        <p>Generate and back up a private key, save it in <a href={repo+'/settings/secrets/actions/new'} target="_blank" rel="noreferrer">GitHub Actions secrets</a> as <b>SWINGLENS_RELEASE_SEED_B64</b>, then start the <a href={repo+'/actions/workflows/runner.yml'} target="_blank" rel="noreferrer">Windows runner workflow</a> on main.</p>
+        <p><a href="/release-setup.html" target="_blank" rel="noreferrer">Open first-time signing setup ↗</a></p>
         <a href={repo+'/blob/main/installer/README.md'} target="_blank" rel="noreferrer">Signing and installation guide ↗</a>
       </details>
     </div>
