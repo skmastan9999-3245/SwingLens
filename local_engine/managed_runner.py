@@ -37,10 +37,10 @@ def snapshot(source, dest):
         with contextlib.closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as src:
             with contextlib.closing(sqlite3.connect(path)) as db:
                 deadline = time.monotonic() + 45
-            def progress(status, remaining, total):
-                if time.monotonic() >= deadline:
-                    raise TimeoutError('SQLite backup deadline exceeded')
-            src.backup(db, pages=128, progress=progress, sleep=0.1)
+                def progress(status, remaining, total):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('SQLite backup deadline exceeded')
+                src.backup(db, pages=128, progress=progress, sleep=0.1)
                 db.execute("PRAGMA journal_mode=DELETE")
                 if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                     raise ValueError("Invalid snapshot")
