@@ -18,7 +18,11 @@ public final class Runner {
    var b=quiet.getLast();
    quiet.set(59,new BreakoutScanner.Candle(b.date(),b.open(),b.high(),b.low(),b.close(),1000));
    if(!BreakoutScanner.scan(Map.of("NSE:TEST-EQ",quiet)).isEmpty()) throw new IllegalStateException("Volume filter failed");
-   System.out.println("Java runtime and scanner self-test passed"); return;
+   var fixture=new ArrayList<>(bars);
+   fixture.add(new BreakoutScanner.Candle(LocalDate.of(2025,1,1).plusDays(60),165,180,150,170,1000));
+   var trades=Backtest.run("NSE:TEST-EQ",fixture,0.05,1.5,10,0.001);
+   if(trades.size()!=1 || !trades.getFirst().reason().equals("stop") || trades.getFirst().entry()!=165 || trades.getFirst().netReturn()>=-0.05) throw new IllegalStateException("Backtest execution fixture failed");
+   System.out.println("Java runtime, scanner and backtest self-test passed"); return;
   }
   System.err.println("V9 prototype: live service not configured. Use --self-test.");
   System.exit(2);
