@@ -4,7 +4,7 @@ $dest = Join-Path $env:LOCALAPPDATA 'SwingLens\Runner'
 $setup = (Resolve-Path installer/Output/SwingLensSetup.exe).Path
 function Install-Runner {
     Write-Host 'Launching installer (180 second timeout)'
-    $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dest + '"') -PassThru
+    $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="' + (Join-Path $env:TEMP 'SwingLens-install.log') + '"'),('/DIR="' + $dest + '"') -PassThru
     if (!$p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw 'Installer process timed out' }
     $p.Refresh()
     Write-Host "Installer exited: $($p.ExitCode)"
@@ -31,13 +31,15 @@ try {
     Write-Host 'Reinstall and state preservation test'
     Install-Runner
     if (!(Test-Path $sentinel)) { throw 'Upgrade removed existing state' }
-    if (Test-Path (Join-Path $root 'stop')) { throw 'Upgrade did not resume runner' }
     Wait-File (Join-Path $root 'worker.json')
+    if (Test-Path (Join-Path $root 'stop')) { throw 'Upgrade did not resume runner' }
     Write-Host 'Testing stop command'
     & (Join-Path $dest 'python.exe') -I -B (Join-Path $dest 'bootstrap.py') --stop
     if ($LASTEXITCODE -ne 0) { throw 'Stop command failed' }
     Wait-File (Join-Path $root 'stop')
 } finally {
+    $installLog = Join-Path $env:TEMP 'SwingLens-install.log'
+    if (Test-Path $installLog) { Get-Content $installLog -Tail 50 }
     foreach ($name in @('supervisor.log','runner.log','updates.json','worker.json')) {
         $p = Join-Path $root $name
         if (Test-Path $p) { Get-Content $p -Tail 30 }
