@@ -248,6 +248,10 @@ def main():
     if sys.argv[1:] == ["--stop"]:
         (root / "stop").touch()
         return
+    if sys.argv[1:] == ["--resume"]:
+        (root / "stop").unlink(missing_ok=True)
+        (root / "check").touch()
+        sys.argv[1:] = []
     if sys.argv[1:] or (root / "stop").exists():
         return
     try:
