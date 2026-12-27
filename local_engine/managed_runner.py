@@ -1,47 +1,109 @@
-"""Supervisor foundation. Requires provisioned engine and credentials."""
-import os
-import sys
-import time
-import subprocess
-from pathlib import Path
-from logging.handlers import RotatingFileHandler
+"""Entry point inside each signed application package. No interactive input."""
+import ast
+import contextlib
+import json
 import logging
+import os
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
-ROOT = Path(os.environ.get("SWINGLENS_V7_DIR", str(Path.home() / "Lense")))
+PROJECT = "https://nnaqqzgjweccatuyanvp.supabase.co"
+
+
+def service_name(path):
+    # Read the verified profile's service name without importing code from Lense.
+    for node in ast.parse(path.read_text(encoding="utf-8-sig")).body:
+        targets = (node.targets if isinstance(node, ast.Assign) else
+                   [node.target] if isinstance(node, ast.AnnAssign) else [])
+        if any(isinstance(t, ast.Name) and t.id == "SERVICE" for t in targets):
+            value = ast.literal_eval(node.value)
+            if isinstance(value, str) and value:
+                return value
+    raise ValueError("Missing V7 profile service")
+
+
+def snapshot(source, dest):
+    """Use SQLite online backup, including committed WAL data. Never overwrite a cache."""
+    if dest.exists() or not source.is_file():
+        return
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        path = Path(temp) / dest.name
+        with contextlib.closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as src:
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                src.backup(db)
+                db.execute("PRAGMA journal_mode=DELETE")
+                if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise ValueError("Invalid snapshot")
+        path.rename(dest)
+
+
+def self_test():
+    import engine
+    import backtest_v83
+    import keyring
+    import requests
+    from fyers_apiv3 import fyersModel
+    import pandas as pd
+    assert callable(fyersModel.FyersModel) and callable(backtest_v83.run)
+    frame = pd.DataFrame({"close": range(100, 160), "high": range(101, 161), "volume": [100]*60})
+    if engine.indicators(frame).iloc[-1].breakout:
+        raise RuntimeError("Signal check failed")
+
+
 def main():
-    ROOT.mkdir(parents=True, exist_ok=True)
-    log = logging.getLogger("swinglens-supervisor")
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return
+    home = Path(os.environ["SWINGLENS_HOME"])
+    marker = Path(os.environ["SWINGLENS_READY"])
+    version = os.environ["SWINGLENS_VERSION"]
+    log = logging.getLogger("worker")
     log.setLevel(logging.INFO)
-    log.addHandler(RotatingFileHandler(ROOT / "runner-supervisor.log", maxBytes=1000000, backupCount=3))
-    engine = ROOT / "engine.py"
-    env = dict(os.environ, SWINGLENS_V7_DIR=str(ROOT), PYTHONUNBUFFERED="1")
-    env.setdefault("SWINGLENS_SUPABASE_URL", "https://nnaqqzgjweccatuyanvp.supabase.co")
-    if not engine.is_file():
-        log.error("Engine not provisioned")
-        return 1
-    # A scheduled task must enforce a single supervisor instance.
-    delay = 30
-    while True:
-        started = time.monotonic()
-        try:
-            log.info("Starting engine")
-            with (ROOT / "runner-engine.log").open("ab") as output:
-                child = subprocess.Popen([sys.executable, str(engine)], cwd=ROOT,
-                    env=env, stdin=subprocess.DEVNULL, stdout=output,
-                    stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                try:
-                    code = child.wait()
-                finally:
-                    if child.poll() is None:
-                        child.terminate()
-                        child.wait(timeout=20)
-            log.warning("Engine exited: %s", code)
-        except Exception:
-            log.exception("Engine launch failed")
-        if time.monotonic() - started > 300:
-            delay = 30
-        time.sleep(delay)
-        delay = min(delay * 2, 300)
+    sink = RotatingFileHandler(home / "runner.log", maxBytes=500000, backupCount=2)
+    sink.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    log.addHandler(sink)
 
-if __name__ == "__main__":
-    sys.exit(main())
+    def report(message):
+        log.info(message)
+        tmp = home / "worker.tmp"
+        tmp.write_text(json.dumps(dict(message=message, version=version, time=time.time())), encoding="utf8")
+        tmp.replace(home / "worker.json")
+
+    # A private parent pipe is used solely for lifetime management.
+    def watch_parent():
+        try:
+            sys.stdin.buffer.read(1)
+        finally:
+            os._exit(0)
+
+    threading.Thread(target=watch_parent, daemon=True).start()
+    # pythonw has no standard output handles on some Windows installations.
+    sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf8")
+    try:
+        self_test()
+        import engine
+        from keyring.backends.Windows import WinVaultKeyring
+        source = engine.ROOT.resolve()
+        cache = home / "market"
+        cache.mkdir(exist_ok=True)
+        for name in ("fyers_history.sqlite3", "v82_budget.sqlite3"):
+            snapshot(source / name, cache / name)
+        engine.CACHE = cache
+        engine.init_cache()
+        store = WinVaultKeyring()
+
+        def ready():
+            tmp = marker.with_suffix(".tmp")
+            tmp.write_text(f"{os.getpid()} {version}", encoding="utf8")
+            tmp.replace(marker)
+            report("Local engine ready. Verifying cloud and FYERS.")
+
+        engine.main(managed=(store, PROJECT, service_name, ready, report, version))
+    except Exception as exc:
+        report(f"Startup failed ({type(exc).__name__}). Check the V7 profile and saved V8.2 cloud credential.")
+        return 1

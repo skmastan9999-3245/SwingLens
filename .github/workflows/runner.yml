@@ -1,0 +1,102 @@
+name: Windows runner
+on:
+  push:
+    branches: [main]
+    paths: ['local_engine/**', 'installer/**', 'tests/**', '.github/workflows/runner.yml']
+  pull_request:
+    paths: ['local_engine/**', 'installer/**', 'tests/**', '.github/workflows/runner.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r local_engine/requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python installer/build.py --smoke
+      - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\SwingLens.iss'
+      - name: Verify setup was compiled
+        run: |
+          if (!(Test-Path installer/Output/SwingLensSetup.exe)) { throw 'Installer missing' }
+      - name: Preserve tested runtime without the temporary signing identity
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          Remove-Item installer/stage/bundled -Recurse
+          Remove-Item installer/stage/release.pub
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: runtime
+          path: installer/stage
+          retention-days: 1
+          include-hidden-files: true
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: windows-2022
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check signing configuration and immutable release tag
+        id: release
+        env:
+          CONFIGURED: ${{ secrets.SWINGLENS_RELEASE_SEED_B64 != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:CONFIGURED -ne 'true') {
+            Write-Warning 'Unsigned build only. Configure SWINGLENS_RELEASE_SEED_B64 to publish.'
+            exit 0
+          }
+          $v = (Get-Content installer/VERSION -Raw).Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Bad version' }
+          $tag = "runner-v$v"
+          $tags = gh release list --json tagName --jq '.[].tagName' --limit 100
+          if ($LASTEXITCODE -ne 0) { throw 'Release list unavailable' }
+          if ($tags -contains $tag) { Write-Output 'Version already published'; exit 0 }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        if: steps.release.outputs.tag
+        with:
+          python-version: '3.12'
+      - name: Restore tested runtime
+        if: steps.release.outputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ github.run_id }} --name runtime --dir installer/stage
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime missing' }
+          python -m pip install "cryptography>=44,<53"
+      - name: Sign private release
+        if: steps.release.outputs.tag
+        env:
+          SWINGLENS_RELEASE_SEED_B64: ${{ secrets.SWINGLENS_RELEASE_SEED_B64 }}
+        run: python -I installer/build.py --sign-only
+      - name: Package and publish after verification
+        if: steps.release.outputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          installer/stage/python.exe -I -B installer/stage/bundled/runner.pyz --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Worker check failed' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\SwingLens.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Setup build failed' }
+          $digest = (Get-FileHash installer/Output/SwingLensSetup.exe -Algorithm SHA256).Hash
+          gh release create $env:TAG installer/Output/SwingLensSetup.exe installer/stage/bundled/manifest.json installer/stage/bundled/manifest.sig installer/stage/bundled/runner.pyz --target $env:GITHUB_SHA --title "SwingLens $env:TAG" --notes "Windows x64. Setup SHA256 $digest"

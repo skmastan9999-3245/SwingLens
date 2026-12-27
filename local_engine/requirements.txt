@@ -2,3 +2,4 @@ requests>=2.32,<3
 keyring>=25,<26
 pandas>=2.2,<3
 fyers-apiv3>=3,<4
+cryptography>=44,<53

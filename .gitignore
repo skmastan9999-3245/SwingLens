@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Runner builds and local state
+/installer/stage/
+/installer/Output/
+/installer/version.iss
+*.sqlite3*
+*.pyz
+*.pem
