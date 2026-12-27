@@ -66,9 +66,7 @@ def sync_history(api,symbols,limit=20):
             response=api.history({"symbol":symbol,"resolution":"D","date_format":"1","range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"})
             if response.get("s")!="ok":
                 print("History request unsuccessful:",symbol)
-                db.execute("INSERT OR REPLACE INTO v82_history_sync VALUES(?,?)",(symbol,today.isoformat()))
-                db.commit()
-                break
+                raise RuntimeError("History request failed; retry after cooldown")
             rows=[]
             for candle in response.get("candles",[]):
                 if len(candle)!=6: continue
