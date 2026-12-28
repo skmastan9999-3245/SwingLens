@@ -5,6 +5,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class ScanService {
+ static final String BENCHMARK="NSE:NIFTY50-INDEX";
  static List<String> symbols(Path file)throws Exception{
   return Files.readAllLines(file).stream().map(s->s.replace("\uFEFF","").strip()).filter(s->s.matches("NSE:[A-Z0-9&._%-]{1,45}")).distinct().toList();
  }
@@ -19,7 +20,7 @@ public final class ScanService {
   FyersCredentials previous=null,rejected=null;
   FyersClient api=null;
   LocalDate syncedThrough=null;
-  Instant nextProbe=Instant.EPOCH;
+  Instant nextProbe=Instant.EPOCH,nextLive=Instant.EPOCH;
   long credentialStamp=Long.MIN_VALUE;
   var credentialFile=state.dir.resolve("fyers.dpapi");
   while(!Thread.currentThread().isInterrupted()){
@@ -31,17 +32,20 @@ public final class ScanService {
       previous=stamp==-1?new FyersCredentials(System.getenv("FYERS_CLIENT_ID"),System.getenv("FYERS_ACCESS_TOKEN")):FyersCredentials.load(credentialFile);
       credentialStamp=stamp;
       api=new FyersClient(previous.clientId(),previous.accessToken(),state.dir.resolve("v82_budget.sqlite3"));
-      syncedThrough=null;nextProbe=Instant.EPOCH;
+      syncedThrough=null;nextProbe=Instant.EPOCH;nextLive=Instant.EPOCH;
      }catch(Exception e){previous=null;state.broker="credentials required";state.sync="cached data available";Thread.sleep(10000);continue;}
     }
     if(previous.equals(rejected)){state.broker="reauthorization required";state.sync="waiting for new FYERS token";Thread.sleep(10000);continue;}
     if(Instant.now().isAfter(nextProbe)){
      probe(state,api);nextProbe=Instant.now().plusSeconds(90);
     }
+    if(LiveQuoteScanner.marketWindow(Instant.now())&&Instant.now().isAfter(nextLive)){
+     LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(300);
+    }else if(!LiveQuoteScanner.marketWindow(Instant.now()))state.live="outside scheduled market window; last report retained";
     var end=LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(1);
     while(end.getDayOfWeek().getValue()>5)end=end.minusDays(1);
     if(!end.equals(syncedThrough)){
-     var symbols=symbols(file);int completed=0,failed=0;
+     var symbols=new ArrayList<>(symbols(file));if(!symbols.contains(BENCHMARK))symbols.add(0,BENCHMARK);int completed=0,failed=0;
      for(var symbol:symbols){
       if(Thread.currentThread().isInterrupted())return;
       if(state.paused()||credentialStamp!=(Files.isRegularFile(credentialFile)?Files.getLastModifiedTime(credentialFile).toMillis():-1))break;
@@ -51,6 +55,9 @@ public final class ScanService {
        var from=old.isEmpty()?end.minusYears(5):old.getLast().date().plusDays(1);
        if(!from.isAfter(end))HistorySync.sync(api,state.cache,symbol,from,end);
        if(Instant.now().isAfter(nextProbe)){probe(state,api);nextProbe=Instant.now().plusSeconds(90);}
+       if(LiveQuoteScanner.marketWindow(Instant.now())&&Instant.now().isAfter(nextLive)){
+        LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(300);
+       }
       }catch(FyersClient.AuthRequired|FyersClient.Throttled e){throw e;}
       catch(InterruptedException e){throw e;}
       catch(Exception e){failed++;}
@@ -80,17 +87,18 @@ public final class ScanService {
     state.heartbeat=Instant.now().toString();
     if(state.paused()){state.scan="paused";if(!sleep(3000))break;continue;}
     try{
-     var symbols=symbols(symbolsFile);
+     var symbols=symbols(symbolsFile).stream().filter(s->!s.endsWith("-INDEX")).toList();
+     var benchmark=state.cache.read(BENCHMARK);
      var plans=new ArrayList<StrategySignals.Plan>();
      var tasks=new ArrayList<Callable<List<StrategySignals.Plan>>>();
-     for(var symbol:symbols)tasks.add(()->{var bars=state.cache.read(symbol);return bars.size()<55?null:StrategySignals.evaluate(symbol,bars);});
+     for(var symbol:symbols)tasks.add(()->{var bars=state.cache.read(symbol);return bars.size()<55?null:StrategySignals.evaluate(symbol,bars,benchmark);});
      int covered=0,invalid=0;
      for(var result:pool.invokeAll(tasks)){
       try{var rows=result.get();if(rows!=null){covered++;plans.addAll(rows);}}catch(ExecutionException e){invalid++;}
      }
      state.total=symbols.size();state.covered=covered;
      state.scan="ready";
-     RunnerState.publish(state.report,Map.of("state","ready","generatedAt",Instant.now().toString(),"symbols",symbols.size(),"symbolsWithHistory",covered,"invalidSymbols",invalid,"plans",plans,"source","cached daily candles","historySync",state.sync));
+     RunnerState.publish(state.report,Map.of("state","ready","generatedAt",Instant.now().toString(),"symbols",symbols.size(),"symbolsWithHistory",covered,"invalidSymbols",invalid,"plans",plans,"source","cached daily candles","historySync",state.sync,"benchmarkAvailable",!benchmark.isEmpty()));
     }catch(InterruptedException e){Thread.currentThread().interrupt();break;}
     catch(Exception e){state.scan="error";RunnerState.publish(state.report,Map.of("state","error","generatedAt",Instant.now().toString(),"errorType",e.getClass().getSimpleName()));}
     for(int i=0;i<intervalSeconds;i+=3){if(state.paused()||!sleep(3000))break;state.heartbeat=Instant.now().toString();}

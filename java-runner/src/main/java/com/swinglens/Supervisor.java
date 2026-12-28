@@ -49,6 +49,7 @@ final class Supervisor {
  }
  private boolean launch(String version)throws Exception{
   Path jar=artifact(version);
+  Files.deleteIfExists(state.resolve("research-active"));
   marker=state.resolve("ready-"+UUID.randomUUID());
   String javaExe=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
   var pb=new ProcessBuilder(javaExe,"-Dswinglens.version="+version,"-jar",jar.toString(),"--serve",
@@ -80,6 +81,7 @@ final class Supervisor {
   try{Files.deleteIfExists(state.resolve("worker-confirmed.json"));}catch(Exception ignored){}
  }
  private void check()throws Exception{
+  if(Files.exists(state.resolve("research-active"))){status("Update deferred while portfolio backtest is running");return;}
   if(key==null){status("Signed update key not provisioned; installed worker retained");return;}
   var credentials=state.resolve("release.dpapi");
   if(!Files.isRegularFile(credentials)){status("Private release access not configured; installed worker retained");return;}
@@ -87,6 +89,7 @@ final class Supervisor {
   try{
    var feed=new SignedRelease.Feed(FyersCredentials.load(credentials).accessToken());
    if(!feed.stage(temp,key,floor)){status("No newer signed V9 release");return;}
+   if(Files.exists(state.resolve("research-active"))){status("Update deferred while portfolio backtest is running");return;}
    var version=SignedRelease.verify(temp,key).version();Path dest=slots.resolve(version);
    if(!Files.exists(dest))Files.move(temp,dest,StandardCopyOption.ATOMIC_MOVE);
    if(!version.equals(SignedRelease.verify(dest,key).version()))throw new SecurityException("Staged version mismatch");
@@ -133,7 +136,7 @@ final class Supervisor {
      if(System.nanoTime()-started>TimeUnit.MINUTES.toNanos(5))delay=5;
      boolean requested=Files.deleteIfExists(state.resolve("check"));
      if(System.nanoTime()>=nextCheck||requested){
-      nextCheck=System.nanoTime()+TimeUnit.HOURS.toNanos(6);
+      nextCheck=System.nanoTime()+TimeUnit.MINUTES.toNanos(5);
       try{check();}catch(Exception e){status("Update check failed ("+e.getClass().getSimpleName()+"); installed version retained");}
      }
      Thread.sleep(1000);

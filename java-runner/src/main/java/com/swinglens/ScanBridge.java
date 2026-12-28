@@ -47,6 +47,25 @@ public final class ScanBridge implements AutoCloseable {
        if(!payload.path("page").isIntegralNumber()||!payload.path("page").canConvertToInt())throw new IllegalArgumentException();
        body=RunnerState.JSON.writeValueAsBytes(state.cache.history(LocalDate.parse(payload.path("from").asText()),LocalDate.parse(payload.path("to").asText()),payload.path("page").intValue()));
       }
+      case "backtest-start","backtest-status","backtest-cancel","backtest-trades" -> {
+       if(state.research==null){x.sendResponseHeaders(409,-1);return;}
+       String job=payload.path("id").asText();
+       Object result=switch(payload.path("action").asText()){
+        case "backtest-start" -> state.research.start(payload);
+        case "backtest-status" -> state.research.status(job);
+        case "backtest-cancel" -> state.research.cancel(job);
+        default -> {
+         if(!payload.path("offset").isIntegralNumber()||!payload.path("offset").canConvertToInt())throw new IllegalArgumentException();
+         yield state.research.trades(job,payload.path("offset").asInt());
+        }
+       };
+       body=RunnerState.JSON.writeValueAsBytes(result);
+      }
+      case "live-report" -> {
+       Path live=state.dir.resolve("live-report.json");
+       if(!Files.isRegularFile(live)||Files.size(live)>10000000){x.sendResponseHeaders(503,-1);return;}
+       body=Files.readAllBytes(live);
+      }
       case "history-symbol" -> body=RunnerState.JSON.writeValueAsBytes(state.cache.historySymbol(payload.path("symbol").asText(),LocalDate.parse(payload.path("from").asText()),LocalDate.parse(payload.path("to").asText())));
       case "scan-report" -> {
        if(!Files.isRegularFile(state.report)||Files.size(state.report)>10000000){x.sendResponseHeaders(503,-1);return;}

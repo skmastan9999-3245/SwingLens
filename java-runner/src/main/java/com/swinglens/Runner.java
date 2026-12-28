@@ -51,6 +51,7 @@ public final class Runner {
     }finally{java.nio.file.Files.deleteIfExists(encrypted);}
    }
    IntegrationFixtures.run();
+   StrategyFixtures.run();
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
   if(args.length==5 && args[0].equals("--sign-release")){ReleaseSigner.sign(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),args[3],java.nio.file.Path.of(args[4]));return;}
@@ -86,6 +87,7 @@ public final class Runner {
    if(!java.nio.file.Files.isRegularFile(pairing))throw new IllegalStateException("Browser pairing file required");
    var cache=new CandleCache(java.nio.file.Path.of(args[1]));cache.initialize();
    var state=new RunnerState(report,cache);
+   state.research=new ResearchJobs(cache,java.nio.file.Path.of(args[2]));
    ScanBridge bridge=null;
    for(int attempt=0;attempt<15;attempt++){
     try{bridge=ScanBridge.run(state,pairing,48631);break;}
@@ -131,8 +133,9 @@ public final class Runner {
    var histories=new TreeMap<String,List<BreakoutScanner.Candle>>();
    for(var symbol:symbols)histories.put(symbol,cache.read(symbol));
    var plans=new ArrayList<StrategySignals.Plan>();
+   var benchmark=cache.read(ScanService.BENCHMARK);
    try(var pool=Executors.newFixedThreadPool(Math.max(1,Runtime.getRuntime().availableProcessors()))){
-    var tasks=histories.entrySet().stream().<Callable<List<StrategySignals.Plan>>>map(item->()->StrategySignals.evaluate(item.getKey(),item.getValue())).toList();
+    var tasks=histories.entrySet().stream().<Callable<List<StrategySignals.Plan>>>map(item->()->StrategySignals.evaluate(item.getKey(),item.getValue(),benchmark)).toList();
     for(var result:pool.invokeAll(tasks))plans.addAll(result.get());
    }
    var json=new com.fasterxml.jackson.databind.ObjectMapper();

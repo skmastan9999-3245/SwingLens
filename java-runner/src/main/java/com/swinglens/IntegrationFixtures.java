@@ -27,6 +27,7 @@ final class IntegrationFixtures {
    check(cache.read("NSE:ADDED-EQ").isEmpty(),"Migration overwrote existing data");
    var runner=new RunnerState(state.resolve("scan-report.json"),cache);
    RunnerState.publish(runner.report,Map.of("state","ready","plans",List.of()));
+   runner.research=new ResearchJobs(cache,state.resolve("nse_symbols.txt"));
    Path pair=state.resolve("browser.json");String token=RunnerState.JSON.readTree(pair.toFile()).path("key").asText();
    try(var bridge=ScanBridge.run(runner,pair,0)){
     var url=URI.create("http://127.0.0.1:"+bridge.port()+"/v1");
@@ -47,6 +48,24 @@ final class IntegrationFixtures {
     var one=post(http,url,origin,token,"{\"action\":\"history-symbol\",\"symbol\":\"NSE:TEST-EQ\",\"from\":\"2025-01-01\",\"to\":\"2025-01-04\"}");
     check(one.statusCode()==200&&RunnerState.JSON.readTree(one.body()).path("candles").size()==1,"Single-symbol history failed");
     check(post(http,url,origin,token,"{\"action\":\"scan-report\"}").statusCode()==200,"Report failed");
+    var series=new ArrayList<BreakoutScanner.Candle>();
+    var day=LocalDate.of(2025,1,1);
+    for(int i=0;i<70;i++){double p=100+i;series.add(new BreakoutScanner.Candle(day.plusDays(i),p,p+1,p-1,p,i==59?3000:1000));}
+    cache.write("NSE:TEST-EQ",series);
+    var launched=post(http,url,origin,token,"{\"action\":\"backtest-start\",\"from\":\"2025-02-01\",\"to\":\"2025-03-12\"}");
+    check(launched.statusCode()==200,"Backtest launch failed");
+    String id=RunnerState.JSON.readTree(launched.body()).path("id").asText();
+    com.fasterxml.jackson.databind.JsonNode job=null;
+    for(int i=0;i<50;i++){
+     job=RunnerState.JSON.readTree(post(http,url,origin,token,"{\"action\":\"backtest-status\",\"id\":\""+id+"\"}").body());
+     if("complete".equals(job.path("state").asText()))break;
+     Thread.sleep(100);
+    }
+    check(job!=null&&"complete".equals(job.path("state").asText())&&job.path("result").path("eligibleSymbols").asInt()==1,"Portfolio job not complete");
+    check(post(http,url,origin,token,"{\"action\":\"backtest-trades\",\"id\":\""+id+"\",\"offset\":0}").statusCode()==200,"Portfolio trades page failed");
+    var now=java.time.Instant.parse("2025-01-02T05:00:00Z");
+    check(LiveQuoteScanner.marketWindow(now)&&LiveQuoteScanner.fresh(now,now.minusSeconds(30))&&!LiveQuoteScanner.fresh(now,now.minusSeconds(3600))&&!LiveQuoteScanner.fresh(now,null),"Quote freshness guard failed");
+
    }
    Path signed=Files.createDirectories(root.resolve("signed"));
    var keys=KeyPairGenerator.getInstance("Ed25519").generateKeyPair();

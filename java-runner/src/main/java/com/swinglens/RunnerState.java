@@ -9,6 +9,9 @@ final class RunnerState {
  static final ObjectMapper JSON=new ObjectMapper();
  final Path dir,report;
  final CandleCache cache;
+ ResearchJobs research;
+ volatile String live="not yet verified";
+ volatile String liveAt="";
  volatile String broker="unverified", sync="starting", scan="starting";
  volatile String version=System.getProperty("swinglens.version","9.0.0");
  volatile String heartbeat=Instant.now().toString();
@@ -31,7 +34,7 @@ final class RunnerState {
   var result=new HashMap<String,Object>(cache.stats());
   result.put("version",version);result.put("protocol",9);result.put("paused",paused());
   result.put("worker",sync);result.put("scanner",scan);result.put("broker",broker);
-  result.put("lastVerified",lastVerified);result.put("heartbeat",heartbeat);result.put("total",total);result.put("covered",covered);
+  result.put("lastVerified",lastVerified);result.put("researchEnabled",research!=null);result.put("live",live);result.put("liveAt",liveAt);result.put("heartbeat",heartbeat);result.put("total",total);result.put("covered",covered);
   String update="Signed update supervisor not configured";
   boolean enabled=Files.isRegularFile(dir.resolve("update-enabled"));
   Path file=dir.resolve("updates.json");

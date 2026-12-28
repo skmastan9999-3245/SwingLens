@@ -1,4 +1,5 @@
 import React,{useState,useEffect,useRef} from 'react'
+import JavaPortfolio from './JavaPortfolio.jsx'
 import {broker,local,prices,storage,symbolsOf} from './market.js'
 import {startStudy} from './simulation.worker.js'
 import {config,defaults,closedDay,shift,preset,strategies} from './research.js'
@@ -118,7 +119,7 @@ export function RunnerPanel({uid,engine,fresh,stamp,runner}){
         <Pair name="Last scan coverage" value={java?fmt(pc.covered,0)+' / '+fmt(pc.total,0):engine?fmt(engine.scanned_symbols,0)+' / '+fmt(engine.total_symbols,0):null}/>
         <Pair name="Cached symbols" value={pc?.symbols}/>
         <Pair name="Candles" value={pc?fmt(pc.candles,0):null}/>
-        <Pair name="History retries" value={pc?.retry}/>{java&&<><Pair name="PC FYERS" value={pc.broker}/><Pair name="Last broker verification" value={stamp(pc.lastVerified)}/></>}
+        <Pair name="History retries" value={pc?.retry}/>{java&&<><Pair name="PC FYERS" value={pc.broker}/><Pair name="Quote scan" value={pc.live}/><Pair name="Last broker verification" value={stamp(pc.lastVerified)}/></>}
       </div>
       <p>Last heartbeat · {stamp(java?pc.heartbeat:engine?.last_heartbeat)} IST</p>
       {!java&&engine?.error_message&&<p role="alert">{engine.error_message}</p>}
@@ -132,7 +133,7 @@ export function RunnerPanel({uid,engine,fresh,stamp,runner}){
     <div className="box soft">
       <small>WINDOWS X64 · PRIVATE RELEASES</small>
       <h3>{pc?'Automatic worker updates':'Install the runner once'}</h3>
-      <p>{java?(pc.updatesEnabled?'V9 checks its signed private release channel at startup and every six hours.':'V9 update trust key is not configured. This is an unsigned candidate; automatic updates are disabled.'):pc?'This PC checks for signed worker updates at startup and every six hours. Use Check for updates at any time.':'Install on the Windows PC that holds your existing V7 FYERS data and V8.2 cloud credential. Sign in to GitHub in this browser to access the private release.'}</p>
+      <p>{java?(pc.updatesEnabled?'V9 checks its signed private release channel at startup and every five minutes.':'V9 update trust key is not configured. This is an unsigned candidate; automatic updates are disabled.'):pc?'This PC checks for signed worker updates at startup and every six hours. Use Check for updates at any time.':'Install on the Windows PC that holds your existing V7 FYERS data and V8.2 cloud credential. Sign in to GitHub in this browser to access the private release.'}</p>
       <div className="bar">
         {!java&&<a className="action" href={repo+'/releases/latest/download/SwingLensSetup.exe'} target="_blank" rel="noreferrer">Download Windows installer ↓</a>}
         <a className="outline" href={repo+'/releases/latest'} target="_blank" rel="noreferrer">{java?'Repository releases (V8 and V9) ↗':'Version & SHA-256 ↗'}</a>
@@ -211,7 +212,7 @@ function Scan({tab,active,run}){
   </>
 }
 
-export function Research({uid,tab,db,watch,onTab}){
+export function Research({uid,tab,db,watch,onTab,runner}){
   const [params,set]=useState(defaults),[symbols,choose]=useState('RELIANCE, CDSL, BEL')
   const [from,A]=useState(shift(closedDay(),-730)),[to,B]=useState(closedDay())
   const [source,S]=useState('FYERS'),[progress,P]=useState(''),[error,E]=useState('')
@@ -314,6 +315,7 @@ export function Research({uid,tab,db,watch,onTab}){
         <button className="action" disabled={!!progress} onClick={()=>test(null,active)}>Refresh buy plans</button>{' '}
       </>}
       <button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
+    {tab==='Backtest'&&runner?.pc?.researchEnabled&&<JavaPortfolio uid={uid}/>}
     <section hidden={tab!=='Backtest'} className="panel desk">
       <div className="spread wrap"><h2>Strategy backtest</h2><small>LONG ONLY · NSE</small></div>
       <div className="formgrid"><label>Strategy<select aria-label="Strategy" value={params.strategy} disabled={!loaded||!!progress} onChange={e=>set(preset(e.target.value,params))}>

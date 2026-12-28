@@ -13,7 +13,7 @@ const errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const uid='11111111-1111-1111-1111-111111111111'
 const user={id:uid,email:'test@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{}}
-let histories=0,checks=0,runnerChecks=0,runnerPaused=false
+let histories=0,checks=0,runnerChecks=0,runnerPaused=false,javaJob=false
 const symbols=new Set()
 const last='2026-12-25'
 function candles(from,to){
@@ -47,7 +47,10 @@ try{
       const action=req.postDataJSON().action
       if(action==='pause'||action==='resume'){runnerPaused=action==='pause';return json({ok:true})}
       if(action==='scan-report')return json({state:'ready',generatedAt:new Date().toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
-      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:new Date().toISOString(),lastVerified:new Date().toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,message:'Unsigned fixture',worker:'history ready'})}
+      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:new Date().toISOString(),lastVerified:new Date().toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
+      if(action==='backtest-start'){javaJob=true;return json({id:'fixture-job',state:'loading'})}
+      if(action==='backtest-status')return json(javaJob?{id:'fixture-job',state:'complete',result:{finalEquity:112500,netReturn:.125,cagr:.125,maxDrawdown:.065,winRate:.5,totalCosts:500,eligibleSymbols:3,tradeCount:0,skippedOrders:0,benchmarkAvailable:true,curve:[{date:'2025-01-01',equity:100000},{date:'2026-01-01',equity:112500}],perStrategy:[],openPositions:[]}}:{id:'',state:'idle'})
+      if(action==='backtest-trades')return json({offset:0,total:0,trades:[]})
       return json({})
     }
     if(url.pathname==='/api/fyers'){
@@ -115,6 +118,11 @@ try{
   assert.equal(runnerPaused,false)
   assert.ok(runnerChecks>=3)
   assert.equal(await button('Check for updates').isDisabled(),true)
+  await button('Backtest').click()
+  await page.getByText('Java portfolio research',{exact:true}).waitFor()
+  await button('Run Java portfolio').click()
+  await page.getByText('Final equity',{exact:true}).waitFor()
+  assert.equal(javaJob,true)
   assert.deepEqual(errors,[])
   console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
 }catch(error){

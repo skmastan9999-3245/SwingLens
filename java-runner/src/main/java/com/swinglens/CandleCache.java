@@ -22,6 +22,14 @@ public final class CandleCache {
   }
   return List.copyOf(bars);
  }
+ public List<BreakoutScanner.Candle> readRange(String symbol,LocalDate from,LocalDate to)throws SQLException{
+  var result=new ArrayList<BreakoutScanner.Candle>();
+  try(var c=connect();var p=c.prepareStatement("SELECT date,open,high,low,close,volume FROM candles WHERE symbol=? AND date BETWEEN ? AND ? ORDER BY date")){
+   p.setString(1,symbol);p.setString(2,from.toString());p.setString(3,to.toString());
+   try(var r=p.executeQuery()){while(r.next())result.add(new BreakoutScanner.Candle(LocalDate.parse(r.getString(1)),r.getDouble(2),r.getDouble(3),r.getDouble(4),r.getDouble(5),r.getLong(6)));}
+  }
+  return List.copyOf(result);
+ }
  public Map<String,Object> stats() throws SQLException {
   try(var c=connect();var s=c.createStatement();var r=s.executeQuery("SELECT COUNT(DISTINCT symbol),COUNT(*) FROM candles WHERE symbol LIKE 'NSE:%'")){
    r.next();return Map.of("symbols",r.getLong(1),"candles",r.getLong(2));

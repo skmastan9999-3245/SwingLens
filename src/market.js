@@ -83,7 +83,7 @@ export async function local(uid,action,fields={}){
     headers:{'Content-Type':'application/json','X-SwingLens':key},credentials:'omit',
     body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(30000)})
   if(res.status===403)throw Error('Pair this browser again from SwingLens Runner on this PC.')
-  if(res.status===409)throw Error('Signed updates are not configured on this PC.')
+  if(res.status===409)throw Error(action==='check'?'Signed updates are not configured on this PC.':'This runner action is unavailable or busy.')
   if(!res.ok)throw Error('Local runner temporarily unavailable. Retry in a moment.')
   return res.json()
 }
