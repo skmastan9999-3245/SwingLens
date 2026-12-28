@@ -38,6 +38,7 @@ public final class Runner {
     try{
      var pb=new ProcessBuilder(java.nio.file.Path.of(System.getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe").toString(),"-NoProfile","-NonInteractive","-EncodedCommand",java.util.Base64.getEncoder().encodeToString(("$ErrorActionPreference='Stop'; $payload=@{clientId='TEST-ID';accessToken='TEST-TOKEN'} | ConvertTo-Json -Compress; $s=ConvertTo-SecureString $payload -AsPlainText -Force; [IO.File]::WriteAllText($env:SWINGLENS_TEST_FILE,($s | ConvertFrom-SecureString))").getBytes(java.nio.charset.StandardCharsets.UTF_16LE)));
      pb.environment().put("SWINGLENS_TEST_FILE",encrypted.toString());
+     pb.environment().remove("PSModulePath");
      pb.redirectErrorStream(true);
      var process=pb.start();
      if(!process.waitFor(30,TimeUnit.SECONDS)){process.destroyForcibly();throw new IllegalStateException("DPAPI fixture timeout");}
