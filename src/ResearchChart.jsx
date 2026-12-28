@@ -5,14 +5,17 @@ const colors={up:'#087f73',down:'#c75162',e20:'#366bcc',e50:'#92714c',vwap:'#8b7
 const shortVolume=n=>Number.isFinite(n)?Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:1}).format(n):'—'
 const W=900,H=420,X0=14,X1=794,TOP=20,BOTTOM=268,VTOP=302,VBOTTOM=382
 
-export default function ResearchChart({bars,days,plan,symbol}){
+export default function ResearchChart({bars,days,plan,symbol,zones}){
   const b=useMemo(()=>bars.slice(-days),[bars,days])
   const [hover,setHover]=useState(null)
-  const [layers,L]=useState({e20:true,e50:false,vwap:true,plan:true})
+  const [layers,L]=useState({e20:true,e50:false,vwap:true,plan:true,zones:false})
   useEffect(()=>{setHover(null)},[symbol,days,bars])
   const levels=plan&&layers.plan?[['Entry',plan.entry,colors.entry],['Stop',plan.stop,colors.stop],['Target',plan.target,colors.target]]:[]
   const activeLayers=['e20','e50','vwap'].filter(k=>layers[k])
-  const values=b.flatMap(item=>[item.h,item.l,...activeLayers.map(k=>item[k])].filter(Number.isFinite)).concat(levels.map(l=>l[1]))
+  const zoneRows=[...(Array.isArray(zones?.demand)?zones.demand:[]),...(Array.isArray(zones?.supply)?zones.supply:[])].filter(z=>z?.active&&['demand','supply'].includes(z.side?.toLowerCase())&&Number.isFinite(z.low)&&Number.isFinite(z.high)&&0<z.low&&z.low<z.high)
+  const plottedZones=layers.zones?zoneRows:[]
+
+  const values=b.flatMap(item=>[item.h,item.l,...activeLayers.map(k=>item[k])].filter(Number.isFinite)).concat(levels.map(l=>l[1])).concat(plottedZones.flatMap(z=>[z.low,z.high]))
   const hiRaw=values.length?Math.max(...values):1,loRaw=values.length?Math.min(...values):0
   const pad=Math.max((hiRaw-loRaw)*.055,Math.abs(hiRaw)*.001,.01)
   const hi=hiRaw+pad,lo=Math.max(0,loRaw-pad)
@@ -20,7 +23,7 @@ export default function ResearchChart({bars,days,plan,symbol}){
   const step=(X1-X0)/(b.length||1),x=i=>X0+step*(i+.5)
   const mv=Math.max(1,...b.map(v=>v.v))
   const i=Math.min(b.length-1,Math.max(0,hover??b.length-1)),current=b[i]
-  const series=[['e20','EMA 20'],['e50','EMA 50'],['vwap','VWAP 20'],['plan','Plan levels']]
+  const series=[['e20','EMA 20'],['e50','EMA 50'],['vwap','VWAP 20'],['plan','Plan levels'],['zones','Demand / supply']]
   function move(e){
     const rect=e.currentTarget.getBoundingClientRect()
     if(!rect.width)return
@@ -44,7 +47,7 @@ export default function ResearchChart({bars,days,plan,symbol}){
   if(!b.length)return <div className="research-empty-chart">No completed candles for this selection.<small>Use PC history or load FYERS daily candles.</small></div>
   return <div className="research-chart">
     <div className="research-chart-tools">
-      {series.map(([id,label])=><button key={id} type="button" aria-pressed={layers[id]} className={layers[id]?'chart-layer active':'chart-layer'} disabled={id==='plan'&&!plan} onClick={()=>L(p=>({...p,[id]:!p[id]}))}>
+      {series.map(([id,label])=><button key={id} type="button" aria-pressed={layers[id]} className={layers[id]?'chart-layer active':'chart-layer'} disabled={(id==='plan'&&!plan)||(id==='zones'&&!zoneRows.length)} onClick={()=>L(p=>({...p,[id]:!p[id]}))}>
         <span style={{background:colors[id]||'#64748b'}}/>{label}
       </button>)}
       <small>Daily candles</small>
@@ -60,6 +63,11 @@ export default function ResearchChart({bars,days,plan,symbol}){
       {Array.from({length:6},(_,j)=>{
         const value=hi-(hi-lo)*j/5,py=y(value)
         return <g key={j}><line x1={X0} x2={X1} y1={py} y2={py} stroke="#e7edf3"/><text x={X1+10} y={py+4} fill="#64758c" fontSize="11">{fmt(value)}</text></g>
+      })}
+      {plottedZones.map((z,j)=>{
+        const color=z.side.toLowerCase()==='demand'?'#087f73':'#c75162'
+        const start=Math.max(0,b.findIndex(v=>v.date>=z.confirmedDate))
+        return <g key={j}><rect x={Math.max(X0,x(start)-step/2)} y={y(z.high)} width={Math.max(0,X1-x(start)+step/2)} height={Math.max(1,y(z.low)-y(z.high))} fill={color} opacity=".10"/><text x={X0+5} y={y(z.high)+10} fontSize="9" fill={color}>{z.side}</text></g>
       })}
       {b.map((v,j)=>{
         const color=v.c>=v.o?colors.up:colors.down

@@ -42,7 +42,8 @@ public final class CandleCache {
    p.setString(1,symbol);p.setString(2,from.toString());p.setString(3,to.toString());
    try(var r=p.executeQuery()){while(r.next())result.add(List.of(r.getString(1),r.getDouble(2),r.getDouble(3),r.getDouble(4),r.getDouble(5),r.getLong(6)));}
   }
-  return Map.of("symbol",symbol,"candles",result);
+  var bars=readRange(symbol,from,to);
+  return Map.of("symbol",symbol,"candles",result,"zones",PriceZones.detect(bars,to,120,3,3,5),"technical",TrendResearch.technical(symbol,bars,readRange(ScanService.BENCHMARK,from,to),to));
  }
  public Map<String,Object> history(LocalDate from,LocalDate to,int offset) throws SQLException {
   if(offset<0||offset>20000||to.isBefore(from)||to.isAfter(from.plusDays(2400)))throw new IllegalArgumentException("Invalid history range");

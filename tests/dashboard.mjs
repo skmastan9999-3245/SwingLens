@@ -5,7 +5,7 @@ import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
 
 const site=await preview({preview:{host:'127.0.0.1',port:4182,strictPort:true}})
-const browser=await chromium.launch()
+const browser=await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH,args:['--no-sandbox']}:{})
 const page=await browser.newPage()
 page.setDefaultTimeout(15000)
 await page.clock.setFixedTime(new Date("2026-12-28T02:41:00+05:30"))
@@ -118,11 +118,16 @@ try{
   assert.equal(runnerPaused,false)
   assert.ok(runnerChecks>=3)
   assert.equal(await button('Check for updates').isDisabled(),true)
-  await button('Backtest').click()
+  await page.getByRole('navigation').getByRole('button',{name:/Backtest/}).click()
   await page.getByText('Java portfolio research',{exact:true}).waitFor()
   await button('Run Java portfolio').click()
   await page.getByText('Final equity',{exact:true}).waitFor()
   assert.equal(javaJob,true)
+  await page.getByRole('navigation').getByRole('button',{name:'Fundamentals',exact:true}).click()
+  const filings=[{symbol:'NSE:TEST-EQ',periodEnd:'2025-09-30',publishedAt:'2025-11-01',source:'Fixture',currency:'INR',units:'crore',revenue:100,netProfit:20},{symbol:'NSE:TEST-EQ',periodEnd:'2026-09-30',publishedAt:'2026-11-01',source:'Fixture',currency:'INR',units:'crore',revenue:120,netProfit:25}]
+  await page.getByLabel('Filing records (JSON)',{exact:true}).setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(filings))})
+  await page.getByText('Comparable revenue YoY',{exact:true}).waitFor()
+  assert.ok(await page.getByText('20%',{exact:true}).count())
   assert.deepEqual(errors,[])
   console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
 }catch(error){

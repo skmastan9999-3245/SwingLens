@@ -63,6 +63,17 @@ final class IntegrationFixtures {
     }
     check(job!=null&&"complete".equals(job.path("state").asText())&&job.path("result").path("eligibleSymbols").asInt()==1,"Portfolio job not complete");
     check(post(http,url,origin,token,"{\"action\":\"backtest-trades\",\"id\":\""+id+"\",\"offset\":0}").statusCode()==200,"Portfolio trades page failed");
+    // A separate bounded holdout job must not select on the test period.
+    for(int i=0;i<20&&Files.exists(state.resolve("research-active"));i++)Thread.sleep(50);
+    var validation=post(http,url,origin,token,"{\"action\":\"backtest-start\",\"mode\":\"validation\",\"from\":\"2025-02-01\",\"trainingEnd\":\"2025-03-05\",\"to\":\"2025-03-12\",\"symbols\":[\"NSE:TEST-EQ\"]}");
+    check(validation.statusCode()==200,"Validation job launch failed");
+    String validationId=RunnerState.JSON.readTree(validation.body()).path("id").asText();
+    for(int i=0;i<50;i++){
+     job=RunnerState.JSON.readTree(post(http,url,origin,token,"{\"action\":\"backtest-status\",\"id\":\""+validationId+"\"}").body());
+     if("complete".equals(job.path("state").asText()))break;
+     Thread.sleep(100);
+    }
+    check("complete".equals(job.path("state").asText())&&job.path("validation").path("trainingScores").size()==10,"Holdout job failed");
     var now=java.time.Instant.parse("2025-01-02T05:00:00Z");
     check(LiveQuoteScanner.marketWindow(now)&&LiveQuoteScanner.fresh(now,now.minusSeconds(30))&&!LiveQuoteScanner.fresh(now,now.minusSeconds(3600))&&!LiveQuoteScanner.fresh(now,null),"Quote freshness guard failed");
 

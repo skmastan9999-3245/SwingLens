@@ -93,5 +93,6 @@ export function validateLiveReport(payload){
     throw Error('Invalid provisional market report.')
   const report=validateReport(payload)
   const quotes=payload.quotes.filter(q=>q&&symbolPattern.test(q.symbol)&&Number.isFinite(q.price)&&q.price>0)
-  return {...report,quotes,timestampVerified:payload.timestampVerified===true}
+  const verifiedCount=Number.isInteger(payload.timestampVerified)?Math.min(quotes.length,Math.max(0,payload.timestampVerified)):payload.timestampVerified===true?quotes.length:0
+  return {...report,quotes,timestampVerified:verifiedCount>0,verifiedCount}
 }

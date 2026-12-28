@@ -1,4 +1,5 @@
 import Screener from './Screener.jsx'
+import FundamentalsPanel from './FundamentalsPanel.jsx'
 import {useBroker, useRunnerStatus, BrokerPanel, RunnerPanel, Research} from './Desk.jsx'
 import {broker} from './market.js'
 function capturePairing(){
@@ -66,6 +67,6 @@ return <div className="shell"><aside><h2>◈ SwingLens</h2><small>NSE RESEARCH �
 {tab==='Runner Management'?<RunnerPanel engine={engine} uid={uid} fresh={fresh} stamp={stamp} runner={runner}/>:
 tab==='FYERS'?<BrokerPanel db={db} state={connection} engine={engine} fresh={fresh}/>:
 tab==='System'?<p>Dashboard build {__BUILD__.slice(0,7)} · Last heartbeat {stamp(engine?.last_heartbeat)} IST · Engine {engine?.engine_version??'unknown'}</p>:
-tab==='Fundamentals'?<p>Financial statements are unavailable. The multibagger research screen uses historical prices and trading volume only.</p>:
+tab==='Fundamentals'?<FundamentalsPanel uid={uid}/>:
 <><p>{online?'Latest available records (up to 100 quotes or signals).':'Database unavailable; records may be stale.'}</p><table><thead><tr>{columns.map(c=><th key={c}>{c.replaceAll('_',' ')}</th>)}</tr></thead><tbody>{rows?.length?rows.map((r,i)=><tr key={r.id??r.symbol??i}>{columns.map(c=><td key={c}>{c.endsWith('_at')?stamp(r[c]):r[c]??'—'}</td>)}</tr>):<tr><td colSpan={columns.length}>No records available.</td></tr>}</tbody></table></>}</section>}</>}<p className="note">Research only · No orders are placed.</p></main></div>}
 createRoot(document.getElementById('root')).render(<App/>);

@@ -138,7 +138,7 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
     local(uid,'history-symbol',{symbol:active,from,to}).then(payload=>{
       const b=decodeRunnerHistory(payload,active,from,to)
       if(alive){
-        if(b.length)setPC(s=>({...s,[active]:{bars:b,source:'pc'}}))
+        if(b.length)setPC(s=>({...s,[active]:{bars:b,source:'pc',zones:payload.zones,technical:payload.technical}}))
         HS({symbol:active,state:b.length?'ready':'empty'})
       }
     }).catch(()=>{if(alive)HS({symbol:active,state:'unavailable'})})
@@ -184,14 +184,14 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
       <div className="research-actions">
         <button type="button" className="outline" onClick={()=>{setSnapshot(old=>old?.source==='import'?null:old);RC('checking');poll(k=>k+1)}}>Refresh PC</button>
         <label className="research-import">Import scan<input type="file" accept=".json,application/json" onChange={e=>{importRunner(e.target.files?.[0]);e.target.value=''}}/></label>
-        <button type="button" className="outline" onClick={()=>onTab('Strategies')}>Strategies</button>
+        <button type="button" className="outline" onClick={()=>onTab('Strategies')}>Strategy guide</button>
       </div>
     </div>
     {error&&<p className="research-alert" role="alert">{error}</p>}
     {liveReport&&<section className="research-live" aria-label="Provisional live scanner">
       <div className="research-live-top">
         <h3>Provisional live scanner</h3>
-        <span className={'research-state '+(!liveReachable||now-Date.parse(liveReport.generatedAt)>180000?'warning':liveReport.timestampVerified?'success':'muted')}><i/>{!liveReachable||now-Date.parse(liveReport.generatedAt)>180000?'Stale snapshot':liveReport.timestampVerified?'Quote time verified':'Exchange timestamp unverified'}</span>
+        <span className={'research-state '+(!liveReachable||now-Date.parse(liveReport.generatedAt)>420000?'warning':liveReport.timestampVerified?'success':'muted')}><i/>{!liveReachable||now-Date.parse(liveReport.generatedAt)>420000?'Stale snapshot':liveReport.timestampVerified?liveReport.verifiedCount+' quote timestamps verified':'Exchange timestamp unverified'}</span>
         <small>{liveReport.quotes.length} quotes · {liveReport.plans.length} provisional setups · Received {stamp(liveReport.generatedAt)}</small>
       </div>
       <div className="research-live-scroll">
@@ -265,7 +265,8 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
           </div>
           {plan&&<small className={runnerPlan&&(runState.tone==='warning'||planDateMismatch)?'plan-caption warning':'plan-caption'}>{runnerPlan?(source==='import'?'Imported runner plan':runState.label)+(runnerPlan.date?' · signal '+runnerPlan.date:''):(plan.date+' · Chart checklist')}{planDateMismatch?' · Chart date differs from signal.':''} · Research levels only; confirm current conditions.</small>}
         </div>
-        <ResearchChart {...{bars,days,plan}} symbol={active}/>
+        <ResearchChart {...{bars,days,plan}} symbol={active} zones={record?.zones}/>
+        {record?.technical?.status&&<small className="research-footnote">Long-term price research: {record.technical.status}{record.technical.qualifiesPriceScreen?' · price screen qualifies':''}{Number.isFinite(record.technical.yearReturn)?' · 1Y return '+percent(record.technical.yearReturn*100):''}</small>}
         <div className="research-stats volume-stats">
           <Stat label="Daily volume" value={compact(last?.v??runnerPlan?.volume)}/>
           <Stat label="Prior 20D avg" value={compact(bars.length>=21?avg(bars.slice(-21,-1).map(v=>v.v)):runnerPlan?.averageVolume20)}/>
