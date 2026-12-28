@@ -6,7 +6,9 @@ public final class HistorySync {
  private static final ObjectMapper JSON=new ObjectMapper();
  public static List<BreakoutScanner.Candle> parse(String body) throws Exception {
   JsonNode root=JSON.readTree(body);
-  if(root==null||!"ok".equals(root.path("s").asText()))throw new IllegalStateException("FYERS history not successful");
+  if(root==null)throw new IllegalStateException("Empty FYERS history response");
+  if("no_data".equals(root.path("s").asText()))return List.of();
+  if(!"ok".equals(root.path("s").asText()))throw new IllegalStateException("FYERS history not successful");
   JsonNode rows=root.path("candles");
   if(!rows.isArray())throw new IllegalStateException("Missing candles");
   var result=new TreeMap<LocalDate,BreakoutScanner.Candle>();
@@ -24,7 +26,8 @@ public final class HistorySync {
   for(var start=from;!start.isAfter(to);){
    var end=start.plusDays(364);if(end.isAfter(to))end=to;
    var bars=parse(api.history(symbol,start,end));
-   cache.write(symbol,bars);count+=bars.size();start=end.plusDays(1);
+   if(bars.stream().anyMatch(b->b.date().isBefore(from)||b.date().isAfter(to)))throw new IllegalStateException("History outside requested range");
+   if(!bars.isEmpty())cache.write(symbol,bars);count+=bars.size();start=end.plusDays(1);
   }
   return count;
  }
