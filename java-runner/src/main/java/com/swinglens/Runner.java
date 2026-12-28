@@ -33,6 +33,20 @@ public final class Runner {
     cache.write("NSE:TEST-EQ",bars);
     if(!cache.read("NSE:TEST-EQ").equals(bars)||!cache.read("NSE:OTHER-EQ").isEmpty())throw new IllegalStateException("SQLite round-trip or upsert failed");
    }finally{java.nio.file.Files.deleteIfExists(db);java.nio.file.Files.deleteIfExists(temp);}
+   if(System.getProperty("os.name").startsWith("Windows")){
+    var encrypted=java.nio.file.Files.createTempFile("swinglens-dpapi-test",".txt");
+    try{
+     var pb=new ProcessBuilder(java.nio.file.Path.of(System.getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe").toString(),"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString '{\"clientId\":\"TEST-ID\",\"accessToken\":\"TEST-TOKEN\"}' -AsPlainText -Force; [IO.File]::WriteAllText($env:SWINGLENS_TEST_FILE,($s | ConvertFrom-SecureString))");
+     pb.environment().put("SWINGLENS_TEST_FILE",encrypted.toString());
+     var process=pb.start();
+     if(!process.waitFor(30,TimeUnit.SECONDS)){process.destroyForcibly();throw new IllegalStateException("DPAPI fixture timeout");}
+     if(process.exitValue()!=0||!FyersCredentials.load(encrypted).equals(new FyersCredentials("TEST-ID","TEST-TOKEN")))throw new IllegalStateException("DPAPI round trip failed");
+     java.nio.file.Files.writeString(encrypted,"invalid");
+     boolean rejected=false;
+     try{FyersCredentials.load(encrypted);}catch(Exception expected){rejected=true;}
+     if(!rejected)throw new IllegalStateException("Invalid credential accepted");
+    }finally{java.nio.file.Files.deleteIfExists(encrypted);}
+   }
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
   if(args.length==2 && args[0].equals("--pair")){
