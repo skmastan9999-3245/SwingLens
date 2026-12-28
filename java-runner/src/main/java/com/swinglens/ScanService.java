@@ -16,13 +16,26 @@ public final class ScanService {
  public static void run(Path database,Path symbolsFile,Path output,int intervalSeconds)throws Exception{
   if(intervalSeconds<60)throw new IllegalArgumentException("Minimum scan interval is 60 seconds");
   var cache=new CandleCache(database);cache.initialize();
-  var client=System.getenv("FYERS_CLIENT_ID");var token=System.getenv("FYERS_ACCESS_TOKEN");
-  FyersClient api=client!=null&&!client.isBlank()&&token!=null&&!token.isBlank()?new FyersClient(client,token):null;
-  var syncState=new java.util.concurrent.atomic.AtomicReference<String>(api==null?"credentials unavailable":"waiting");
-  Thread sync=api==null?null:Thread.ofVirtual().start(()->{
+  var credentialFile=output.toAbsolutePath().resolveSibling("fyers.dpapi");
+  var syncState=new java.util.concurrent.atomic.AtomicReference<String>("waiting for credentials");
+  Thread sync=Thread.ofVirtual().start(()->{
+   FyersCredentials previous=null;
+   FyersClient api=null;
    java.time.LocalDate syncedThrough=null;
    while(!Thread.currentThread().isInterrupted()){
     try{
+     FyersCredentials current;
+     try{
+      if(Files.isRegularFile(credentialFile))current=FyersCredentials.load(credentialFile);
+      else current=new FyersCredentials(System.getenv("FYERS_CLIENT_ID"),System.getenv("FYERS_ACCESS_TOKEN"));
+     }catch(Exception e){
+      syncState.set("credentials unavailable");
+      Thread.sleep(java.time.Duration.ofMinutes(1));continue;
+     }
+     if(!current.equals(previous)){
+      api=new FyersClient(current.clientId(),current.accessToken());
+      previous=current;syncedThrough=null;
+     }
      var end=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(1);
      if(!end.equals(syncedThrough)){
       var symbols=Files.readAllLines(symbolsFile).stream().map(String::strip).filter(s->s.startsWith("NSE:")).distinct().toList();
