@@ -1,0 +1,123 @@
+package com.swinglens;
+
+import java.nio.file.*;
+import java.nio.channels.*;
+import java.security.PublicKey;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+/** Stable launcher; only the worker jar changes. Active version is committed after readiness. */
+final class Supervisor {
+ final Path state,bundled,slots;
+ final PublicKey key;
+ private Process worker;
+ private Path marker;
+ private String active=SignedRelease.VERSION,floor=SignedRelease.VERSION;
+ Supervisor(Path state,Path bundled,Path keyPath)throws Exception{
+  this.state=state.toAbsolutePath();this.bundled=bundled.toAbsolutePath();slots=this.state.resolve("slots");
+  Files.createDirectories(slots);
+  key=Files.isRegularFile(keyPath)?SignedRelease.key(keyPath):null;
+ }
+ private void status(String message)throws Exception{RunnerState.publish(state.resolve("updates.json"),Map.of("message",message,"at",Instant.now().toString()));}
+ private void journal()throws Exception{RunnerState.publish(state.resolve("java-active.json"),Map.of("current",active,"floor",floor));}
+ private Path artifact(String version)throws Exception{
+  if(version.equals(SignedRelease.VERSION))return bundled;
+  if(key==null)throw new SecurityException("No update trust anchor");
+  var dir=slots.resolve(version);
+  if(!version.equals(SignedRelease.verify(dir,key).version()))throw new SecurityException("Slot version mismatch");
+  return dir.resolve(SignedRelease.JAR);
+ }
+ private void recover()throws Exception{
+  var file=state.resolve("java-active.json");
+  if(Files.isRegularFile(file)){
+   var saved=RunnerState.JSON.readTree(file.toFile());String candidate=saved.path("current").asText(),savedFloor=saved.path("floor").asText();
+   if(SignedRelease.compare(savedFloor,SignedRelease.VERSION)>=0)floor=savedFloor;
+   try{if(SignedRelease.compare(candidate,floor)<=0){artifact(candidate);active=candidate;}}catch(Exception ignored){active=SignedRelease.VERSION;}
+  }
+  journal();
+ }
+ private boolean launch(String version)throws Exception{
+  Path jar=artifact(version);
+  marker=state.resolve("ready-"+UUID.randomUUID());
+  String javaExe=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+  var pb=new ProcessBuilder(javaExe,"-Dswinglens.version="+version,"-jar",jar.toString(),"--serve",
+    state.resolve("fyers_history.sqlite3").toString(),state.resolve("nse_symbols.txt").toString(),
+    state.resolve("scan-report.json").toString(),state.resolve("browser.json").toString(),"60");
+  pb.environment().put("SWINGLENS_PARENT_READY",marker.toString());
+  pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);pb.redirectError(ProcessBuilder.Redirect.DISCARD);
+  worker=pb.start();
+  long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(60);
+  while(worker.isAlive()&&System.nanoTime()<deadline){
+   if(Files.isRegularFile(marker)&&Files.readString(marker).equals(worker.pid()+" "+version)){
+    Thread.sleep(3000);return worker.isAlive();
+   }
+   Thread.sleep(250);
+  }
+  return false;
+ }
+ private synchronized void stop(){
+  if(worker!=null){
+   try{worker.getOutputStream().close();if(!worker.waitFor(5,TimeUnit.SECONDS)){worker.destroy();if(!worker.waitFor(5,TimeUnit.SECONDS))worker.destroyForcibly().waitFor(5,TimeUnit.SECONDS);}}
+   catch(Exception e){worker.destroyForcibly();}
+   worker=null;
+  }
+  if(marker!=null)try{Files.deleteIfExists(marker);}catch(Exception ignored){}
+ }
+ private void check()throws Exception{
+  if(key==null){status("Signed update key not provisioned; installed worker retained");return;}
+  var credentials=state.resolve("release.dpapi");
+  if(!Files.isRegularFile(credentials)){status("Private release access not configured; installed worker retained");return;}
+  Path temp=Files.createTempDirectory(slots,"download-");
+  try{
+   var feed=new SignedRelease.Feed(FyersCredentials.load(credentials).accessToken());
+   if(!feed.stage(temp,key,floor)){status("No newer signed V9 release");return;}
+   var version=SignedRelease.verify(temp,key).version();Path dest=slots.resolve(version);
+   if(!Files.exists(dest))Files.move(temp,dest,StandardCopyOption.ATOMIC_MOVE);
+   if(!version.equals(SignedRelease.verify(dest,key).version()))throw new SecurityException("Staged version mismatch");
+   // Persist anti-replay floor before switching; active remains last known good on interruption.
+   floor=version;journal();String old=active;
+   stop();
+   try{
+    if(!launch(version))throw new IllegalStateException("Readiness failed");
+    active=version;journal();status("Running verified V9 update "+version);
+   }catch(Exception e){
+    stop();active=old;journal();
+    if(!launch(old))throw new IllegalStateException("Rollback startup failed");
+    status("Rolled back unsuccessful update "+version+" to "+old);
+   }
+  }finally{if(Files.exists(temp)){try(var stream=Files.list(temp)){for(var path:stream.toList())Files.deleteIfExists(path);}Files.deleteIfExists(temp);}}
+ }
+ void run()throws Exception{
+  try(var lockFile=FileChannel.open(state.resolve("supervisor.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=lockFile.tryLock()){
+   if(lock==null)throw new IllegalStateException("V9 supervisor already running");
+   var hook=new Thread(this::stop);Runtime.getRuntime().addShutdownHook(hook);
+   try{
+    recover();
+    if(key!=null)Files.writeString(state.resolve("update-enabled"),"");else Files.deleteIfExists(state.resolve("update-enabled"));
+    if(!launch(active)){
+     stop();active=SignedRelease.VERSION;journal();
+     if(!launch(active))throw new IllegalStateException("Bundled worker not ready");
+    }
+    long started=System.nanoTime(),nextCheck=0;int delay=5;
+    while(!Thread.currentThread().isInterrupted()&&!Files.exists(state.resolve("stop"))){
+     if(worker==null||!worker.isAlive()){
+      stop();status("Worker stopped; restarting in "+delay+" seconds");
+      Thread.sleep(delay*1000L);
+      // Early crash after activation: fall back to bundled image; keep anti-replay floor.
+      if(System.nanoTime()-started<TimeUnit.MINUTES.toNanos(5)&&!active.equals(SignedRelease.VERSION)){active=SignedRelease.VERSION;journal();}
+      if(!launch(active)){stop();delay=Math.min(300,delay*2);continue;}
+      started=System.nanoTime();delay=Math.min(300,delay*2);
+     }
+     if(System.nanoTime()-started>TimeUnit.MINUTES.toNanos(5))delay=5;
+     boolean requested=Files.deleteIfExists(state.resolve("check"));
+     if(System.nanoTime()>=nextCheck||requested){
+      nextCheck=System.nanoTime()+TimeUnit.HOURS.toNanos(6);
+      try{check();}catch(Exception e){status("Update check failed ("+e.getClass().getSimpleName()+"); installed version retained");}
+     }
+     Thread.sleep(1000);
+    }
+   }finally{stop();try{Runtime.getRuntime().removeShutdownHook(hook);}catch(IllegalStateException ignored){}}
+  }
+ }
+}

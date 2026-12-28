@@ -12,7 +12,7 @@ public final class CandleCache {
   return c;
  }
  public void initialize() throws SQLException {
-  try(var c=connect();var s=c.createStatement()){s.execute("CREATE TABLE IF NOT EXISTS candles(symbol TEXT,date TEXT,open REAL,high REAL,low REAL,close REAL,volume INTEGER,PRIMARY KEY(symbol,date))");s.execute("CREATE UNIQUE INDEX IF NOT EXISTS sl_symbol_date ON candles(symbol,date)");}
+  try(var c=connect();var s=c.createStatement()){s.execute("PRAGMA journal_mode=WAL");s.execute("CREATE TABLE IF NOT EXISTS candles(symbol TEXT,date TEXT,open REAL,high REAL,low REAL,close REAL,volume INTEGER,PRIMARY KEY(symbol,date))");s.execute("CREATE UNIQUE INDEX IF NOT EXISTS sl_symbol_date ON candles(symbol,date)");}
  }
  public List<BreakoutScanner.Candle> read(String symbol) throws SQLException {
   var bars=new ArrayList<BreakoutScanner.Candle>();
@@ -21,6 +21,31 @@ public final class CandleCache {
    try(var rs=p.executeQuery()){while(rs.next())bars.add(new BreakoutScanner.Candle(LocalDate.parse(rs.getString(1)),rs.getDouble(2),rs.getDouble(3),rs.getDouble(4),rs.getDouble(5),rs.getLong(6)));}
   }
   return List.copyOf(bars);
+ }
+ public Map<String,Object> stats() throws SQLException {
+  try(var c=connect();var s=c.createStatement();var r=s.executeQuery("SELECT COUNT(DISTINCT symbol),COUNT(*) FROM candles WHERE symbol LIKE 'NSE:%'")){
+   r.next();return Map.of("symbols",r.getLong(1),"candles",r.getLong(2));
+  }
+ }
+ public Map<String,Object> history(LocalDate from,LocalDate to,int offset) throws SQLException {
+  if(offset<0||offset>20000||to.isBefore(from)||to.isAfter(from.plusDays(2400)))throw new IllegalArgumentException("Invalid history range");
+  var result=new LinkedHashMap<String,List<List<Object>>>();
+  try(var c=connect()){
+   c.setAutoCommit(false);
+   long total;
+   try(var s=c.createStatement();var r=s.executeQuery("SELECT COUNT(DISTINCT symbol) FROM candles WHERE symbol LIKE 'NSE:%'")){r.next();total=r.getLong(1);}
+   try(var p=c.prepareStatement("SELECT DISTINCT symbol FROM candles WHERE symbol LIKE 'NSE:%' ORDER BY symbol LIMIT 40 OFFSET ?")){
+    p.setInt(1,offset);
+    try(var r=p.executeQuery()){while(r.next())result.put(r.getString(1),new ArrayList<>());}
+   }
+   try(var p=c.prepareStatement("SELECT date,open,high,low,close,volume FROM candles WHERE symbol=? AND date BETWEEN ? AND ? ORDER BY date LIMIT 2401")){
+    for(var entry:result.entrySet()){
+     p.setString(1,entry.getKey());p.setString(2,from.toString());p.setString(3,to.toString());
+     try(var r=p.executeQuery()){while(r.next())entry.getValue().add(List.of(r.getString(1),r.getDouble(2),r.getDouble(3),r.getDouble(4),r.getDouble(5),r.getLong(6)));}
+    }
+   }
+   c.commit();return Map.of("total",total,"count",result.size(),"data",result);
+  }
  }
  public void write(String symbol,List<BreakoutScanner.Candle> bars) throws SQLException {
   try(var c=connect()){

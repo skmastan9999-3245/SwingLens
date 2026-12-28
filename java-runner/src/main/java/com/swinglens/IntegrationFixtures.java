@@ -1,0 +1,79 @@
+package com.swinglens;
+
+import java.nio.file.*;
+import java.net.*;
+import java.net.http.*;
+import java.time.LocalDate;
+import java.security.*;
+import java.util.*;
+
+final class IntegrationFixtures {
+ static void check(boolean value,String message){if(!value)throw new IllegalStateException(message);}
+ static void run()throws Exception{
+  Path root=Files.createTempDirectory("swinglens-integration-");
+  try{
+   Path v7=Files.createDirectories(root.resolve("legacy")),v8=Files.createDirectories(root.resolve("v8")),state=root.resolve("state");
+   var legacy=new CandleCache(v7.resolve("fyers_history.sqlite3"));legacy.initialize();
+   var bars=List.of(new BreakoutScanner.Candle(LocalDate.of(2025,1,2),100,105,95,103,1000));
+   legacy.write("NSE:TEST-EQ",bars);
+   Files.writeString(v7.resolve("nse_symbols.txt"),"NSE:TEST-EQ\n");
+   var oldBudget=new RequestBudget(v7.resolve("v82_budget.sqlite3"));oldBudget.reserve(true);oldBudget.cooldown();
+   LegacyMigration.migrate(v7,v8,state);
+   var cache=new CandleCache(state.resolve("fyers_history.sqlite3"));check(cache.read("NSE:TEST-EQ").equals(bars),"Legacy history migration");
+   boolean limited=false;try{new RequestBudget(state.resolve("v82_budget.sqlite3")).reserve(true);}catch(FyersClient.Throttled e){limited=true;}
+   check(limited,"Legacy cooldown not preserved");
+   legacy.write("NSE:ADDED-EQ",bars);
+   LegacyMigration.migrate(v7,v8,state);
+   check(cache.read("NSE:ADDED-EQ").isEmpty(),"Migration overwrote existing data");
+   var runner=new RunnerState(state.resolve("scan-report.json"),cache);
+   RunnerState.publish(runner.report,Map.of("state","ready","plans",List.of()));
+   Path pair=state.resolve("browser.json");String token=RunnerState.JSON.readTree(pair.toFile()).path("key").asText();
+   try(var bridge=ScanBridge.run(runner,pair,0)){
+    var url=URI.create("http://127.0.0.1:"+bridge.port()+"/v1");
+    var http=HttpClient.newHttpClient();
+    String origin="https://swinglens-two.vercel.app";
+    check(post(http,url,"https://example.org",token,"{\"action\":\"status\"}").statusCode()==403,"Foreign origin accepted");
+    check(post(http,url,origin,"bad","{\"action\":\"status\"}").statusCode()==403,"Wrong key accepted");
+    var status=post(http,url,origin,token,"{\"action\":\"status\"}");
+    check(status.statusCode()==200&&RunnerState.JSON.readTree(status.body()).path("candles").asInt()==1,"Status failed");
+    check(post(http,url,origin,token,"{\"action\":\"pause\"}").statusCode()==200&&runner.paused(),"Pause failed");
+    check(post(http,url,origin,token,"{\"action\":\"resume\"}").statusCode()==200&&!runner.paused(),"Resume failed");
+    check(post(http,url,origin,token,"{\"action\":\"check\"}").statusCode()==409,"Unsigned updater exposed");
+    Files.writeString(state.resolve("update-enabled"),"");
+    check(post(http,url,origin,token,"{\"action\":\"check\"}").statusCode()==200&&Files.isRegularFile(state.resolve("check")),"Check failed");
+    var history=post(http,url,origin,token,"{\"action\":\"history\",\"page\":0,\"from\":\"2025-01-01\",\"to\":\"2025-01-04\"}");
+    check(history.statusCode()==200&&RunnerState.JSON.readTree(history.body()).path("data").path("NSE:TEST-EQ").size()==1,"History failed");
+    check(post(http,url,origin,token,"{\"action\":\"history\",\"page\":-1,\"from\":\"2025-01-01\",\"to\":\"2025-01-04\"}").statusCode()==400,"Invalid paging accepted");
+    check(post(http,url,origin,token,"{\"action\":\"scan-report\"}").statusCode()==200,"Report failed");
+   }
+   Path signed=Files.createDirectories(root.resolve("signed"));
+   var keys=KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+   Files.write(signed.resolve(SignedRelease.JAR),new byte[]{1,2,3,4});
+   var raw=RunnerState.JSON.writeValueAsBytes(Map.of("product","SwingLensJava","platform","windows-x64","protocol",1,"version","9.1.0","size",4,"sha256",HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(new byte[]{1,2,3,4}))));
+   var signer=Signature.getInstance("Ed25519");signer.initSign(keys.getPrivate());signer.update(raw);
+   Files.write(signed.resolve(SignedRelease.MANIFEST),raw);Files.write(signed.resolve(SignedRelease.SIG),signer.sign());
+   check(SignedRelease.verify(signed,keys.getPublic()).version().equals("9.1.0"),"Signed release validation failed");
+   check(SignedRelease.compare("9.1.0","9.0.9")>0,"Version ordering");
+   Files.write(signed.resolve(SignedRelease.JAR),new byte[]{4,3,2,1});
+   boolean rejected=false;try{SignedRelease.verify(signed,keys.getPublic());}catch(SignatureException e){rejected=true;}
+   check(rejected,"Tampered worker accepted");
+   rejected=false;try{SignedRelease.verify(signed,KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPublic());}catch(SignatureException e){rejected=true;}
+   check(rejected,"Wrong signing key accepted");
+   System.out.println("Integration fixtures passed: cache migration, budget cooldown, authenticated bridge, history, controls, and signed release tamper rejection");
+  }finally{try(var paths=Files.walk(root)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}}
+ }
+ private static HttpResponse<String> post(HttpClient http,URI uri,String origin,String token,String body)throws Exception{
+  return http.send(HttpRequest.newBuilder(uri).timeout(java.time.Duration.ofSeconds(10)).header("Origin",origin).header("Content-Type","application/json").header("X-SwingLens",token).POST(HttpRequest.BodyPublishers.ofString(body)).build(),HttpResponse.BodyHandlers.ofString());
+ }
+ // Test-only key/manifest creation; no release trust key or production secret.
+ static void prepareBadUpdate(Path state)throws Exception{
+  var key=KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+  Files.write(state.resolve("test-public.der"),key.getPublic().getEncoded());
+  var dir=Files.createDirectories(state.resolve("slots").resolve("9.1.0"));
+  byte[] payload={1,2,3,4};Files.write(dir.resolve(SignedRelease.JAR),payload);
+  byte[] manifest=RunnerState.JSON.writeValueAsBytes(Map.of("product","SwingLensJava","platform","windows-x64","protocol",1,"version","9.1.0","size",payload.length,"sha256",HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload))));
+  var sig=Signature.getInstance("Ed25519");sig.initSign(key.getPrivate());sig.update(manifest);
+  Files.write(dir.resolve(SignedRelease.MANIFEST),manifest);Files.write(dir.resolve(SignedRelease.SIG),sig.sign());
+  RunnerState.publish(state.resolve("java-active.json"),Map.of("current","9.1.0","floor","9.1.0"));
+ }
+}

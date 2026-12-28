@@ -1,77 +1,100 @@
 package com.swinglens;
 import java.nio.file.*;
-import java.time.Instant;
+import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-import com.fasterxml.jackson.databind.ObjectMapper;
+
 public final class ScanService {
- private static final ObjectMapper JSON=new ObjectMapper();
- private static void publish(Path file,Map<String,Object> status)throws Exception{
-  Path target=file.toAbsolutePath();
-  Files.createDirectories(target.getParent());
-  Path temp=Files.createTempFile(target.getParent(),"scan-",".tmp");
-  try{JSON.writeValue(temp.toFile(),status);Files.move(temp,target,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}
-  finally{Files.deleteIfExists(temp);}
+ static List<String> symbols(Path file)throws Exception{
+  return Files.readAllLines(file).stream().map(s->s.replace("\uFEFF","").strip()).filter(s->s.matches("NSE:[A-Z0-9&._%-]{1,45}")).distinct().toList();
  }
- public static void run(Path database,Path symbolsFile,Path output,int intervalSeconds)throws Exception{
-  if(intervalSeconds<60)throw new IllegalArgumentException("Minimum scan interval is 60 seconds");
-  var cache=new CandleCache(database);cache.initialize();
-  var credentialFile=output.toAbsolutePath().resolveSibling("fyers.dpapi");
-  var syncState=new java.util.concurrent.atomic.AtomicReference<String>("waiting for credentials");
-  Thread sync=Thread.ofVirtual().start(()->{
-   FyersCredentials previous=null;
-   FyersClient api=null;
-   java.time.LocalDate syncedThrough=null;
-   while(!Thread.currentThread().isInterrupted()){
-    try{
-     FyersCredentials current;
+ private static void probe(RunnerState state,FyersClient api)throws Exception{
+  var quote=RunnerState.JSON.readTree(api.quotes("NSE:RELIANCE-EQ"));
+  for(var q:quote.path("d"))if("ok".equals(q.path("s").asText())&&"NSE:RELIANCE-EQ".equals(q.path("n").asText())&&q.path("v").path("lp").asDouble()>0){
+   state.broker="connected";state.lastVerified=Instant.now().toString();return;
+  }
+  throw new IllegalStateException("Quote not verified");
+ }
+ private static void sync(RunnerState state,Path file){
+  FyersCredentials previous=null,rejected=null;
+  FyersClient api=null;
+  LocalDate syncedThrough=null;
+  Instant nextProbe=Instant.EPOCH;
+  long credentialStamp=Long.MIN_VALUE;
+  var credentialFile=state.dir.resolve("fyers.dpapi");
+  while(!Thread.currentThread().isInterrupted()){
+   try{
+    if(state.paused()){state.sync="paused";state.broker="paused";nextProbe=Instant.EPOCH;Thread.sleep(3000);continue;}
+    long stamp=Files.isRegularFile(credentialFile)?Files.getLastModifiedTime(credentialFile).toMillis():-1;
+    if(previous==null||stamp!=credentialStamp){
      try{
-      if(Files.isRegularFile(credentialFile))current=FyersCredentials.load(credentialFile);
-      else current=new FyersCredentials(System.getenv("FYERS_CLIENT_ID"),System.getenv("FYERS_ACCESS_TOKEN"));
-     }catch(Exception e){
-      syncState.set("credentials unavailable");
-      Thread.sleep(java.time.Duration.ofMinutes(1));continue;
-     }
-     if(!current.equals(previous)){
-      api=new FyersClient(current.clientId(),current.accessToken());
-      previous=current;syncedThrough=null;
-     }
-     var end=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(1);
-     if(!end.equals(syncedThrough)){
-      var symbols=Files.readAllLines(symbolsFile).stream().map(String::strip).filter(s->s.startsWith("NSE:")).distinct().toList();
-      int completed=0;
-      for(var symbol:symbols){
-       if(Thread.currentThread().isInterrupted())return;
-       syncState.set("syncing "+completed+"/"+symbols.size());
-       var old=cache.read(symbol);
-       var from=old.isEmpty()?end.minusYears(5):old.getLast().date().plusDays(1);
-       if(!from.isAfter(end))HistorySync.sync(api,cache,symbol,from,end);
-       completed++;
-      }
-      syncedThrough=end;syncState.set("completed "+completed+"/"+symbols.size());
-     }
-     Thread.sleep(java.time.Duration.ofMinutes(5));
-    }catch(InterruptedException e){Thread.currentThread().interrupt();return;}
-    catch(Exception e){
-     syncState.set("paused: "+e.getClass().getSimpleName());
-     try{Thread.sleep(java.time.Duration.ofHours(1));}catch(InterruptedException stop){Thread.currentThread().interrupt();return;}
+      previous=stamp==-1?new FyersCredentials(System.getenv("FYERS_CLIENT_ID"),System.getenv("FYERS_ACCESS_TOKEN")):FyersCredentials.load(credentialFile);
+      credentialStamp=stamp;
+      api=new FyersClient(previous.clientId(),previous.accessToken(),state.dir.resolve("v82_budget.sqlite3"));
+      syncedThrough=null;nextProbe=Instant.EPOCH;
+     }catch(Exception e){previous=null;state.broker="credentials required";state.sync="cached data available";Thread.sleep(10000);continue;}
     }
-   }
-  });
-  try(var pool=Executors.newFixedThreadPool(Math.max(1,Runtime.getRuntime().availableProcessors()))){
+    if(previous.equals(rejected)){state.broker="reauthorization required";state.sync="waiting for new FYERS token";Thread.sleep(10000);continue;}
+    if(Instant.now().isAfter(nextProbe)){
+     probe(state,api);nextProbe=Instant.now().plusSeconds(90);
+    }
+    var end=LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(1);
+    while(end.getDayOfWeek().getValue()>5)end=end.minusDays(1);
+    if(!end.equals(syncedThrough)){
+     var symbols=symbols(file);int completed=0,failed=0;
+     for(var symbol:symbols){
+      if(Thread.currentThread().isInterrupted())return;
+      if(state.paused()||credentialStamp!=(Files.isRegularFile(credentialFile)?Files.getLastModifiedTime(credentialFile).toMillis():-1))break;
+      state.sync="syncing "+completed+"/"+symbols.size()+" · "+failed+" retries";
+      try{
+       var old=state.cache.read(symbol);
+       var from=old.isEmpty()?end.minusYears(5):old.getLast().date().plusDays(1);
+       if(!from.isAfter(end))HistorySync.sync(api,state.cache,symbol,from,end);
+       if(Instant.now().isAfter(nextProbe)){probe(state,api);nextProbe=Instant.now().plusSeconds(90);}
+      }catch(FyersClient.AuthRequired|FyersClient.Throttled e){throw e;}
+      catch(InterruptedException e){throw e;}
+      catch(Exception e){failed++;}
+      completed++;
+     }
+     if(completed==symbols.size()){
+      if(failed==0)syncedThrough=end;
+      state.sync="history "+(completed-failed)+"/"+symbols.size()+" · "+failed+" retries";
+     }
+    }
+    Thread.sleep(syncedThrough!=null?10000:30000);
+   }catch(FyersClient.AuthRequired e){rejected=previous;state.broker="reauthorization required";state.sync="waiting for new FYERS token";}
+   catch(FyersClient.Throttled e){state.broker="rate limited";state.sync="budget or provider cooldown";if(!sleep(30000))return;}
+   catch(InterruptedException e){Thread.currentThread().interrupt();return;}
+   catch(Exception e){state.broker="unverified";state.sync="temporary data error; retrying";nextProbe=Instant.EPOCH;if(!sleep(30000))return;}
+  }
+ }
+ private static boolean sleep(long ms){try{Thread.sleep(ms);return true;}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}}
+ public static void run(Path database,Path symbolsFile,Path output,int intervalSeconds)throws Exception{
+  var cache=new CandleCache(database);cache.initialize();run(new RunnerState(output,cache),symbolsFile,intervalSeconds);
+ }
+ static void run(RunnerState state,Path symbolsFile,int intervalSeconds)throws Exception{
+  if(intervalSeconds<60)throw new IllegalArgumentException("Minimum scan interval is 60 seconds");
+  var sync=Thread.ofVirtual().start(()->sync(state,symbolsFile));
+  try(var pool=Executors.newFixedThreadPool(Math.max(1,Math.min(8,Runtime.getRuntime().availableProcessors())))){
    while(!Thread.currentThread().isInterrupted()){
+    state.heartbeat=Instant.now().toString();
+    if(state.paused()){state.scan="paused";if(!sleep(3000))break;continue;}
     try{
-     var symbols=Files.readAllLines(symbolsFile).stream().map(String::strip).filter(s->s.startsWith("NSE:")).distinct().toList();
+     var symbols=symbols(symbolsFile);
      var plans=new ArrayList<StrategySignals.Plan>();
-     int covered=0;
      var tasks=new ArrayList<Callable<List<StrategySignals.Plan>>>();
-     for(var symbol:symbols){var bars=cache.read(symbol);if(bars.size()>=55){covered++;tasks.add(()->StrategySignals.evaluate(symbol,bars));}}
-     for(var result:pool.invokeAll(tasks))plans.addAll(result.get());
-     publish(output,Map.of("state","ready","generatedAt",Instant.now().toString(),"symbols",symbols.size(),"symbolsWithHistory",covered,"plans",plans,"source","cached daily candles","historySync",syncState.get()));
+     for(var symbol:symbols)tasks.add(()->{var bars=state.cache.read(symbol);return bars.size()<55?null:StrategySignals.evaluate(symbol,bars);});
+     int covered=0,invalid=0;
+     for(var result:pool.invokeAll(tasks)){
+      try{var rows=result.get();if(rows!=null){covered++;plans.addAll(rows);}}catch(ExecutionException e){invalid++;}
+     }
+     state.total=symbols.size();state.covered=covered;
+     state.scan="ready";
+     RunnerState.publish(state.report,Map.of("state","ready","generatedAt",Instant.now().toString(),"symbols",symbols.size(),"symbolsWithHistory",covered,"invalidSymbols",invalid,"plans",plans,"source","cached daily candles","historySync",state.sync));
     }catch(InterruptedException e){Thread.currentThread().interrupt();break;}
-    catch(Exception e){publish(output,Map.of("state","error","generatedAt",Instant.now().toString(),"errorType",e.getClass().getSimpleName()));}
-    Thread.sleep(java.time.Duration.ofSeconds(intervalSeconds));
+    catch(Exception e){state.scan="error";RunnerState.publish(state.report,Map.of("state","error","generatedAt",Instant.now().toString(),"errorType",e.getClass().getSimpleName()));}
+    for(int i=0;i<intervalSeconds;i+=3){if(state.paused()||!sleep(3000))break;state.heartbeat=Instant.now().toString();}
    }
-  }finally{if(sync!=null)sync.interrupt();}
+  }finally{sync.interrupt();}
  }
 }

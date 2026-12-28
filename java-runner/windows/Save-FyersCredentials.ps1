@@ -1,4 +1,4 @@
-param([string]$State=(Join-Path $env:LOCALAPPDATA 'SwingLens\State'))
+param([string]$State=(Join-Path $env:LOCALAPPDATA 'SwingLens\StateV9'))
 $ErrorActionPreference='Stop'
 $client=Read-Host 'FYERS Client ID'
 $token=Read-Host 'FYERS Access Token' -AsSecureString

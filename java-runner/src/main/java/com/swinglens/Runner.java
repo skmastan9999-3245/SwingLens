@@ -50,13 +50,25 @@ public final class Runner {
      if(!rejected)throw new IllegalStateException("Invalid credential accepted");
     }finally{java.nio.file.Files.deleteIfExists(encrypted);}
    }
+   IntegrationFixtures.run();
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
+  }
+  if(args.length==2 && args[0].equals("--fixture-bad-update")){IntegrationFixtures.prepareBadUpdate(java.nio.file.Path.of(args[1]));return;}
+  if(args.length==4 && args[0].equals("--supervise")){
+   new Supervisor(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),java.nio.file.Path.of(args[3])).run();return;
+  }
+  if(args.length==4 && args[0].equals("--migrate")){
+   LegacyMigration.migrate(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),java.nio.file.Path.of(args[3]));return;
   }
   if(args.length==2 && args[0].equals("--pair")){
    var file=java.nio.file.Path.of(args[1]).toAbsolutePath();
    java.nio.file.Files.createDirectories(file.getParent());
    byte[] bytes=new byte[32];new java.security.SecureRandom().nextBytes(bytes);
    String key=java.util.HexFormat.of().formatHex(bytes);
+   if(java.nio.file.Files.isRegularFile(file)){
+    String existing=new com.fasterxml.jackson.databind.ObjectMapper().readTree(file.toFile()).path("key").asText();
+    if(existing.matches("[a-f0-9]{64}"))key=existing;
+   }
    var temp=java.nio.file.Files.createTempFile(file.getParent(),"pair-",".tmp");
    try{
     new com.fasterxml.jackson.databind.ObjectMapper().writeValue(temp.toFile(),Map.of("key",key));
@@ -71,12 +83,19 @@ public final class Runner {
    int interval=Integer.parseInt(args[5]);
    if(interval<60)throw new IllegalArgumentException("Minimum scan interval is 60 seconds");
    if(!java.nio.file.Files.isRegularFile(pairing))throw new IllegalStateException("Browser pairing file required");
-   var bridge=ScanBridge.run(report,pairing);
+   var cache=new CandleCache(java.nio.file.Path.of(args[1]));cache.initialize();
+   var state=new RunnerState(report,cache);
+   var bridge=ScanBridge.run(state,pairing,48631);
+   String marker=System.getenv("SWINGLENS_PARENT_READY");
+   if(marker!=null){
+    Thread.ofVirtual().start(()->{try{System.in.read();}catch(java.io.IOException ignored){}finally{System.exit(0);}});
+    java.nio.file.Files.writeString(java.nio.file.Path.of(marker),ProcessHandle.current().pid()+" "+state.version,java.nio.file.StandardOpenOption.CREATE_NEW);
+   }
    var worker=Thread.currentThread();
-   var hook=new Thread(()->{worker.interrupt();bridge.stop(0);});
+   var hook=new Thread(()->{worker.interrupt();bridge.close();});
    Runtime.getRuntime().addShutdownHook(hook);
-   try{ScanService.run(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),report,interval);}
-   finally{bridge.stop(0);try{Runtime.getRuntime().removeShutdownHook(hook);}catch(IllegalStateException ignored){}}
+   try{ScanService.run(state,java.nio.file.Path.of(args[2]),interval);}
+   finally{bridge.close();try{Runtime.getRuntime().removeShutdownHook(hook);}catch(IllegalStateException ignored){}}
    return;
   }
   if(args.length==5 && args[0].equals("--scan-service")){

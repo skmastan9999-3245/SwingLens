@@ -1,5 +1,5 @@
 import Screener from './Screener.jsx'
-import {useBroker, BrokerPanel, RunnerPanel, Research} from './Desk.jsx'
+import {useBroker, useRunnerStatus, BrokerPanel, RunnerPanel, Research} from './Desk.jsx'
 import {broker} from './market.js'
 const paired=/^#runner=([a-f0-9]{64})$/.exec(location.hash)
 if(paired){
@@ -14,6 +14,7 @@ function App(){const [session,S]=useState(undefined),[approved,A]=useState(null)
 useEffect(()=>{if(!db){S(null);return}let active=true;const {data:{subscription}}=db.auth.onAuthStateChange((_event,s)=>{if(active)S(s)});db.auth.getSession().then(({data,error})=>{if(active){S(data.session);if(error)Err(error.message)}});return()=>{active=false;subscription.unsubscribe()}},[]);
 const uid=session?.user?.id;
 const connection=useBroker(db,approved===true?uid:null)
+const runner=useRunnerStatus(approved===true?uid:null)
 function T(value){sessionStorage.setItem('lastTab',value);changeTab(value)}
 useEffect(()=>{
   if(approved!==true||!uid)return
@@ -22,7 +23,7 @@ useEffect(()=>{
     T('FYERS')
   }
   const pending=sessionStorage.getItem('pending-runner')
-  if(pending){localStorage.setItem('runner:'+uid,pending);sessionStorage.removeItem('pending-runner');T('Runner Management')}
+  if(pending){localStorage.setItem('runner:'+uid,pending);sessionStorage.removeItem('pending-runner');runner.refresh();T('Runner Management')}
   const refresh=async()=>{
     if(document.hidden||document.querySelector('[data-working]')||document.querySelector('input[type=password]')?.value||document.activeElement.matches('input,select,textarea'))return
     try{
@@ -47,11 +48,14 @@ if(session===undefined)return <div className="login">Checking session…</div>;
 if(!session)return <form className="login" onSubmit={login}><h1>◈ SwingLens</h1><p>Private NSE research · V8.3</p><label>Email<input type="email" autoComplete="username" required value={email} onChange={e=>E(e.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>P(e.target.value)}/></label><button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button>{error&&<p role="alert">{error}</p>}</form>;
 if(approved!==true)return <div className="login"><h1>SwingLens</h1><p>{approved===false?'Account not approved.':'Checking account access…'}</p>{error&&<p role="alert">{error}</p>}<button className="primary" onClick={logout}>Sign out</button></div>;
 const engine=data?.engine,age=now-Date.parse(engine?.last_heartbeat),fresh=online&&Number.isFinite(age)&&age>=-30000&&age<120000,fyers=fresh&&engine?.fyers_connected===true;
+const java=runner.pc?.protocol===9,pc=runner.pc
+const pcBroker=java?(pc.broker==='connected'&&now-Date.parse(pc.lastVerified)<180000?'Verified':pc.broker==='connected'?'Verification stale':pc.broker):fresh&&fyers?'Verified':fresh?'Reconnect':'Awaiting runner'
+const pcScanner=java?(now-Date.parse(pc.heartbeat)<180000?pc.scanner:'Heartbeat stale'):fresh?'Heartbeat OK':'No heartbeat'
 const rows=tab==='Breakout scanner'?data?.signals:tab==='Watchlist'?data?.watch:data?.quotes;const columns=tab==='Breakout scanner'?['symbol','price','breakout_level','volume_ratio','status','detected_at']:tab==='Watchlist'?['symbol','notes','created_at']:['symbol','ltp','change_pct','volume','updated_at'];
-return <div className="shell"><aside><h2>◈ SwingLens</h2><small>NSE RESEARCH · V8.3</small><nav>{tabs.map(t=><button key={t} className={tab===t?'active':''} onClick={()=>T(t)}>{t==='Overview'?'▦ Screener':t==='Breakout scanner'?'↗ Breakouts':t==='Watchlist'?'☆ Watchlist':t==='Backtest'?'⌁ Backtest':t}</button>)}</nav><button onClick={logout}>Sign out</button><footer>Last market update: {stamp(engine?.last_scan_at)} IST<br/>Cloud · 8.3 · {__BUILD__.slice(0,7)}</footer></aside><main><header><div><small>SWING TRADING / {tab.toUpperCase()}</small><h1>{tab}</h1></div><div className="statuses"><span className={online?'good':'offline'}>● Database {online?'connected':'unavailable'}</span><button className={connection.connected?'good':'offline'} onClick={()=>T('FYERS')}>FYERS · {connection.label}</button></div></header>{error&&<p role="alert">{error} — displayed data may be stale.</p>}{tab==='Overview'?<Screener db={db} uid={uid} quotes={data?.quotes} watch={data?.watch} connected={connection.connected} onTab={T}/>:<><section className="metrics">{[['Market universe',data?.total],['Recorded signals',data?.signalCount],['PC broker',fyers?'Verified':fresh?'Reconnect':'Awaiting runner'],['PC scanner',fresh?'Heartbeat OK':'No heartbeat']].map(([a,b])=><article key={a}><small>{a}</small><h2>{b??'—'}</h2></article>)}</section><Research key={uid} tab={tab} uid={uid} db={db} watch={data?.watch} onTab={T}/>
+return <div className="shell"><aside><h2>◈ SwingLens</h2><small>NSE RESEARCH · V8.3</small><nav>{tabs.map(t=><button key={t} className={tab===t?'active':''} onClick={()=>T(t)}>{t==='Overview'?'▦ Screener':t==='Breakout scanner'?'↗ Breakouts':t==='Watchlist'?'☆ Watchlist':t==='Backtest'?'⌁ Backtest':t}</button>)}</nav><button onClick={logout}>Sign out</button><footer>Last market update: {stamp(engine?.last_scan_at)} IST<br/>Cloud · {__BUILD__.slice(0,7)}{java&&<> · Runner {pc.version}</>}</footer></aside><main><header><div><small>SWING TRADING / {tab.toUpperCase()}</small><h1>{tab}</h1></div><div className="statuses"><span className={online?'good':'offline'}>● Database {online?'connected':'unavailable'}</span><button className={connection.connected?'good':'offline'} onClick={()=>T('FYERS')}>FYERS · {connection.label}</button></div></header>{error&&<p role="alert">{error} — displayed data may be stale.</p>}{tab==='Overview'?<Screener db={db} uid={uid} quotes={data?.quotes} watch={data?.watch} connected={connection.connected} onTab={T}/>:<><section className="metrics">{[['Market universe',data?.total],['Recorded signals',data?.signalCount],['PC broker',pcBroker],['PC scanner',pcScanner]].map(([a,b])=><article key={a}><small>{a}</small><h2>{b??'—'}</h2></article>)}</section><Research key={uid} tab={tab} uid={uid} db={db} watch={data?.watch} onTab={T}/>
 {tab!=='Backtest'&&tab!=='Strategies'&&tab!=='Multibagger research'&&<section className="panel">
 <h2>{tab==='Overview'?'Market overview':tab==='Breakout scanner'?'PC scanner · Provisional signals':tab}</h2>
-{tab==='Runner Management'?<RunnerPanel engine={engine} uid={uid} fresh={fresh} stamp={stamp}/>:
+{tab==='Runner Management'?<RunnerPanel engine={engine} uid={uid} fresh={fresh} stamp={stamp} runner={runner}/>:
 tab==='FYERS'?<BrokerPanel db={db} state={connection} engine={engine} fresh={fresh}/>:
 tab==='System'?<p>Dashboard build {__BUILD__.slice(0,7)} · Last heartbeat {stamp(engine?.last_heartbeat)} IST · Engine {engine?.engine_version??'unknown'}</p>:
 tab==='Fundamentals'?<p>Financial statements are unavailable. The multibagger research screen uses historical prices and trading volume only.</p>:
