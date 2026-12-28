@@ -36,11 +36,12 @@ public final class Runner {
    if(System.getProperty("os.name").startsWith("Windows")){
     var encrypted=java.nio.file.Files.createTempFile("swinglens-dpapi-test",".txt");
     try{
-     var pb=new ProcessBuilder(java.nio.file.Path.of(System.getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe").toString(),"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; $payload=@{clientId='TEST-ID';accessToken='TEST-TOKEN'} | ConvertTo-Json -Compress; $s=ConvertTo-SecureString $payload -AsPlainText -Force; [IO.File]::WriteAllText($env:SWINGLENS_TEST_FILE,($s | ConvertFrom-SecureString))");
+     var pb=new ProcessBuilder(java.nio.file.Path.of(System.getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe").toString(),"-NoProfile","-NonInteractive","-EncodedCommand",java.util.Base64.getEncoder().encodeToString(("$ErrorActionPreference='Stop'; $payload=@{clientId='TEST-ID';accessToken='TEST-TOKEN'} | ConvertTo-Json -Compress; $s=ConvertTo-SecureString $payload -AsPlainText -Force; [IO.File]::WriteAllText($env:SWINGLENS_TEST_FILE,($s | ConvertFrom-SecureString))").getBytes(java.nio.charset.StandardCharsets.UTF_16LE)));
      pb.environment().put("SWINGLENS_TEST_FILE",encrypted.toString());
+     pb.redirectErrorStream(true);
      var process=pb.start();
      if(!process.waitFor(30,TimeUnit.SECONDS)){process.destroyForcibly();throw new IllegalStateException("DPAPI fixture timeout");}
-     if(process.exitValue()!=0)throw new IllegalStateException("DPAPI fixture encryption failed: exit "+process.exitValue());
+     if(process.exitValue()!=0)throw new IllegalStateException("DPAPI fixture encryption failed: exit "+process.exitValue()+"; "+new String(process.getInputStream().readNBytes(4096),java.nio.charset.StandardCharsets.UTF_8));
      if(!FyersCredentials.load(encrypted).equals(new FyersCredentials("TEST-ID","TEST-TOKEN")))throw new IllegalStateException("DPAPI round trip failed");
      java.nio.file.Files.writeString(encrypted,"invalid");
      boolean rejected=false;
