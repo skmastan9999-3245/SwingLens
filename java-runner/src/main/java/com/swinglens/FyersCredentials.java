@@ -13,7 +13,8 @@ public record FyersCredentials(String clientId,String accessToken){
   String script="$ErrorActionPreference='Stop'; $s=Get-Content -LiteralPath $env:SWINGLENS_CREDENTIAL_FILE -Raw | ConvertTo-SecureString; $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try {[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p))} finally {[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p)}";
   String root=System.getenv("SystemRoot");
   if(root==null)throw new IllegalStateException("Windows required");
-  var pb=new ProcessBuilder(Path.of(root,"System32","WindowsPowerShell","v1.0","powershell.exe").toString(),"-NoProfile","-NonInteractive","-Command",script);
+  var pb=new ProcessBuilder(Path.of(root,"System32","WindowsPowerShell","v1.0","powershell.exe").toString(),"-NoProfile","-NonInteractive","-EncodedCommand",java.util.Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE)));
+  pb.environment().remove("PSModulePath");
   pb.environment().put("SWINGLENS_CREDENTIAL_FILE",file.toAbsolutePath().toString());
   pb.redirectError(ProcessBuilder.Redirect.DISCARD);
   var p=pb.start();
