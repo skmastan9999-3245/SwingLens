@@ -1,8 +1,9 @@
-import React,{useEffect,useMemo,useState} from 'react'
+import React,{useEffect,useMemo,useState,useCallback} from 'react'
 import {prices,storage,symbolsOf,local} from './market.js'
 import {footprint,historicalFootprints} from './footprints.js'
 import {closedDay,shift} from './research.js'
 import ResearchChart from './ResearchChart.jsx'
+import LiveScanButton from './LiveScanButton.jsx'
 import {avg,browserPlan,decodeRunnerHistory,fmt,groupPlans,indicators,reportStatus,rules,stockName,symbolPattern,validateReport,validateLiveReport} from './screenerModel.js'
 
 const EMPTY=[]
@@ -40,7 +41,7 @@ function SetupChecklist({last,fp,study,active}){
   </section>
 }
 
-export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
+export default function Screener({db,uid,quotes=[],watch=[],connected,onTab,runner}){
   const quoteRows=Array.isArray(quotes)?quotes:EMPTY,watchRows=Array.isArray(watch)?watch:EMPTY
   const [snapshot,setSnapshot]=useState(null),[runnerConnection,RC]=useState('checking'),[pollKey,poll]=useState(0)
   const [pcSeries,setPC]=useState({}),[browserSeries,setBrowser]=useState({})
@@ -91,6 +92,7 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
   const plan=runnerPlan||fallback
   const fp=row?.fp,study=useMemo(()=>historicalFootprints(bars),[bars])
   const runState=reportStatus(report,source,runnerConnection,now)
+  const refreshLive=useCallback(()=>{RC('checking');poll(k=>k+1)},[])
   const candleAge=last?Math.max(0,(Date.parse(closedDay())-Date.parse(last.date))/86400000):null
   const historyOlder=candleAge>5
   const planDateMismatch=!!(runnerPlan?.date&&last&&runnerPlan.date!==last.date)
@@ -147,7 +149,7 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
   async function load(all){
     B('Loading FYERS daily candles…');E('')
     try{
-      const list=custom.trim()?symbolsOf(custom):all?baseSymbols:active?[active]:[]
+      const list=custom.trim()?symbolsOf(custom):all?(baseSymbols.length?baseSymbols:active?[active]:[]):active?[active]:[]
       if(!list.length)throw Error('Enter an NSE symbol first.')
       if(list.length>100)throw Error('Load up to 100 symbols per FYERS research request.')
       const end=closedDay()
@@ -182,7 +184,8 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
         {!report&&<small>{connected?'Select a stock or enter symbols to load daily data.':'Pair a runner or connect FYERS to load history.'}</small>}
       </div>
       <div className="research-actions">
-        <button type="button" className="outline" onClick={()=>{setSnapshot(old=>old?.source==='import'?null:old);RC('checking');poll(k=>k+1)}}>Refresh PC</button>
+        <LiveScanButton uid={uid} runner={runner} onRefresh={refreshLive} report={liveReport}/>
+        <button type="button" className="outline" onClick={()=>{setSnapshot(old=>old?.source==='import'?null:old);RC('checking');poll(k=>k+1)}}>Refresh PC scan</button>
         <label className="research-import">Import scan<input type="file" accept=".json,application/json" onChange={e=>{importRunner(e.target.files?.[0]);e.target.value=''}}/></label>
         <button type="button" className="outline" onClick={()=>onTab('Strategies')}>Strategy guide</button>
       </div>
@@ -192,7 +195,7 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
       <div className="research-live-top">
         <h3>Provisional live scanner</h3>
         <span className={'research-state '+(!liveReachable||now-Date.parse(liveReport.generatedAt)>420000?'warning':liveReport.timestampVerified?'success':'muted')}><i/>{!liveReachable||now-Date.parse(liveReport.generatedAt)>420000?'Stale snapshot':liveReport.timestampVerified?liveReport.verifiedCount+' quote timestamps verified':'Exchange timestamp unverified'}</span>
-        <small>{liveReport.quotes.length} quotes · {liveReport.plans.length} provisional setups · Received {stamp(liveReport.generatedAt)}</small>
+        <small>{liveReport.complete===false?liveReport.processed+' / '+liveReport.symbols+' processed · ':''}{liveReport.quotes.length} quotes · {liveReport.plans.length} provisional setups · Received {stamp(liveReport.generatedAt)}</small>
       </div>
       <div className="research-live-scroll">
         {liveReport.plans.length?liveReport.plans.slice(0,8).map((p,i)=>{
@@ -226,10 +229,10 @@ export default function Screener({db,uid,quotes=[],watch=[],connected,onTab}){
         </div>
         <div className="research-list-footer"><small>Completed candles or latest cached quote · not live execution prices</small><button type="button" className="outline" disabled={!rows.length} onClick={csv}>Export CSV ↓</button></div>
         <div className="research-load">
-          <div><strong>Load FYERS candles</strong><small>{busy||'Optional for PC cached setups'}</small></div>
+          <div><strong>Load FYERS candles</strong><small>{busy||'FYERS history for selected or entered stocks'}</small></div>
           <input aria-label="Optional NSE symbols" placeholder="e.g. RELIANCE, CDSL" value={custom} onChange={e=>C(e.target.value)} disabled={!!busy}/>
-          <button type="button" className="outline" disabled={!!busy||(!active&&!custom.trim())} onClick={()=>load(false)}>Selected</button>
-          <button type="button" className="primary" disabled={!!busy||(!baseSymbols.length&&!custom.trim())} onClick={()=>load(true)}>Load data</button>
+          <button type="button" className="outline" disabled={!!busy||!connected||(!active&&!custom.trim())} onClick={()=>load(false)}>Selected</button>
+          <button type="button" className="primary" disabled={!!busy||!connected||(!baseSymbols.length&&!active&&!custom.trim())} onClick={()=>load(true)}>Load data</button>
         </div>
         <SetupChecklist {...{last,fp,study,active}}/>
       </div>

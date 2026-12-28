@@ -54,6 +54,15 @@ public final class StrategyFixtures {
         check(!has(StrategySignals.evaluate("NSE:RS-EQ", stock, trending(75, 4.0)),
                 StrategySignals.RELATIVE_STRENGTH), "RS must require actual outperformance");
 
+        var quality = new ArrayList<BreakoutScanner.Candle>();
+        for (int i=0;i<220;i++) {
+            double value=100+i*.25;
+            quality.add(candle(i,value-.12,value+.1,value-.3,value,1_000_000));
+        }
+        quality.add(candle(220,154.9,156.2,154.6,156.0,2_000_000));
+        check(has(StrategySignals.evaluate("NSE:QUALITY-EQ",quality),StrategySignals.QUALITY),"Quality breakout should qualify on strong liquidity and trend");
+        var lowTurnover=quality.stream().map(b->new BreakoutScanner.Candle(b.date(),b.open(),b.high(),b.low(),b.close(),b.volume()/1000)).toList();
+        check(!has(StrategySignals.evaluate("NSE:QUALITY-EQ",lowTurnover),StrategySignals.QUALITY),"Quality experiment must reject low turnover");
         var discontinuous = new ArrayList<>(momentum);
         discontinuous.add(candle(60, 295, 300, 290, 299, 5000));
         check(StrategySignals.evaluate("NSE:GAP-EQ", discontinuous).isEmpty(),

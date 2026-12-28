@@ -17,8 +17,14 @@ final class LiveQuoteScanner {
  static Instant providerTime(JsonNode value){
   for(String key:List.of("tt","last_traded_time","timestamp")){
    var node=value.path(key);
-   if(node.isIntegralNumber()){
-    long n=node.asLong();try{if(n>1000000000000L)return Instant.ofEpochMilli(n);if(n>1000000000L)return Instant.ofEpochSecond(n);}catch(DateTimeException ignored){}
+   // Some provider JSON serializers encode epoch values as numeric strings or decimals.
+   // Never substitute the receipt time for a missing exchange timestamp.
+   if(node.isNumber()||(node.isTextual()&&node.asText().matches("[0-9]{10,13}(\\.[0-9]{1,6})?"))){
+    try{
+     double n=Double.parseDouble(node.asText());
+     if(Double.isFinite(n)&&n>=1_000_000_000_000d&&n<10_000_000_000_000d)return Instant.ofEpochMilli((long)n);
+     if(Double.isFinite(n)&&n>=1_000_000_000d&&n<10_000_000_000d)return Instant.ofEpochMilli((long)(n*1000));
+    }catch(NumberFormatException|DateTimeException ignored){}
    }
   }
   return null;
@@ -30,7 +36,8 @@ final class LiveQuoteScanner {
   var selected=symbols.stream().filter(s->!s.endsWith("-INDEX")).toList();
   var quotes=new ArrayList<Quote>();var plans=new ArrayList<StrategySignals.Plan>();
   var benchmark=state.cache.read(ScanService.BENCHMARK);
-  int verified=0,covered=0;
+  long requestId=state.liveRequest.get();
+  int verified=0,covered=0,processed=0;
   for(int offset=0;offset<selected.size();offset+=50){
    if(state.paused()||Thread.currentThread().isInterrupted()||!marketWindow(Instant.now()))break;
    var batch=selected.subList(offset,Math.min(selected.size(),offset+50));
@@ -46,8 +53,10 @@ final class LiveQuoteScanner {
     var date=received.atZone(IST).toLocalDate();
     Double open=finite(value.path("open_price").asDouble(Double.NaN)),high=finite(value.path("high_price").asDouble(Double.NaN)),low=finite(value.path("low_price").asDouble(Double.NaN));
     Double h1=null,h5=null,h20=null,rv=null,range=null;
-    if(isFresh){
-     verified++;
+    if(isFresh)verified++;
+    // The received quote can be compared to cached levels when prior close agrees.
+    // Only a fresh exchange timestamp can create an actionable provisional plan.
+    {
      double prior=value.path("prev_close_price").asDouble(Double.NaN);
      try{
       var old=state.cache.read(symbol).stream().filter(b->b.date().isBefore(date)).toList();
@@ -59,7 +68,7 @@ final class LiveQuoteScanner {
         if(avg>0)rv=volume/avg;
        }
        if(high!=null&&low!=null&&high>low&&price>=low&&price<=high)range=100*(price-low)/(high-low);
-       if(old.size()>=55&&volume>=0&&open!=null&&high!=null&&low!=null){
+       if(isFresh&&old.size()>=55&&volume>=0&&open!=null&&high!=null&&low!=null){
         var bars=new ArrayList<>(old);
         bars.add(new BreakoutScanner.Candle(date,open,high,low,price,volume));
         covered++;plans.addAll(StrategySignals.evaluate(symbol,bars,benchmark));
@@ -70,9 +79,23 @@ final class LiveQuoteScanner {
     quotes.add(new Quote(symbol,price,Double.isFinite(change)?change:null,volume<0?null:volume,received.toString(),time==null?"":time.toString(),
      isFresh,date.toString(),open,high,low,h1,h5,h20,rv,range));
    }
-   state.live="quote batches "+Math.min(offset+50,selected.size())+"/"+selected.size();
+   processed=Math.min(offset+50,selected.size());
+   state.live="quote batches "+processed+"/"+selected.size();
+   // Publish every batch so the UI sees real partial progress, not an empty page
+   // until the entire NSE sweep finishes.
+   publish(state,selected.size(),verified,covered,processed,quotes,plans,requestId,false);
   }
-  state.liveAt=Instant.now().toString();state.live="received "+quotes.size()+" / "+selected.size()+"; fresh timestamps "+verified;
-  RunnerState.publish(state.dir.resolve("live-report.json"),Map.of("state","ready","source","FYERS quote snapshots; intraday research is provisional","generatedAt",state.liveAt,"symbols",selected.size(),"symbolsWithHistory",covered,"timestampVerified",verified,"quotes",quotes,"plans",plans,"provisional",true));
+  boolean complete=processed==selected.size();
+  state.live="received "+quotes.size()+" / "+selected.size()+"; fresh timestamps "+verified+(complete?"":"; partial scan");
+  publish(state,selected.size(),verified,covered,processed,quotes,plans,requestId,complete);
+  if(complete)state.liveCompleted=requestId;
+ }
+ private static void publish(RunnerState state,int symbols,int verified,int covered,int processed,List<Quote> quotes,List<StrategySignals.Plan> plans,long requestId,boolean complete)throws Exception{
+  state.liveAt=Instant.now().toString();
+  var report=new LinkedHashMap<String,Object>();
+  report.put("state","ready");report.put("source","FYERS quote snapshots; intraday research is provisional");report.put("generatedAt",state.liveAt);
+  report.put("symbols",symbols);report.put("symbolsWithHistory",covered);report.put("timestampVerified",verified);report.put("quotes",quotes);report.put("plans",plans);
+  report.put("provisional",true);report.put("processed",processed);report.put("complete",complete);report.put("requestId",requestId);
+  RunnerState.publish(state.dir.resolve("live-report.json"),report);
  }
 }

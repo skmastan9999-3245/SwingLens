@@ -13,7 +13,13 @@ final class RunnerState {
  ResearchJobs research;
  volatile String live="not yet verified";
  volatile String universeSource="Local symbol cache",universeUpdatedAt="";
- volatile String liveAt="";
+ volatile String liveAt="", nextLiveAt="";
+ final java.util.concurrent.atomic.AtomicLong liveRequest=new java.util.concurrent.atomic.AtomicLong();
+ volatile long liveCompleted;
+ synchronized long requestLive(){
+  long pending=liveRequest.get();
+  return pending>liveCompleted?pending:liveRequest.incrementAndGet();
+ }
  volatile String broker="unverified", sync="starting", scan="starting";
  volatile String version=System.getProperty("swinglens.version","9.0.0");
  volatile String heartbeat=Instant.now().toString();
@@ -41,6 +47,7 @@ final class RunnerState {
   boolean enabled=Files.isRegularFile(dir.resolve("update-enabled"));
   Path file=dir.resolve("updates.json");
   if(Files.isRegularFile(file)&&Files.size(file)<65536)try{update=JSON.readTree(file.toFile()).path("message").asText(update);}catch(Exception ignored){}
+  result.put("qualityStrategy",1);result.put("liveScanControl",1);result.put("liveRequest",liveRequest.get());result.put("liveCompleted",liveCompleted);result.put("nextLiveAt",nextLiveAt);
   result.put("updatesEnabled",enabled);result.put("message",update);
   return result;
  }

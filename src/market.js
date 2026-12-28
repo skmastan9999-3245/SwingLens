@@ -80,7 +80,7 @@ export async function prices(db,uid,symbols,from,to,onProgress,signal){
 // only after authenticated status identifies protocol 9. Legacy requests remain
 // possible for a deliberately paired V8 profile, never a V9 pairing.
 const runnerRoutes=new Map()
-const v9Only=new Set(['scan-report','live-report','history-symbol','backtest-start','backtest-status','backtest-trades','backtest-cancel','research-data-status','research-data-sync','research-filings','fyers-handoff-start','fyers-handoff-accept'])
+const v9Only=new Set(['scan-report','live-report','scan-live','history-symbol','backtest-start','backtest-status','backtest-trades','backtest-cancel','research-data-status','research-data-sync','research-filings','fyers-handoff-start','fyers-handoff-accept'])
 async function runnerRequest(port,key,action,fields={},timeout=30000){
   let res
   try{
@@ -91,7 +91,7 @@ async function runnerRequest(port,key,action,fields={},timeout=30000){
   if(res.status===403)throw Error('Pair this browser again using SwingLens V9 - Pair dashboard.')
   if(res.status===503&&action==='live-report')throw Error('No live quote snapshot is available yet.')
   if(res.status===400&&action.startsWith('fyers-handoff-'))throw Error('PC FYERS session transfer was rejected. Try again.')
-  if(res.status===409)throw Error(action==='check'?'Signed updates are not configured on this PC.':'This runner action is unavailable or busy.')
+  if(res.status===409)throw Error(action==='check'?'Signed updates are not configured on this PC.':action==='scan-live'?'Live scan requires an unpaused runner, connected FYERS and market hours.':'This runner action is unavailable or busy.')
   if(!res.ok)throw Error('Local runner temporarily unavailable. Retry in a moment.')
   return res.json()
 }

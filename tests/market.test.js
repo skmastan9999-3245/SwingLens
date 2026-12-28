@@ -166,3 +166,15 @@ test('each preset has a distinct trigger and preserves custom capital and risk',
   assert.ok(fires('base',base))
   assert.throws(()=>config({strategy:'missing'}))
 })
+
+test('experimental quality rules reject overextended or gapped signals and preserve honest returns',async()=>{
+  const {preset}=await import('../src/research.js')
+  const rule=preset('quality',{})
+  const quality=bars.slice(0,261).map(b=>({...b}))
+  quality.at(-1).h=quality.at(-1).c+.01
+  assert.ok(study('A',quality,rule).plans.has(date(260)))
+  const gapped=structuredClone(quality)
+  gapped.at(-1).o=gapped.at(-2).c*1.04
+  gapped.at(-1).h=gapped.at(-1).o+.1
+  assert.equal(study('A',gapped,rule).plans.has(date(260)),false)
+})

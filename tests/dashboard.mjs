@@ -76,6 +76,7 @@ try{
         pcBroker='connected';sharedCount++;return json({saved:true})
       }
       if(action==='live-report')return json({state:'ready',provisional:true,generatedAt:fixtureNow.toISOString(),symbols:12,symbolsWithHistory:10,timestampVerified:10,plans:[{symbol:'NSE:TEST-EQ',strategy:'Momentum breakout',trigger:288,stop:278,target:310}],quotes:quoteFixture})
+      if(action==='history'){const {from,to,page}=req.postDataJSON();assert.equal(page,0);return json({total:2,count:2,data:{'NSE:GROWTH-EQ':candles(from,to).map((b,i)=>{const c=100*1.0025**i;return [b[0],c,c+1,c-1,c,1000000]}),'NSE:SHORT-EQ':candles(from,to).slice(-10)}})}
       if(action==='history-symbol')return json({symbol:req.postDataJSON().symbol,candles:breakoutCandles('2026-10-01','2026-12-25')})
       if(action==='scan-report')return json({state:'ready',generatedAt:fixtureNow.toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
       if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:pcBroker,fyersHandoff:1,heartbeat:fixtureNow.toISOString(),lastVerified:fixtureNow.toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
@@ -114,7 +115,7 @@ try{
   await button('Test Daily momentum breakout').click()
   const selector=page.getByRole('combobox',{name:'Strategy',exact:true})
   await selector.waitFor()
-  assert.equal(await selector.locator('option').count(),4)
+  assert.equal(await selector.locator('option').count(),5)
   await page.getByLabel('From',{exact:true}).fill('2024-12-25')
   await page.getByLabel('Through',{exact:true}).fill(last)
   await page.getByLabel('Symbols',{exact:true}).fill('RELIANCE, CDSL, BEL')
@@ -173,6 +174,12 @@ try{
   assert.equal(runnerPaused,false)
   assert.ok(runnerChecks>=3)
   assert.equal(await button('Check for updates').isDisabled(),true)
+  await page.getByRole('navigation').getByRole('button',{name:'Multibagger research',exact:true}).click()
+  await button('Scan cached stocks').click()
+  await page.getByText('1 match',{exact:true}).waitFor()
+  await page.getByText('GROWTH',{exact:true}).waitFor()
+  await page.getByRole('textbox',{name:'Search shortlist'}).fill('NONEXISTENT')
+  await page.getByText('No matching shortlist symbols.',{exact:true}).waitFor()
   await page.getByRole('navigation').getByRole('button',{name:/Breakouts/}).click()
   await page.getByRole('button',{name:'TEST',exact:true}).waitFor()
   await page.getByRole('button',{name:'5D high',exact:true}).click()

@@ -1,5 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
 import JavaPortfolio from './JavaPortfolio.jsx'
+import GrowthScanner from './GrowthScanner.jsx'
 import {broker,local,prices,storage,symbolsOf,shareFyersSession} from './market.js'
 import {startStudy} from './simulation.worker.js'
 import {config,defaults,closedDay,shift,preset,strategies} from './research.js'
@@ -270,7 +271,7 @@ function Scan({tab,active,run}){
   </>
 }
 
-export function Research({uid,tab,db,watch,onTab,runner}){
+export function Research({uid,tab,db,watch,onTab,runner,connected}){
   const [params,set]=useState(defaults),[symbols,choose]=useState('RELIANCE, CDSL, BEL')
   const [from,A]=useState(shift(closedDay(),-730)),[to,B]=useState(closedDay())
   const [source,S]=useState('FYERS'),[progress,P]=useState(''),[error,E]=useState('')
@@ -363,9 +364,10 @@ export function Research({uid,tab,db,watch,onTab,runner}){
         <p>Stop {x.stop} ATR · Target {x.reward}R · Up to {x.hold} sessions</p>
         <button className="action" disabled={!loaded||!!progress} onClick={()=>{set(preset(key,params));onTab('Backtest')}}>Test {x.name}</button>
       </article>)}</div>
-      <p>These are research rules. Results depend on data coverage and execution assumptions.</p>
+      <p>These are research rules. Negative results are retained. The experimental quality filter is a new hypothesis, not a proven improvement. Validate on an independent period with transaction costs before using.</p>
     </section>}
-    {['Breakout scanner','Multibagger research'].includes(tab)&&<section className="panel desk"><Scan tab={tab} active={active} run={run}/>
+    {tab==='Multibagger research'&&<GrowthScanner {...{uid,db,runner,connected,onTab}}/>}
+    {tab==='Breakout scanner'&&<section className="panel desk"><Scan tab={tab} active={active} run={run}/>
       {tab==='Breakout scanner'&&active&&<>
         <p className="note">Opening the scanner checks for a new completed day using the selected strategy and its original source. Your saved backtest stays unchanged.</p>
         {progress&&<p role="status">{progress} <button type="button" onClick={()=>task.current?.abort()}>Cancel</button></p>}
@@ -373,7 +375,7 @@ export function Research({uid,tab,db,watch,onTab,runner}){
         <button className="action" disabled={!!progress} onClick={()=>test(null,active)}>Refresh buy plans</button>{' '}
       </>}
       <button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
-    {tab==='Backtest'&&runner?.pc?.researchEnabled&&<JavaPortfolio uid={uid}/>}
+    {tab==='Backtest'&&runner?.pc?.researchEnabled&&<JavaPortfolio uid={uid} runner={runner}/>}
     <section hidden={tab!=='Backtest'} className="panel desk">
       <div className="spread wrap"><h2>Strategy backtest</h2><small>LONG ONLY · NSE</small></div>
       <div className="formgrid"><label>Strategy<select aria-label="Strategy" value={params.strategy} disabled={!loaded||!!progress} onChange={e=>set(preset(e.target.value,params))}>

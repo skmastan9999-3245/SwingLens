@@ -13,8 +13,9 @@ public final class StrategySignals {
     public static final String VCP = "VCP contraction";
     public static final String SWEEP = "Liquidity sweep (ICT/SMC)";
     public static final String RELATIVE_STRENGTH = "Relative strength breakout";
+    public static final String QUALITY = "Quality trend breakout (experimental)";
     public static final List<String> STRATEGIES =
-            List.of(MOMENTUM, PULLBACK, VCP, SWEEP, RELATIVE_STRENGTH);
+            List.of(MOMENTUM, PULLBACK, VCP, SWEEP, RELATIVE_STRENGTH, QUALITY);
 
     // Preserve the V9 plan JSON contract and its accessors.
     public record Plan(String strategy, String symbol, double trigger, double stop, double target,
@@ -71,7 +72,7 @@ public final class StrategySignals {
         final String symbol;
         final List<BreakoutScanner.Candle> bars;
         private final Benchmark benchmark;
-        private final double[] ema20, ema50;
+        private final double[] ema20, ema50, ema200;
         private final int[] reset;
 
         private Series(String symbol, List<BreakoutScanner.Candle> bars, Benchmark benchmark) {
@@ -82,11 +83,12 @@ public final class StrategySignals {
             int n = this.bars.size();
             ema20 = new double[n];
             ema50 = new double[n];
+            ema200 = new double[n];
             reset = new int[n];
             for (int i = 0; i < n; i++) {
                 var b = this.bars.get(i);
                 if (i == 0) {
-                    ema20[i] = ema50[i] = b.close();
+                    ema20[i] = ema50[i] = ema200[i] = b.close();
                     continue;
                 }
                 var prev = this.bars.get(i - 1);
@@ -98,10 +100,11 @@ public final class StrategySignals {
                         ChronoUnit.DAYS.between(prev.date(), b.date()) > 12;
                 reset[i] = discontinuity ? i : reset[i - 1];
                 if (discontinuity) {
-                    ema20[i] = ema50[i] = b.close();
+                    ema20[i] = ema50[i] = ema200[i] = b.close();
                 } else {
                     ema20[i] = ema20[i - 1] + (b.close() - ema20[i - 1]) * 2 / 21;
                     ema50[i] = ema50[i - 1] + (b.close() - ema50[i - 1]) * 2 / 51;
+                    ema200[i] = ema200[i - 1] + (b.close() - ema200[i - 1]) * 2 / 201;
                 }
             }
         }
@@ -161,6 +164,18 @@ public final class StrategySignals {
                 double excess = benchmark.excessReturn(prior, b);
                 if (b.close() / prior.close() - 1 >= .05 && excess >= .05)
                     add(out, RELATIVE_STRENGTH, i, b.high(), recentLow, average, rv);
+            }
+            // Experimental stricter liquidity/trend filter, not a profitable-return claim.
+            // Keep the original five rules available for same-cost comparison.
+            if (i - reset[i] >= 199 && i >= 55 && slow > ema200[i]
+                    && slow > ema50[i - 1] && previous.close() > ema50[i - 1]
+                    && b.close() > slow && b.close() > high(i - 55, i)
+                    && b.close() / slow <= 1.12 && b.open() / previous.close() <= 1.03
+                    && candleRange > 0 && b.close() >= b.high() - candleRange * .3
+                    && rv >= 1.5 && (b.high() - recentLow) / b.high() <= .06) {
+                double turnover = 0;
+                for (int j = i - 20; j < i; j++) turnover += bars.get(j).close() * bars.get(j).volume() / 20;
+                if (turnover >= 50_000_000) add(out, QUALITY, i, b.high(), recentLow, average, rv);
             }
             return List.copyOf(out);
         }

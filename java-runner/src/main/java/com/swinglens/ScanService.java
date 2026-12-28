@@ -43,7 +43,7 @@ public final class ScanService {
      probe(state,api);nextProbe=Instant.now().plusSeconds(90);
     }
     if(LiveQuoteScanner.marketWindow(Instant.now())&&Instant.now().isAfter(nextLive)){
-     LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(quoteInterval(symbols(file).size()));
+     LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(quoteInterval(symbols(file).size()));state.nextLiveAt=nextLive.toString();
     }else if(!LiveQuoteScanner.marketWindow(Instant.now()))state.live="outside scheduled market window; last report retained";
     var end=LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(1);
     while(end.getDayOfWeek().getValue()>5)end=end.minusDays(1);
@@ -59,7 +59,7 @@ public final class ScanService {
        if(!from.isAfter(end))HistorySync.sync(api,state.cache,symbol,from,end);
        if(Instant.now().isAfter(nextProbe)){probe(state,api);nextProbe=Instant.now().plusSeconds(90);}
        if(LiveQuoteScanner.marketWindow(Instant.now())&&Instant.now().isAfter(nextLive)){
-        LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(quoteInterval(symbols(file).size()));
+        LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(quoteInterval(symbols(file).size()));state.nextLiveAt=nextLive.toString();
        }
       }catch(FyersClient.AuthRequired|FyersClient.Throttled e){throw e;}
       catch(InterruptedException e){throw e;}

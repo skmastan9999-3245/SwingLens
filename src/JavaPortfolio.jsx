@@ -6,10 +6,11 @@ const names=['Momentum breakout','EMA pullback','VCP contraction','Liquidity swe
 const amount=n=>Number.isFinite(n)?'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:0}):'—'
 const pct=n=>Number.isFinite(n)?(100*n).toFixed(2)+'%':'—'
 const waiting=s=>s==='loading'||s==='calculating'
-export default function JavaPortfolio({uid}){
+export default function JavaPortfolio({uid,runner}){
  const [from,F]=useState(shift(closedDay(),-730)),[to,T]=useState(shift(closedDay(),-1))
  const [capital,C]=useState(100000),[risk,R]=useState(1),[positions,P]=useState(5),[fee,E]=useState(20),[slip,L]=useState(5)
  const [mode,M]=useState('portfolio'),[trainEnd,H]=useState(shift(closedDay(),-365)),[universe,U]=useState('RELIANCE, CDSL, BEL')
+ const availableNames=runner?.pc?.qualityStrategy===1?[...names,'Quality trend breakout (experimental)']:names
  const [strategies,S]=useState(names),[job,J]=useState(null),[error,X]=useState(''),[page,G]=useState(null),[busy,B]=useState(false)
  useEffect(()=>{
   let active=true,timer
@@ -28,7 +29,7 @@ export default function JavaPortfolio({uid}){
  async function run(e){
   e.preventDefault();X('');B(true);G(null)
   try{
-   const next=await local(uid,'backtest-start',{from,to,strategies,mode,...(mode==='validation'?{trainingEnd:trainEnd,symbols:symbolsOf(universe)}:{}),config:{initialCapital:+capital,riskFraction:+risk/100,maxPositions:+positions,feeBps:+fee,slippageBps:+slip}})
+   const next=await local(uid,'backtest-start',{from,to,strategies:strategies.filter(name=>availableNames.includes(name)),mode,...(mode==='validation'?{trainingEnd:trainEnd,symbols:symbolsOf(universe)}:{}),config:{initialCapital:+capital,riskFraction:+risk/100,maxPositions:+positions,feeBps:+fee,slippageBps:+slip}})
    J(next)
   }catch(e){X(e.message)}finally{B(false)}
  }
@@ -53,7 +54,7 @@ export default function JavaPortfolio({uid}){
      <label>Slippage per side (bps)<input required type="number" min="0" max="1000" value={slip} onChange={e=>L(e.target.value)}/></label>
     </div>
     {mode==='validation'&&<div className="formgrid"><label>Training end date<input type="date" required value={trainEnd} onChange={e=>H(e.target.value)}/></label><label>Validation stocks (1–30)<input required value={universe} onChange={e=>U(e.target.value)}/></label><p>Candidate holding periods: 10 and 20 sessions. Rank on training only (minimum 5 closed trades), test selected candidate once on later dates.</p></div>}
-    <div className="bar wrap">{names.map(name=><label key={name}><input type="checkbox" checked={strategies.includes(name)} onChange={e=>S(v=>e.target.checked?[...v,name]:v.filter(x=>x!==name))}/> {name}</label>)}</div>
+    <div className="bar wrap">{availableNames.map(name=><label key={name}><input type="checkbox" checked={strategies.includes(name)} onChange={e=>S(v=>e.target.checked?[...v,name]:v.filter(x=>x!==name))}/> {name}</label>)}</div>
     <button className="action" disabled={!strategies.length}>Run Java portfolio</button>
    </fieldset>
   </form>
@@ -64,10 +65,11 @@ export default function JavaPortfolio({uid}){
    <h3>Chronological holdout</h3><p>{job.validation.status} · selected {job.validation.selectedId||'none'} · train {job.validation.trainStart} to {job.validation.trainEnd} · test {job.validation.testStart} to {job.validation.testEnd}</p>
    <div className="stock-scroll"><table><thead><tr>{['Training candidate','Closed trades','Training return','Training drawdown','Qualified'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{job.validation.trainingScores?.map(x=><tr key={x.id}><td>{x.id}</td><td>{x.trainingTrades}</td><td>{pct(x.trainNetReturn)}</td><td>{pct(x.trainMaxDrawdown)}</td><td>{x.qualifies?'Yes':'No'}</td></tr>)}</tbody></table></div>
    {job.validation.outOfSample&&<div className="metrics">{[['Holdout net return',pct(job.validation.outOfSample.netReturn)],['Holdout drawdown',pct(job.validation.outOfSample.maxDrawdown)],['Holdout win rate',pct(job.validation.outOfSample.winRate)]].map(([n,v])=><article key={n}><small>{n}</small><h2>{v}</h2></article>)}</div>}
-   <small>Single train/holdout evaluation; not a guarantee of robustness or future profitability.</small>
+   <small>Single train/holdout evaluation; not a guarantee of robustness or future profitability. A non-positive holdout is not evidence of improvement.</small>
   </>}
   {result&&<>
    <div className="metrics">{[['Final equity',amount(result.finalEquity)],['Net return',pct(result.netReturn)],['CAGR',pct(result.cagr)],['Max drawdown',pct(result.maxDrawdown)],['Win rate',pct(result.winRate)],['Transaction costs',amount(result.totalCosts)]].map(([name,value])=><article key={name}><small>{name}</small><h2>{value}</h2></article>)}</div>
+   {Number.isFinite(result.netReturn)&&result.netReturn<=0&&<p className="warn">This backtest produced non-positive net return. Compare alternative strategies in Optimize + chronological holdout mode; do not assume a different rule will be profitable.</p>}
    <p>{result.eligibleSymbols} eligible symbols · {result.tradeCount} closed trades · {result.skippedOrders} skipped orders · Nifty benchmark {result.benchmarkAvailable?'available':'unavailable'}. {result.openPositions?.length||0} positions open at end.</p>
    {curve.length>0&&<div className="chart"><svg viewBox="0 0 760 150" role="img" aria-label="Java historical portfolio equity curve"><path d="M0 140 H760" stroke="currentColor" opacity=".25"/><polyline points={points} fill="none" stroke="#0b9384" strokeWidth="2"/></svg><div className="spread"><small>{curve[0].date} · {amount(curve[0].equity)}</small><small>{curve.at(-1).date} · {amount(curve.at(-1).equity)}</small></div></div>}
    <div className="stock-scroll"><table><thead><tr>{['Strategy','Signals','Filled','Closed','Win rate','Net P&L'].map(n=><th key={n}>{n}</th>)}</tr></thead><tbody>{result.perStrategy?.map(s=><tr key={s.strategy}><td>{s.strategy}</td><td>{s.signals}</td><td>{s.filled}</td><td>{s.closed}</td><td>{pct(s.winRate)}</td><td>{amount(s.netPnl)}</td></tr>)}</tbody></table></div>

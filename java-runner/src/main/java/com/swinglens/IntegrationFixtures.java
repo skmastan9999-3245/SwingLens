@@ -95,8 +95,14 @@ final class IntegrationFixtures {
      if("complete".equals(job.path("state").asText()))break;
      Thread.sleep(100);
     }
-    check("complete".equals(job.path("state").asText())&&job.path("validation").path("trainingScores").size()==10,"Holdout job failed");
+    check("complete".equals(job.path("state").asText())&&job.path("validation").path("trainingScores").size()==12,"Holdout job failed");
+    check(runner.requestLive()==1&&runner.requestLive()==1,"Live refresh requests must coalesce");
+    runner.liveCompleted=1;
+    check(runner.requestLive()==2,"Later live refresh request not queued");
     var now=java.time.Instant.parse("2025-01-02T05:00:00Z");
+    check(LiveQuoteScanner.providerTime(RunnerState.JSON.readTree("{\"tt\":\"1735794000\"}")).equals(java.time.Instant.ofEpochSecond(1735794000)),"String provider timestamp");
+    check(LiveQuoteScanner.providerTime(RunnerState.JSON.readTree("{\"tt\":1735794000.5}")).equals(java.time.Instant.ofEpochMilli(1735794000500L)),"Decimal provider timestamp");
+    check(LiveQuoteScanner.providerTime(RunnerState.JSON.readTree("{\"tt\":0}"))==null,"Invalid quote timestamp accepted");
     check(LiveQuoteScanner.marketWindow(now)&&LiveQuoteScanner.fresh(now,now.minusSeconds(30))&&!LiveQuoteScanner.fresh(now,now.minusSeconds(3600))&&!LiveQuoteScanner.fresh(now,null),"Quote freshness guard failed");
 
    }
