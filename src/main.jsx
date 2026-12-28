@@ -1,11 +1,14 @@
 import Screener from './Screener.jsx'
 import {useBroker, useRunnerStatus, BrokerPanel, RunnerPanel, Research} from './Desk.jsx'
 import {broker} from './market.js'
-const paired=/^#runner=([a-f0-9]{64})$/.exec(location.hash)
-if(paired){
-  sessionStorage.setItem('pending-runner',paired[1])
-  history.replaceState(null,'',location.pathname)
+function capturePairing(){
+  const match=/^#runner=([a-f0-9]{64})$/.exec(location.hash)
+  if(!match)return false
+  sessionStorage.setItem('pending-runner',match[1])
+  history.replaceState(null,'',location.pathname+location.search)
+  return true
 }
+const paired=capturePairing()
 import React,{useState,useEffect} from 'react';import{createRoot}from'react-dom/client';import{createClient}from'@supabase/supabase-js';import './style.css';
 const url=import.meta.env.VITE_SUPABASE_URL,key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;let db=null;try{if(url&&key)db=createClient(url,key,{auth:{persistSession:true,autoRefreshToken:true}})}catch{}
 const tabs=['Overview','Breakout scanner','Watchlist','Strategies','Backtest','Multibagger research','FYERS','Fundamentals','Runner Management','System'];
@@ -22,8 +25,13 @@ useEffect(()=>{
     history.replaceState(null,'',location.pathname)
     T('FYERS')
   }
-  const pending=sessionStorage.getItem('pending-runner')
-  if(pending){localStorage.setItem('runner:'+uid,pending);sessionStorage.removeItem('pending-runner');runner.refresh();T('Runner Management')}
+  function applyPairing(){
+    capturePairing()
+    const pending=sessionStorage.getItem('pending-runner')
+    if(pending){localStorage.setItem('runner:'+uid,pending);sessionStorage.removeItem('pending-runner');runner.refresh();T('Runner Management')}
+  }
+  applyPairing()
+  window.addEventListener('hashchange',applyPairing)
   const refresh=async()=>{
     if(document.hidden||document.querySelector('[data-working]')||document.querySelector('input[type=password]')?.value||document.activeElement.matches('input,select,textarea'))return
     try{
@@ -36,7 +44,7 @@ useEffect(()=>{
     }catch{}
   }
   const timer=setInterval(refresh,90000)
-  return ()=>clearInterval(timer)
+  return ()=>{clearInterval(timer);window.removeEventListener('hashchange',applyPairing)}
 },[approved,uid])
 
 useEffect(()=>{A(null);D(null);O(false);Err('');if(!uid)return;let active=true;let timer;async function refresh(){try{const member=await db.from('app_users').select('user_id').eq('user_id',uid).maybeSingle();if(!active)return;if(member.error)throw member.error;if(!member.data){A(false);D(null);O(false);return}A(true);const results=await Promise.all([db.from('scanner_status').select('*').eq('engine_id','local-engine').maybeSingle(),db.from('stocks').select('symbol',{count:'exact',head:true}),db.from('market_quotes').select('*').order('updated_at',{ascending:false}).limit(100),db.from('breakout_signals').select('*',{count:'exact'}).order('detected_at',{ascending:false}).limit(100),db.from('watchlist').select('*').eq('user_id',uid)]);if(!active)return;const bad=results.find(x=>x.error);if(bad)throw bad.error;D({engine:results[0].data,total:results[1].count,quotes:results[2].data,signals:results[3].data,signalCount:results[3].count,watch:results[4].data});O(true);Err('')}catch(e){if(active){O(false);Err(e.message||'Database request failed')}}finally{if(active)timer=setTimeout(refresh,15000)}}refresh();return()=>{active=false;clearTimeout(timer)}},[uid]);

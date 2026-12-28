@@ -86,17 +86,22 @@ public final class Runner {
    if(!java.nio.file.Files.isRegularFile(pairing))throw new IllegalStateException("Browser pairing file required");
    var cache=new CandleCache(java.nio.file.Path.of(args[1]));cache.initialize();
    var state=new RunnerState(report,cache);
-   var bridge=ScanBridge.run(state,pairing,48631);
+   ScanBridge bridge=null;
+   for(int attempt=0;attempt<15;attempt++){
+    try{bridge=ScanBridge.run(state,pairing,48631);break;}
+    catch(java.net.BindException e){if(attempt==14)throw e;Thread.sleep(1000);}
+   }
+   final var liveBridge=java.util.Objects.requireNonNull(bridge);
    String marker=System.getenv("SWINGLENS_PARENT_READY");
    if(marker!=null){
     Thread.ofVirtual().start(()->{try{System.in.read();}catch(java.io.IOException ignored){}finally{System.exit(0);}});
     java.nio.file.Files.writeString(java.nio.file.Path.of(marker),ProcessHandle.current().pid()+" "+state.version,java.nio.file.StandardOpenOption.CREATE_NEW);
    }
    var worker=Thread.currentThread();
-   var hook=new Thread(()->{worker.interrupt();bridge.close();});
+   var hook=new Thread(()->{worker.interrupt();liveBridge.close();});
    Runtime.getRuntime().addShutdownHook(hook);
    try{ScanService.run(state,java.nio.file.Path.of(args[2]),interval);}
-   finally{bridge.close();try{Runtime.getRuntime().removeShutdownHook(hook);}catch(IllegalStateException ignored){}}
+   finally{liveBridge.close();try{Runtime.getRuntime().removeShutdownHook(hook);}catch(IllegalStateException ignored){}}
    return;
   }
   if(args.length==5 && args[0].equals("--scan-service")){

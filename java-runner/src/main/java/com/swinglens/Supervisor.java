@@ -19,7 +19,17 @@ final class Supervisor {
   Files.createDirectories(slots);
   key=Files.isRegularFile(keyPath)?SignedRelease.key(keyPath):null;
  }
- private void status(String message)throws Exception{RunnerState.publish(state.resolve("updates.json"),Map.of("message",message,"at",Instant.now().toString()));}
+ private void status(String message){
+  try{RunnerState.publish(state.resolve("updates.json"),Map.of("message",message,"at",Instant.now().toString()));}catch(Exception ignored){}
+  diagnostic(message);
+ }
+ private void diagnostic(String message){
+  try{
+   var path=state.resolve("java-supervisor.log");
+   if(Files.exists(path)&&Files.size(path)>500000)Files.move(path,state.resolve("java-supervisor.log.old"),StandardCopyOption.REPLACE_EXISTING);
+   Files.writeString(path,Instant.now()+" "+message+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+  }catch(Exception ignored){}
+ }
  private void journal()throws Exception{RunnerState.publish(state.resolve("java-active.json"),Map.of("current",active,"floor",floor));}
  private Path artifact(String version)throws Exception{
   if(version.equals(SignedRelease.VERSION))return bundled;
@@ -45,15 +55,16 @@ final class Supervisor {
     state.resolve("fyers_history.sqlite3").toString(),state.resolve("nse_symbols.txt").toString(),
     state.resolve("scan-report.json").toString(),state.resolve("browser.json").toString(),"60");
   pb.environment().put("SWINGLENS_PARENT_READY",marker.toString());
-  pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-  worker=pb.start();
+  pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);pb.redirectError(state.resolve("java-worker-startup.log").toFile());
+  worker=pb.start();diagnostic("Launching worker "+version+" pid="+worker.pid());
   long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(60);
   while(worker.isAlive()&&System.nanoTime()<deadline){
    if(Files.isRegularFile(marker)&&Files.readString(marker).equals(worker.pid()+" "+version)){
-    Thread.sleep(3000);return worker.isAlive();
+    Thread.sleep(3000);boolean alive=worker.isAlive();diagnostic("Readiness "+(alive?"confirmed":"lost")+" for "+version);return alive;
    }
    Thread.sleep(250);
   }
+  diagnostic("Worker startup failed: "+(worker.isAlive()?"timeout":"exit="+worker.exitValue()));
   return false;
  }
  private synchronized void stop(){
@@ -106,7 +117,8 @@ final class Supervisor {
       Thread.sleep(delay*1000L);
       // Early crash after activation: fall back to bundled image; keep anti-replay floor.
       if(System.nanoTime()-started<TimeUnit.MINUTES.toNanos(5)&&!active.equals(SignedRelease.VERSION)){active=SignedRelease.VERSION;journal();}
-      if(!launch(active)){stop();delay=Math.min(300,delay*2);continue;}
+      try{if(!launch(active)){stop();delay=Math.min(300,delay*2);continue;}}
+      catch(Exception e){diagnostic("Restart failed: "+e.getClass().getSimpleName());stop();delay=Math.min(300,delay*2);continue;}
       started=System.nanoTime();delay=Math.min(300,delay*2);
      }
      if(System.nanoTime()-started>TimeUnit.MINUTES.toNanos(5))delay=5;

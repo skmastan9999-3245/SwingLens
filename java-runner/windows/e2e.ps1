@@ -40,15 +40,22 @@ try{
  $workerPid=[int]((Get-Content -LiteralPath $mark.FullName -Raw).Split(' ')[0])
  Stop-Process -Id $workerPid -Force
  $restarted=$false
- for($i=0;$i -lt 45;$i++){
+ for($i=0;$i -lt 90;$i++){
+  if($proc.HasExited){throw "Supervisor exited after worker crash: $($proc.ExitCode)"}
   Start-Sleep -Seconds 1
   try{
-   $newMark=Get-ChildItem -LiteralPath $state -Filter 'ready-*'|Select-Object -First 1
+   $newMark=Get-ChildItem -LiteralPath $state -Filter 'ready-*' | Where-Object Name -ne $mark.Name | Select-Object -First 1
    if($newMark -and $newMark.Name -ne $mark.Name -and (Call-Runner 'status').version -eq '9.0.0'){$restarted=$true;break}
   }catch{}
  }
  if(!$restarted){throw 'Crash recovery failed'}
  Write-Host 'Packaged Java runtime, cache migration, rollback, authenticated bridge controls and worker crash recovery passed'
+}catch{
+ foreach($name in @('java-supervisor.log','java-worker-startup.log','updates.json','java-active.json')){
+  $file=Join-Path $state $name
+  if(Test-Path -LiteralPath $file){Write-Host $name;Get-Content -LiteralPath $file -Tail 30}
+ }
+ throw
 }finally{
  if($proc){
   New-Item -ItemType File -Path (Join-Path $state 'stop') -Force|Out-Null
