@@ -1,0 +1,48 @@
+name: Java Runner V9 integration
+on:
+  push:
+    branches: [java-runner-v9]
+    paths: ['java-runner/**', '.github/workflows/java-runner.yml']
+  pull_request:
+    paths: ['java-runner/**', '.github/workflows/java-runner.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: java-runner/pom.xml
+      - run: mvn -B -f java-runner/pom.xml verify
+      - run: java -jar java-runner/target/runner-9.0.0-SNAPSHOT.jar --self-test
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force java-runner/package-input
+          Copy-Item java-runner/target/runner-9.0.0-SNAPSHOT.jar java-runner/package-input/
+          jpackage --type app-image --name SwingLensV9 --input java-runner/package-input --main-jar runner-9.0.0-SNAPSHOT.jar --dest java-runner/dist --add-modules java.desktop,java.sql,jdk.httpserver,java.net.http,java.naming,java.management,jdk.crypto.ec --jlink-options "--strip-debug --no-man-pages --no-header-files"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Packaged Windows runner lifecycle
+        shell: pwsh
+        run: ./java-runner/windows/e2e.ps1
+      - name: Compile one-click installer (unsigned CI candidate)
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" java-runner/windows/SwingLensJava.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual one-click install and uninstall (isolated VM)
+        shell: pwsh
+        run: ./java-runner/windows/installer-e2e.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: java-runner-v9-unsigned-candidate
+          path: |
+            java-runner/dist
+            java-runner/windows/Output/SwingLensJavaSetup.exe

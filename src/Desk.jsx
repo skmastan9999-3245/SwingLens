@@ -1,4 +1,5 @@
 import React,{useState,useEffect,useRef} from 'react'
+import JavaPortfolio from './JavaPortfolio.jsx'
 import {broker,local,prices,storage,symbolsOf} from './market.js'
 import {startStudy} from './simulation.worker.js'
 import {config,defaults,closedDay,shift,preset,strategies} from './research.js'
@@ -84,18 +85,29 @@ export function BrokerPanel({db,state,fresh,engine}){
     </div>
   </div>
 }
-export function RunnerPanel({uid,engine,fresh,stamp}){
-  const [pc,set]=useState(),[msg,say]=useState('')
-  const paired=!!localStorage.getItem('runner:'+uid)
+export function useRunnerStatus(uid){
+  const [pc,set]=useState(),[retry,refresh]=useState(0)
+  const paired=!!uid&&!!localStorage.getItem('runner:'+uid)
   useEffect(()=>{
-    if(!paired)return
-    let live=true
-    const read=()=>local(uid,'status').then(x=>live&&set(x)).catch(()=>live&&set(null))
-    read();const id=setInterval(read,15000)
-    return ()=>{live=false;clearInterval(id)}
-  },[paired,uid])
+    if(!paired){set(undefined);return}
+    let live=true,timer
+    async function read(){
+      try{const result=await local(uid,'status');if(live)set(result)}
+      catch{if(live)set(null)}
+      finally{if(live)timer=setTimeout(read,15000)}
+    }
+    read()
+    return ()=>{live=false;clearTimeout(timer)}
+  },[paired,uid,retry])
+  return {pc,paired,refresh:()=>refresh(x=>x+1)}
+}
+export function RunnerPanel({uid,engine,fresh,stamp,runner}){
+  const {pc,paired,refresh}=runner
+  const [msg,say]=useState('')
+  const java=pc?.protocol===9
+
   async function send(action){
-    try{await local(uid,action);say('Request received on this PC. Status refreshes automatically.')}
+    try{await local(uid,action);say('Request received on this PC.');refresh()}
     catch(e){say(e.message)}
   }
   return <div className="two">
@@ -103,17 +115,17 @@ export function RunnerPanel({uid,engine,fresh,stamp}){
       <small>WINDOWS · {pc?'PAIRED HERE':fresh?'CLOUD HEARTBEAT':'OFFLINE OR STALE'}</small><h2>Managed runner</h2>
       <div className="facts">
         <Pair name="Version" value={pc?.version||engine?.engine_version}/>
-        <Pair name="Scanner" value={pc?.paused?'Paused':fresh?engine?.scanner_running?'Scanning':'Idle':'Unknown'}/>
-        <Pair name="Last scan coverage" value={engine?fmt(engine.scanned_symbols,0)+' / '+fmt(engine.total_symbols,0):null}/>
+        <Pair name="Scanner" value={pc?.paused?'Paused':java?pc.scanner:fresh?engine?.scanner_running?'Scanning':'Idle':'Unknown'}/>
+        <Pair name="Last scan coverage" value={java?fmt(pc.covered,0)+' / '+fmt(pc.total,0):engine?fmt(engine.scanned_symbols,0)+' / '+fmt(engine.total_symbols,0):null}/>
         <Pair name="Cached symbols" value={pc?.symbols}/>
         <Pair name="Candles" value={pc?fmt(pc.candles,0):null}/>
-        <Pair name="History retries" value={pc?.retry}/>
+        <Pair name="History retries" value={pc?.retry}/>{java&&<><Pair name="PC FYERS" value={pc.broker}/><Pair name="Quote scan" value={pc.live}/><Pair name="Last broker verification" value={stamp(pc.lastVerified)}/></>}
       </div>
-      <p>Last heartbeat · {stamp(engine?.last_heartbeat)} IST</p>
-      {engine?.error_message&&<p role="alert">{engine.error_message}</p>}
+      <p>Last heartbeat · {stamp(java?pc.heartbeat:engine?.last_heartbeat)} IST</p>
+      {!java&&engine?.error_message&&<p role="alert">{engine.error_message}</p>}
       {pc&&<><p>{pc.message}</p><p>{pc.worker}</p><div className="bar">
         <button className="outline" onClick={()=>send(pc.paused?'resume':'pause')}>{pc.paused?'Resume':'Pause'} scanner</button>
-        <button className="outline" onClick={()=>send('check')}>Check for updates</button>
+        <button className="outline" disabled={java&&!pc.updatesEnabled} onClick={()=>send('check')}>Check for updates</button>
       </div></>}
       {paired&&pc===null&&<p>This browser can’t reach the PC. Open the paired dashboard on the runner PC and allow local network access.</p>}
       {msg&&<p role="status">{msg}</p>}
@@ -121,19 +133,19 @@ export function RunnerPanel({uid,engine,fresh,stamp}){
     <div className="box soft">
       <small>WINDOWS X64 · PRIVATE RELEASES</small>
       <h3>{pc?'Automatic worker updates':'Install the runner once'}</h3>
-      <p>{pc?'This PC checks for signed worker updates at startup and every six hours. Use Check for updates at any time.':'Install on the Windows PC that holds your existing V7 FYERS data and V8.2 cloud credential. Sign in to GitHub in this browser to access the private release.'}</p>
+      <p>{java?(pc.updatesEnabled?'V9 checks its signed private release channel at startup and every five minutes.':'V9 update trust key is not configured. This is an unsigned candidate; automatic updates are disabled.'):pc?'This PC checks for signed worker updates at startup and every six hours. Use Check for updates at any time.':'Install on the Windows PC that holds your existing V7 FYERS data and V8.2 cloud credential. Sign in to GitHub in this browser to access the private release.'}</p>
       <div className="bar">
-        <a className="action" href={repo+'/releases/latest/download/SwingLensSetup.exe'} target="_blank" rel="noreferrer">Download Windows installer ↓</a>
-        <a className="outline" href={repo+'/releases/latest'} target="_blank" rel="noreferrer">Version &amp; SHA-256 ↗</a>
+        {!java&&<a className="action" href={repo+'/releases/latest/download/SwingLensSetup.exe'} target="_blank" rel="noreferrer">Download Windows installer ↓</a>}
+        <a className="outline" href={repo+'/releases/latest'} target="_blank" rel="noreferrer">{java?'Repository releases (V8 and V9) ↗':'Version & SHA-256 ↗'}</a>
       </div>
-      <details open={!pc}>
+      {java?<p>V9 runs on this PC. Use the Windows Start menu shortcuts for pairing, FYERS credentials and private release access. Existing V8 releases are not V9 updates.</p>:<details open={!pc}>
         <summary>Pair this Windows PC</summary>
         <p>1. Stop the old scanner. Install SwingLensSetup.exe and open SwingLens Runner from Start. Keep your existing data folder.</p>
         <p>2. Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained GitHub token ↗</a> for the SwingLens repository only. Give it read-only access to Contents. Paste it into the Windows settings window and choose <b>Save, start and check</b>.</p>
         <p>3. Choose <b>Open dashboard and pair this browser</b>. Allow local network access when prompted. Signing out clears this browser’s pairing.</p>
         <p>4. Go to <b>Backtest → Paired PC · all cached stocks</b> to use the local history. The PC scanner needs its own valid FYERS login. Browser backtests work separately.</p>
         <a href={repo+'/blob/main/installer/README.md'} target="_blank" rel="noreferrer">Installation and recovery guide ↗</a>
-      </details>
+      </details>}
     </div>
   </div>
 }
@@ -200,7 +212,7 @@ function Scan({tab,active,run}){
   </>
 }
 
-export function Research({uid,tab,db,watch,onTab}){
+export function Research({uid,tab,db,watch,onTab,runner}){
   const [params,set]=useState(defaults),[symbols,choose]=useState('RELIANCE, CDSL, BEL')
   const [from,A]=useState(shift(closedDay(),-730)),[to,B]=useState(closedDay())
   const [source,S]=useState('FYERS'),[progress,P]=useState(''),[error,E]=useState('')
@@ -303,6 +315,7 @@ export function Research({uid,tab,db,watch,onTab}){
         <button className="action" disabled={!!progress} onClick={()=>test(null,active)}>Refresh buy plans</button>{' '}
       </>}
       <button className="outline" onClick={()=>onTab('Backtest')}>Open backtest</button></section>}
+    {tab==='Backtest'&&runner?.pc?.researchEnabled&&<JavaPortfolio uid={uid}/>}
     <section hidden={tab!=='Backtest'} className="panel desk">
       <div className="spread wrap"><h2>Strategy backtest</h2><small>LONG ONLY · NSE</small></div>
       <div className="formgrid"><label>Strategy<select aria-label="Strategy" value={params.strategy} disabled={!loaded||!!progress} onChange={e=>set(preset(e.target.value,params))}>

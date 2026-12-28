@@ -5,7 +5,7 @@ import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
 
 const site=await preview({preview:{host:'127.0.0.1',port:4182,strictPort:true}})
-const browser=await chromium.launch()
+const browser=await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH,args:['--no-sandbox']}:{})
 const page=await browser.newPage()
 page.setDefaultTimeout(15000)
 await page.clock.setFixedTime(new Date("2026-12-28T02:41:00+05:30"))
@@ -13,7 +13,7 @@ const errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const uid='11111111-1111-1111-1111-111111111111'
 const user={id:uid,email:'test@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{}}
-let histories=0,checks=0
+let histories=0,checks=0,runnerChecks=0,runnerPaused=false,javaJob=false
 const symbols=new Set()
 const last='2026-12-25'
 function candles(from,to){
@@ -41,6 +41,18 @@ try{
       return json([])
     }
     if(url.hostname!=='127.0.0.1')return route.abort()
+    if(url.port==='48631'){
+      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, X-SwingLens','Access-Control-Allow-Methods':'POST','Access-Control-Allow-Private-Network':'true'}})
+      assert.equal(req.headers()['x-swinglens'],'a'.repeat(64))
+      const action=req.postDataJSON().action
+      if(action==='pause'||action==='resume'){runnerPaused=action==='pause';return json({ok:true})}
+      if(action==='scan-report')return json({state:'ready',generatedAt:new Date().toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
+      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:new Date().toISOString(),lastVerified:new Date().toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
+      if(action==='backtest-start'){javaJob=true;return json({id:'fixture-job',state:'loading'})}
+      if(action==='backtest-status')return json(javaJob?{id:'fixture-job',state:'complete',result:{finalEquity:112500,netReturn:.125,cagr:.125,maxDrawdown:.065,winRate:.5,totalCosts:500,eligibleSymbols:3,tradeCount:0,skippedOrders:0,benchmarkAvailable:true,curve:[{date:'2025-01-01',equity:100000},{date:'2026-01-01',equity:112500}],perStrategy:[],openPositions:[]}}:{id:'',state:'idle'})
+      if(action==='backtest-trades')return json({offset:0,total:0,trades:[]})
+      return json({})
+    }
     if(url.pathname==='/api/fyers'){
       const body=req.postDataJSON()
       if(body.action==='status'){
@@ -93,6 +105,29 @@ try{
   const download=page.getByRole('link',{name:'Download Windows installer ↓'})
   await download.waitFor()
   assert.equal(await download.getAttribute('href'),'https://github.com/skmastan9999-3245/SwingLens/releases/latest/download/SwingLensSetup.exe')
+  await page.goto('http://127.0.0.1:4182/#runner='+'a'.repeat(64))
+  await page.getByText('PAIRED HERE',{exact:false}).waitFor()
+  assert.ok(await page.getByText('9.0.0',{exact:true}).count())
+  await button('Pause scanner').click()
+  await button('Resume scanner').waitFor()
+  assert.equal(runnerPaused,true)
+  await page.reload()
+  await button('Resume scanner').waitFor()
+  await button('Resume scanner').click()
+  await button('Pause scanner').waitFor()
+  assert.equal(runnerPaused,false)
+  assert.ok(runnerChecks>=3)
+  assert.equal(await button('Check for updates').isDisabled(),true)
+  await page.getByRole('navigation').getByRole('button',{name:/Backtest/}).click()
+  await page.getByText('Java portfolio research',{exact:true}).waitFor()
+  await button('Run Java portfolio').click()
+  await page.getByText('Final equity',{exact:true}).waitFor()
+  assert.equal(javaJob,true)
+  await page.getByRole('navigation').getByRole('button',{name:'Fundamentals',exact:true}).click()
+  const filings=[{symbol:'NSE:TEST-EQ',periodEnd:'2025-09-30',publishedAt:'2025-11-01',source:'Fixture',currency:'INR',units:'crore',revenue:100,netProfit:20},{symbol:'NSE:TEST-EQ',periodEnd:'2026-09-30',publishedAt:'2026-11-01',source:'Fixture',currency:'INR',units:'crore',revenue:120,netProfit:25}]
+  await page.getByLabel('Filing records (JSON)',{exact:true}).setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(filings))})
+  await page.getByText('Comparable revenue YoY',{exact:true}).waitFor()
+  assert.ok(await page.getByText('20%',{exact:true}).count())
   assert.deepEqual(errors,[])
   console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
 }catch(error){
