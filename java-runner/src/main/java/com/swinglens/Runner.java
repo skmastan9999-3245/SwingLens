@@ -35,6 +35,10 @@ public final class Runner {
    }finally{java.nio.file.Files.deleteIfExists(db);java.nio.file.Files.deleteIfExists(temp);}
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
+  if(args.length==5 && args[0].equals("--scan-service")){
+   ScanService.run(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),java.nio.file.Path.of(args[3]),Integer.parseInt(args[4]));
+   return;
+  }
   if(args.length==4 && args[0].equals("--sync-cache")){
    var cache=new CandleCache(java.nio.file.Path.of(args[1]));
    cache.initialize();
