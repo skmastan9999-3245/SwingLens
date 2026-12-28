@@ -49,7 +49,7 @@ export default function Breakouts({db,uid,runner,connected,watch,onTab}){
   return()=>{live=false}
  },[symbol,uid,java,refresh])
  const bars=useMemo(()=>{
-  const old=record?.symbol===symbol?record.bars:[]
+  const old=record&&record.symbol===symbol?record.bars:[]
   if(!active?.fresh||!old.length||!active.session||old.at(-1).date>=active.session||![active.open,active.high,active.low,active.volume].every(number)||active.low>Math.min(active.open,active.price)||active.high<Math.max(active.open,active.price)||active.volume<0)return old
   return indicators([...old,{date:active.session,o:active.open,h:active.high,l:active.low,c:active.price,v:active.volume}])
  },[record,active,symbol])

@@ -3,6 +3,7 @@
 import {preview} from 'vite'
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
+import {mkdir} from 'node:fs/promises'
 
 const site=await preview({preview:{host:'127.0.0.1',port:4182,strictPort:true}})
 const browser=await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH,args:['--no-sandbox']}:{})
@@ -136,6 +137,9 @@ try{
   await page.getByRole('button',{name:'Alarm off · 5D',exact:true}).click()
   await page.getByText('1 new 5D breakout · TEST',{exact:true}).waitFor()
   await page.getByRole('img',{name:/Daily candlestick chart/}).waitFor()
+  await page.setViewportSize({width:1536,height:864})
+  await mkdir('test-artifacts',{recursive:true})
+  await page.screenshot({path:'test-artifacts/v9-breakouts-fixture.png',fullPage:true})
   await page.getByRole('navigation').getByRole('button',{name:/Backtest/}).click()
   await page.getByText('Java portfolio research',{exact:true}).waitFor()
   await button('Run Java portfolio').click()
