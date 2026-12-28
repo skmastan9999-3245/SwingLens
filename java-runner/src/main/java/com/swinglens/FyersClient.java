@@ -7,9 +7,14 @@ import java.nio.charset.StandardCharsets;
 public final class FyersClient {
  private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
  private final String auth;
+ private final RequestBudget budget;
  private long nextNanos=System.nanoTime();
  private Instant cooldown=Instant.EPOCH;
  public FyersClient(String client,String token){
+  this(client,token,java.nio.file.Path.of(System.getProperty("user.home"),".swinglens-fyers-budget.db"));
+ }
+ public FyersClient(String client,String token,java.nio.file.Path budgetFile){
+  budget=new RequestBudget(budgetFile);
   if(client==null||client.isBlank()||token==null||token.isBlank())throw new IllegalArgumentException("Missing FYERS credentials");
   auth=token.startsWith(client+":")?token:client+":"+token;
  }
@@ -26,6 +31,7 @@ public final class FyersClient {
  public String quotes(String symbols) throws Exception {return request("quotes",Map.of("symbols",symbols));}
  private synchronized String request(String endpoint,Map<String,String> params) throws Exception {
   pace();
+  budget.reserve(endpoint.equals("history"));
   var query=new StringJoiner("&");
   params.forEach((k,v)->query.add(URLEncoder.encode(k,StandardCharsets.UTF_8)+"="+URLEncoder.encode(v,StandardCharsets.UTF_8)));
   var req=HttpRequest.newBuilder(URI.create("https://api-t1.fyers.in/data/"+endpoint+"?"+query)).timeout(Duration.ofSeconds(25)).header("Authorization",auth).GET().build();
