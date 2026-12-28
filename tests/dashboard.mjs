@@ -13,7 +13,7 @@ const errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const uid='11111111-1111-1111-1111-111111111111'
 const user={id:uid,email:'test@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{}}
-let histories=0,checks=0
+let histories=0,checks=0,runnerChecks=0,runnerPaused=false
 const symbols=new Set()
 const last='2026-12-25'
 function candles(from,to){
@@ -41,6 +41,15 @@ try{
       return json([])
     }
     if(url.hostname!=='127.0.0.1')return route.abort()
+    if(url.port==='48631'){
+      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, X-SwingLens','Access-Control-Allow-Methods':'POST','Access-Control-Allow-Private-Network':'true'}})
+      assert.equal(req.headers()['x-swinglens'],'a'.repeat(64))
+      const action=req.postDataJSON().action
+      if(action==='pause'||action==='resume'){runnerPaused=action==='pause';return json({ok:true})}
+      if(action==='scan-report')return json({state:'ready',generatedAt:new Date().toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
+      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:new Date().toISOString(),lastVerified:new Date().toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,message:'Unsigned fixture',worker:'history ready'})}
+      return json({})
+    }
     if(url.pathname==='/api/fyers'){
       const body=req.postDataJSON()
       if(body.action==='status'){
@@ -93,6 +102,19 @@ try{
   const download=page.getByRole('link',{name:'Download Windows installer ↓'})
   await download.waitFor()
   assert.equal(await download.getAttribute('href'),'https://github.com/skmastan9999-3245/SwingLens/releases/latest/download/SwingLensSetup.exe')
+  await page.goto('http://127.0.0.1:4182/#runner='+'a'.repeat(64))
+  await page.getByText('PAIRED HERE',{exact:false}).waitFor()
+  assert.ok(await page.getByText('9.0.0',{exact:true}).count())
+  await button('Pause scanner').click()
+  await button('Resume scanner').waitFor()
+  assert.equal(runnerPaused,true)
+  await page.reload()
+  await button('Resume scanner').waitFor()
+  await button('Resume scanner').click()
+  await button('Pause scanner').waitFor()
+  assert.equal(runnerPaused,false)
+  assert.ok(runnerChecks>=3)
+  assert.equal(await button('Check for updates').isDisabled(),true)
   assert.deepEqual(errors,[])
   console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
 }catch(error){

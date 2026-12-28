@@ -108,7 +108,7 @@ public final class Runner {
    var symbols=java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[2])).stream().map(String::strip).filter(s->s.startsWith("NSE:")).distinct().toList();
    var end=LocalDate.parse(args[3]);
    if(!end.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))throw new IllegalArgumentException("Use a completed historical date");
-   var api=new FyersClient(System.getenv("FYERS_CLIENT_ID"),System.getenv("FYERS_ACCESS_TOKEN"));
+   var api=new FyersClient(System.getenv("FYERS_CLIENT_ID"),System.getenv("FYERS_ACCESS_TOKEN"),java.nio.file.Path.of(args[1]).toAbsolutePath().resolveSibling("v82_budget.sqlite3"));
    int done=0,total=0;
    for(var symbol:symbols){
     var existing=cache.read(symbol);

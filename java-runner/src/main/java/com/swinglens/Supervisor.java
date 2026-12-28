@@ -99,7 +99,7 @@ final class Supervisor {
      stop();active=SignedRelease.VERSION;journal();
      if(!launch(active))throw new IllegalStateException("Bundled worker not ready");
     }
-    long started=System.nanoTime(),nextCheck=0;int delay=5;
+    long started=System.nanoTime(),nextCheck=started;int delay=5;
     while(!Thread.currentThread().isInterrupted()&&!Files.exists(state.resolve("stop"))){
      if(worker==null||!worker.isAlive()){
       stop();status("Worker stopped; restarting in "+delay+" seconds");

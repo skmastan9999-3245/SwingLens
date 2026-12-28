@@ -12,8 +12,8 @@ final class LegacyMigration {
   var temp=Files.createTempDirectory(target.toAbsolutePath().getParent(),"migration-");
   var copy=temp.resolve("snapshot.sqlite3");
   try{
-   try(var c=DriverManager.getConnection("jdbc:sqlite:"+source.toAbsolutePath().toUri()+"?mode=ro");var s=c.createStatement()){
-    s.execute("PRAGMA busy_timeout=20000");
+   try(var c=DriverManager.getConnection("jdbc:sqlite:"+source.toAbsolutePath().toUri()+"?mode=ro")){
+    try(var s=c.createStatement()){s.execute("PRAGMA busy_timeout=20000");}
     try(var p=c.prepareStatement("VACUUM INTO ?")){p.setString(1,copy.toString());p.execute();}
    }
    try(var c=DriverManager.getConnection("jdbc:sqlite:"+copy.toAbsolutePath());var s=c.createStatement();var r=s.executeQuery("PRAGMA quick_check")){
@@ -29,6 +29,14 @@ final class LegacyMigration {
    Path source=v8.resolve("market").resolve(name);
    if(!Files.isRegularFile(source))source=v7.resolve(name);
    snapshot(source,state.resolve(name));
+  }
+  if(System.getProperty("os.name").startsWith("Windows")){
+   for(String name:List.of("fyers.dpapi","release.dpapi")){
+    Path old=v8.resolve(name),target=state.resolve(name);
+    if(!Files.exists(target)&&Files.isRegularFile(old))try{
+     FyersCredentials.load(old);Files.copy(old,target);
+    }catch(Exception ignored){/* Exact-vault or manual credential migration can follow. */}
+   }
   }
   var symbols=state.resolve("nse_symbols.txt");
   if(!Files.exists(symbols)){
