@@ -13,13 +13,43 @@ CloseApplications=yes
 RestartApplications=no
 [Files]
 Source: "..\dist\SwingLensV9\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "*.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Install-Runner.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Migrate-Credentials.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Save-FyersCredentials.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Save-ReleaseAccess.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Stop-Runner.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "..\release-v9.pub"; DestDir: "{app}"; Flags: skipifsourcedoesntexist
 [Icons]
 Name: "{userprograms}\SwingLens V9 - Pair dashboard"; Filename: "{app}\runtime\bin\javaw.exe"; Parameters: "-jar ""{app}\app\runner-9.0.0-SNAPSHOT.jar"" --pair ""{localappdata}\SwingLens\StateV9\browser.json"""
 Name: "{userprograms}\SwingLens V9 - FYERS credentials"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -File ""{app}\windows\Save-FyersCredentials.ps1"""
 Name: "{userprograms}\SwingLens V9 - Update access"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -File ""{app}\windows\Save-ReleaseAccess.ps1"""
-[Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Install-Runner.ps1"""; Flags: runhidden waituntilterminated
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Stop-Runner.ps1"""; Flags: runhidden waituntilterminated skipifdoesntexist
+
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if FileExists(ExpandConstant('{app}\windows\Stop-Runner.ps1')) then
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\windows\Stop-Runner.ps1') + '"',
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      Result := 'Unable to stop the existing V9 task. Resolve the running worker before installing.';
+end;
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+  Args: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    Args := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\windows\Install-Runner.ps1') + '"';
+    if WizardSilent then Args := Args + ' -NoBrowser';
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Args,
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      RaiseException('SwingLens V9 installation health check failed. Existing data was retained; see StateV9/java-supervisor.log.');
+  end;
+end;

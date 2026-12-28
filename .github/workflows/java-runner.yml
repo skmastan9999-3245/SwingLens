@@ -37,6 +37,9 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" java-runner/windows/SwingLensJava.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual one-click install and uninstall (isolated VM)
+        shell: pwsh
+        run: ./java-runner/windows/installer-e2e.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: java-runner-v9-unsigned-candidate
