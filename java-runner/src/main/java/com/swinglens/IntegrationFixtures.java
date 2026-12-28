@@ -10,6 +10,9 @@ import java.util.*;
 final class IntegrationFixtures {
  static void check(boolean value,String message){if(!value)throw new IllegalStateException(message);}
  static void run()throws Exception{
+  ResearchDataFixtures.run();
+  check(SymbolUniverse.parse("101,\"Example, Ltd\",0,1,0.05,ISIN,session,0,0,NSE:TEST-EQ,10,10\n102,Example ETF,9,1,0.05,ISIN,session,0,0,NSE:ETF-EQ,10,10").equals(List.of("NSE:TEST-EQ")),"Official symbol master parser");
+  check(ScanService.quoteInterval(2843)>=600&&ScanService.quoteInterval(50)==300,"Quote cadence budget");
   Path root=Files.createTempDirectory("swinglens-integration-");
   try{
    Path v7=Files.createDirectories(root.resolve("legacy")),v8=Files.createDirectories(root.resolve("v8")),state=root.resolve("state");
@@ -41,6 +44,10 @@ final class IntegrationFixtures {
     check(post(http,url,origin,"bad","{\"action\":\"status\"}").statusCode()==403,"Wrong key accepted");
     var status=post(http,url,origin,token,"{\"action\":\"status\"}");
     check(status.statusCode()==200&&RunnerState.JSON.readTree(status.body()).path("candles").asInt()==1,"Status failed");
+    var researchStatus=post(http,url,origin,token,"{\"action\":\"research-data-status\"}");
+    check(researchStatus.statusCode()==200&&!RunnerState.JSON.readTree(researchStatus.body()).path("configured").asBoolean(),"Research feed status failed");
+    check(post(http,url,origin,token,"{\"action\":\"research-data-sync\"}").statusCode()==400,"Unconfigured research sync accepted");
+    check(post(http,url,origin,token,"{\"action\":\"research-filings\",\"symbol\":\"NSE:TEST-EQ\",\"asOf\":\"2025-01-03\"}").statusCode()==200,"Research query failed");
     check(post(http,url,origin,token,"{\"action\":\"pause\"}").statusCode()==200&&runner.paused(),"Pause failed");
     check(post(http,url,origin,token,"{\"action\":\"resume\"}").statusCode()==200&&!runner.paused(),"Resume failed");
     check(post(http,url,origin,token,"{\"action\":\"check\"}").statusCode()==409,"Unsigned updater exposed");

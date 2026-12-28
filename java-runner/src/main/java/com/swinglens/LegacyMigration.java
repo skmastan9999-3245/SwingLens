@@ -46,11 +46,10 @@ final class LegacyMigration {
     try(var c=DriverManager.getConnection("jdbc:sqlite:"+state.resolve("fyers_history.sqlite3"));var s=c.createStatement();var r=s.executeQuery("SELECT DISTINCT symbol FROM candles WHERE symbol LIKE 'NSE:%' ORDER BY symbol")){while(r.next())list.add(r.getString(1));}
     names=list;
    }
-   if(names.isEmpty())throw new IllegalStateException("Existing NSE symbol file required; retain V7 or supply nse_symbols.txt");
+   // Empty installs are valid; the worker obtains the official FYERS symbol master.
    Files.write(symbols,names,StandardOpenOption.CREATE_NEW);
   }
   new CandleCache(state.resolve("fyers_history.sqlite3")).initialize();
-  if(ScanService.symbols(symbols).isEmpty())throw new IllegalStateException("Empty symbol universe");
   Path pair=state.resolve("browser.json");
   if(!Files.exists(pair)){
    byte[] key=new byte[32];new java.security.SecureRandom().nextBytes(key);

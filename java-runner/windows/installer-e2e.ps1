@@ -22,6 +22,11 @@ try{
  if($health.protocol -ne 9 -or $health.version -ne '9.0.0'){throw 'Installed worker not running'}
  $env:PSModulePath=$modulePath
  if(!(Get-ScheduledTask -TaskName 'SwingLens Java V9' -ErrorAction SilentlyContinue)){throw 'Startup task missing'}
+ $diag=Join-Path $state 'test-diagnostics.json'
+ & (Join-Path $root 'JavaV9\windows\Runner-Diagnostics.ps1') -State $state -Output $diag -NoOpen
+ $report=Get-Content -LiteralPath $diag -Raw|ConvertFrom-Json
+ if($report.bridge -ne 'authenticated V9' -or !$report.legacyPortListening -or !$report.v9PortListening){throw 'V9 diagnostics did not distinguish ports'}
+ if((Get-Content -LiteralPath $diag -Raw).Contains($pair)){throw 'Diagnostics disclosed pairing secret'}
  $uninstall=Join-Path $root 'JavaV9\unins000.exe'
  Remove-Item Env:PSModulePath -ErrorAction SilentlyContinue
  $proc=Start-Process -FilePath $uninstall -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru

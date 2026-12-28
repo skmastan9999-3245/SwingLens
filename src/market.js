@@ -80,7 +80,7 @@ export async function prices(db,uid,symbols,from,to,onProgress,signal){
 // only after authenticated status identifies protocol 9. Legacy requests remain
 // possible for a deliberately paired V8 profile, never a V9 pairing.
 const runnerRoutes=new Map()
-const v9Only=new Set(['scan-report','live-report','history-symbol','backtest-start','backtest-status','backtest-trades','backtest-cancel'])
+const v9Only=new Set(['scan-report','live-report','history-symbol','backtest-start','backtest-status','backtest-trades','backtest-cancel','research-data-status','research-data-sync','research-filings'])
 async function runnerRequest(port,key,action,fields={},timeout=30000){
   let res
   try{

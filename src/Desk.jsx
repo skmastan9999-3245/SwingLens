@@ -126,7 +126,7 @@ export function RunnerPanel({uid,engine,fresh,stamp,runner}){
         <Pair name="Cached symbols" value={java?pc.symbols:null}/>
         <Pair name="Candles" value={java?fmt(pc.candles,0):null}/>
         <Pair name="History retries" value={java?pc.retry:null}/>
-        {java&&<><Pair name="PC FYERS" value={pc.broker}/><Pair name="Quote scan" value={pc.live}/><Pair name="Last broker verification" value={stamp(pc.lastVerified)}/><Pair name="Local bridge" value={'127.0.0.1:'+pc.bridgePort}/></>}
+        {java&&<><Pair name="PC FYERS" value={pc.broker}/><Pair name="Quote scan" value={pc.live}/><Pair name="Last broker verification" value={stamp(pc.lastVerified)}/><Pair name="Local bridge" value={'127.0.0.1:'+pc.bridgePort}/><Pair name="NSE universe" value={pc.universeSource}/></>}
       </div>
       {java?<><p>Last heartbeat · {stamp(pc.heartbeat)} IST</p><p>{pc.message}</p><p>{pc.worker}</p><div className="bar">
         <button className="outline" onClick={()=>send(pc.paused?'resume':'pause')}>{pc.paused?'Resume':'Pause'} scanner</button>

@@ -24,7 +24,8 @@ public final class RequestBudget {
     try(var rs=s.executeQuery("SELECT until FROM cooldown WHERE id=1")){if(rs.next()&&rs.getDouble(1)>now)throw new FyersClient.Throttled();}
     long count;double last;
     try(var rs=s.executeQuery("SELECT COUNT(*),COALESCE(MAX(ts),0) FROM requests")){rs.next();count=rs.getLong(1);last=rs.getDouble(2);}
-    if(count>=(history?3600:4000)||last>now+5)throw new FyersClient.Throttled();
+    // Reserve at least 2,500 requests for quote sweeps and health probes.
+    if(count>=(history?2000:4500)||last>now+5)throw new FyersClient.Throttled();
     long delay=(long)Math.ceil((last+1.6-now)*1000);if(delay>0)Thread.sleep(delay);
     try(var p=c.prepareStatement("INSERT INTO requests VALUES(?)")){p.setDouble(1,System.currentTimeMillis()/1000.0);p.executeUpdate();}
     s.execute("COMMIT");

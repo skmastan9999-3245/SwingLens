@@ -6,6 +6,8 @@ import java.util.concurrent.*;
 
 public final class ScanService {
  static final String BENCHMARK="NSE:NIFTY50-INDEX";
+ // Budget a complete NSE sweep inside Standard data API limits; never create artificial data.
+ static long quoteInterval(int symbols){return 60L*Math.max(5,(375L*((symbols+49)/50)+1999)/2000);}
  static List<String> symbols(Path file)throws Exception{
   return Files.readAllLines(file).stream().map(s->s.replace("\uFEFF","").strip()).filter(s->s.matches("NSE:[A-Z0-9&._%-]{1,45}")).distinct().toList();
  }
@@ -26,6 +28,7 @@ public final class ScanService {
   while(!Thread.currentThread().isInterrupted()){
    try{
     if(state.paused()){state.sync="paused";state.broker="paused";nextProbe=Instant.EPOCH;Thread.sleep(3000);continue;}
+    if(symbols(file).isEmpty()){state.sync="waiting for official NSE universe";Thread.sleep(10000);continue;}
     long stamp=Files.isRegularFile(credentialFile)?Files.getLastModifiedTime(credentialFile).toMillis():-1;
     if(previous==null||stamp!=credentialStamp){
      try{
@@ -40,7 +43,7 @@ public final class ScanService {
      probe(state,api);nextProbe=Instant.now().plusSeconds(90);
     }
     if(LiveQuoteScanner.marketWindow(Instant.now())&&Instant.now().isAfter(nextLive)){
-     LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(300);
+     LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(quoteInterval(symbols(file).size()));
     }else if(!LiveQuoteScanner.marketWindow(Instant.now()))state.live="outside scheduled market window; last report retained";
     var end=LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(1);
     while(end.getDayOfWeek().getValue()>5)end=end.minusDays(1);
@@ -56,7 +59,7 @@ public final class ScanService {
        if(!from.isAfter(end))HistorySync.sync(api,state.cache,symbol,from,end);
        if(Instant.now().isAfter(nextProbe)){probe(state,api);nextProbe=Instant.now().plusSeconds(90);}
        if(LiveQuoteScanner.marketWindow(Instant.now())&&Instant.now().isAfter(nextLive)){
-        LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(300);
+        LiveQuoteScanner.run(state,api,symbols(file));nextLive=Instant.now().plusSeconds(quoteInterval(symbols(file).size()));
        }
       }catch(FyersClient.AuthRequired|FyersClient.Throttled e){throw e;}
       catch(InterruptedException e){throw e;}
@@ -82,6 +85,8 @@ public final class ScanService {
  static void run(RunnerState state,Path symbolsFile,int intervalSeconds)throws Exception{
   if(intervalSeconds<60)throw new IllegalArgumentException("Minimum scan interval is 60 seconds");
   var sync=Thread.ofVirtual().start(()->sync(state,symbolsFile));
+  var researchSync=Thread.ofVirtual().start(state.researchData::run);
+  var universeSync=Thread.ofVirtual().start(()->SymbolUniverse.run(state,symbolsFile));
   try(var pool=Executors.newFixedThreadPool(Math.max(1,Math.min(8,Runtime.getRuntime().availableProcessors())))){
    while(!Thread.currentThread().isInterrupted()){
     state.heartbeat=Instant.now().toString();
@@ -97,12 +102,12 @@ public final class ScanService {
       try{var rows=result.get();if(rows!=null){covered++;plans.addAll(rows);}}catch(ExecutionException e){invalid++;}
      }
      state.total=symbols.size();state.covered=covered;
-     state.scan="ready";
+     state.scan=symbols.isEmpty()?"waiting for symbol master":"ready";
      RunnerState.publish(state.report,Map.of("state","ready","generatedAt",Instant.now().toString(),"symbols",symbols.size(),"symbolsWithHistory",covered,"invalidSymbols",invalid,"plans",plans,"source","cached daily candles","historySync",state.sync,"benchmarkAvailable",!benchmark.isEmpty()));
     }catch(InterruptedException e){Thread.currentThread().interrupt();break;}
     catch(Exception e){state.scan="error";RunnerState.publish(state.report,Map.of("state","error","generatedAt",Instant.now().toString(),"errorType",e.getClass().getSimpleName()));}
     for(int i=0;i<intervalSeconds;i+=3){if(state.paused()||!sleep(3000))break;state.heartbeat=Instant.now().toString();}
    }
-  }finally{sync.interrupt();}
+  }finally{sync.interrupt();researchSync.interrupt();universeSync.interrupt();}
  }
 }

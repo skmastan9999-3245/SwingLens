@@ -30,6 +30,21 @@ function candles(from,to){
   }
   return bars
 }
+// Separate, deliberately synthetic quote fixture so the visual chart and live
+// quote share the same scale. The historical strategy fixture remains unchanged.
+function breakoutCandles(from,to){
+  return candles(from,to).map((b,i)=>{
+    const close=254+i*.35+Math.sin(i*.43)*7
+    const open=close+Math.sin(i*1.9)*2.6
+    return [b[0],open,Math.max(open,close)+1.8,Math.min(open,close)-1.7,close,Math.round(70000+Math.abs(Math.sin(i*.54))*65000+(i%13===0?55000:0))]
+  })
+}
+const quoteFixture=Array.from({length:10},(_,i)=>{
+  const price=290-i*4.2,level=price/(1+(3.6-i*.18)/100)
+  return {symbol:'NSE:'+(i===0?'TEST':'DEMO'+i)+'-EQ',price,changePct:5.3-i*.4,volume:150000-i*2500,
+    quoteAt:fixtureNow.toISOString(),receivedAt:fixtureNow.toISOString(),verified:true,session:'2026-12-28',
+    open:price-3.4,high:price+1.4,low:price-6,high1:level-1,high5:level,high20:level+1,relativeVolume:i===0?2.1:1.4-i*.06,rangePercent:81-i*2}
+})
 const button=name=>page.getByRole('button',{name,exact:true})
 try{
   await page.route('**/*',async route=>{
@@ -54,10 +69,15 @@ try{
       }
       assert.equal(req.headers()['x-swinglens'],'b'.repeat(64))
       if(action==='pause'||action==='resume'){runnerPaused=action==='pause';return json({ok:true})}
-      if(action==='live-report')return json({state:'ready',provisional:true,generatedAt:fixtureNow.toISOString(),symbols:3,symbolsWithHistory:1,timestampVerified:1,plans:[{symbol:'NSE:TEST-EQ',strategy:'Momentum breakout',trigger:103,stop:98,target:113}],quotes:[{symbol:'NSE:TEST-EQ',price:104,changePct:4,volume:1200,quoteAt:fixtureNow.toISOString(),receivedAt:fixtureNow.toISOString(),verified:true,session:'2026-12-28',open:101,high:105,low:100,high1:100,high5:101,high20:102,relativeVolume:2,rangePercent:80}]})
-      if(action==='history-symbol')return json({symbol:req.postDataJSON().symbol,candles:candles('2026-11-01','2026-12-25')})
+      if(action==='live-report')return json({state:'ready',provisional:true,generatedAt:fixtureNow.toISOString(),symbols:12,symbolsWithHistory:10,timestampVerified:10,plans:[{symbol:'NSE:TEST-EQ',strategy:'Momentum breakout',trigger:288,stop:278,target:310}],quotes:quoteFixture})
+      if(action==='history-symbol')return json({symbol:req.postDataJSON().symbol,candles:breakoutCandles('2026-10-01','2026-12-25')})
       if(action==='scan-report')return json({state:'ready',generatedAt:fixtureNow.toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
       if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:fixtureNow.toISOString(),lastVerified:fixtureNow.toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
+      if(action==='research-data-status'||action==='research-data-sync')return json({configured:true,provider:'Authorized fixture',state:'ready',loading:action==='research-data-sync',stale:false,retrievedAt:fixtureNow.toISOString(),nextManualSync:fixtureNow.toISOString(),filingCount:2,actionCount:1,symbols:['NSE:TEST-EQ']})
+      if(action==='research-filings'){
+        const {symbol,asOf}=req.postDataJSON()
+        return json({symbol,asOf,provider:'Authorized fixture',retrievedAt:fixtureNow.toISOString(),priceBasis:'unverified',filings:[{symbol,periodEnd:'2025-09-30',publishedAt:'2025-11-01',source:'Authorized prior source',currency:'INR',units:'crore',revenue:100,netProfit:20},{symbol,periodEnd:'2026-09-30',publishedAt:'2026-11-01',source:'Authorized current source',currency:'INR',units:'crore',revenue:125,netProfit:25}],corporateActions:[{symbol,type:'SPLIT',effectiveDate:'2026-12-10',publishedAt:'2026-11-15',source:'Authorized action source',newSharesPerOldShare:2}]})
+      }
       if(action==='backtest-start'){javaJob=true;return json({id:'fixture-job',state:'loading'})}
       if(action==='backtest-status')return json(javaJob?{id:'fixture-job',state:'complete',result:{finalEquity:112500,netReturn:.125,cagr:.125,maxDrawdown:.065,winRate:.5,totalCosts:500,eligibleSymbols:3,tradeCount:0,skippedOrders:0,benchmarkAvailable:true,curve:[{date:'2025-01-01',equity:100000},{date:'2026-01-01',equity:112500}],perStrategy:[],openPositions:[]}}:{id:'',state:'idle'})
       if(action==='backtest-trades')return json({offset:0,total:0,trades:[]})
@@ -140,7 +160,7 @@ try{
   await page.getByRole('img',{name:/Daily candlestick chart/}).waitFor()
   await page.setViewportSize({width:1536,height:864})
   await mkdir('test-artifacts',{recursive:true})
-  await page.screenshot({path:'test-artifacts/v9-breakouts-fixture.png',fullPage:true})
+  await page.screenshot({path:'test-artifacts/v9-breakouts-fixture.png',fullPage:false})
   await page.getByRole('navigation').getByRole('button',{name:/Backtest/}).click()
   await page.getByText('Java portfolio research',{exact:true}).waitFor()
   await button('Run Java portfolio').click()
@@ -151,6 +171,14 @@ try{
   await page.getByLabel('Filing records (JSON)',{exact:true}).setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(filings))})
   await page.getByText('Comparable revenue YoY',{exact:true}).waitFor()
   assert.ok(await page.getByText('20%',{exact:true}).count())
+  await page.getByRole('combobox',{name:'Research data source',exact:true}).selectOption('runner')
+  await page.getByText('Authorized action source',{exact:true}).waitFor()
+  assert.ok(await page.getByText('25%',{exact:true}).count())
+  await button('Sync research feed').click()
+  await page.getByText('Refresh queued on the paired PC.',{exact:true}).waitFor()
+  await page.getByRole('combobox',{name:'Research data source',exact:true}).selectOption('manual')
+  await page.getByText('20%',{exact:true}).waitFor()
+
   assert.deepEqual(errors,[])
   console.log('Passed production UI, four strategies, 3 symbols, planned levels, reload and cached rerun')
 }catch(error){

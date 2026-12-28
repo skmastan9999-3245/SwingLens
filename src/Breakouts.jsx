@@ -15,7 +15,7 @@ export default function Breakouts({db,uid,runner,connected,watch,onTab}){
  const seen=useRef(new Set())
  const java=runner.pc?.protocol===9
  const quoteAge=report?now-Date.parse(report.generatedAt):Infinity
- const stale=quoteAge>420000||quoteAge< -30000||!java
+ const stale=quoteAge>900000||quoteAge< -30000||!java
  useEffect(()=>{const t=setInterval(()=>N(Date.now()),15000);return()=>clearInterval(t)},[])
  useEffect(()=>{
   if(!java){E('Connect Java V9 to receive FYERS quote snapshots.');return}
@@ -66,7 +66,7 @@ export default function Breakouts({db,uid,runner,connected,watch,onTab}){
   const url=URL.createObjectURL(new Blob([data],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='swinglens-breakouts.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
  }
  return <section className={'breakout-terminal screener'+(expanded?' breakout-expanded':'')} data-working={busy||undefined}>
-  <div className="breakout-tools"><span className={'research-state '+(stale?'warning':'success')}><i/>{stale?'No recent live snapshot':'FYERS · scan'}</span><small>{report?'Checked '+time(report.generatedAt)+' IST':'Waiting for Java V9'}</small><div className="toolbar-actions"><button className="outline" onClick={()=>{runner.refresh();F(k=>k+1)}}>↻ Refresh quotes</button><button className="outline" onClick={()=>onTab('Runner Management')}>Runner</button><button className="action" onClick={load} disabled={!connected||!symbol||busy}>{busy?'Loading…':'Load data'}</button></div></div>
+  <div className="breakout-tools"><span className={'research-state '+(stale?'warning':'success')}><i/>{stale?'No recent live snapshot':'FYERS · scan'}</span><small>{report?'Checked '+time(report.generatedAt)+' IST':'Waiting for Java V9'}</small><div className="toolbar-actions"><button className="outline" onClick={()=>{runner.refresh();F(k=>k+1)}} title="Read the latest runner snapshot; provider requests remain rate limited">↻ Refresh quotes</button><button className="outline" onClick={()=>onTab('Runner Management')}>Runner</button><button className="action" onClick={load} disabled={!connected||!symbol||busy}>{busy?'Loading…':'Load data'}</button></div></div>
   <div className="breakout-scanbar"><div className="research-periods">{[1,5,20].map(n=><button key={n} aria-pressed={period===n} onClick={()=>P(n)}>{n}D high</button>)}</div><span>{report?report.quotes.length.toLocaleString('en-IN')+' / '+report.symbols.toLocaleString('en-IN')+' priced · '+report.verifiedCount+' verified':'No priced stocks'}</span><div className="toolbar-actions"><button className="outline" aria-pressed={alarm} onClick={()=>Alarm(v=>!v)}>Alarm {alarm?'on':'off'} · {period}D</button><button className="action" disabled={!java} onClick={toggleScan}>{runner.pc?.paused?'Resume scan':'Stop scan'}</button></div></div>
   {alert&&<div className="breakout-alert" role="status">{alert}</div>}{error&&<div className="breakout-message" role="status">{error}</div>}
   <div className="breakout-grid">
