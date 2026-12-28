@@ -60,7 +60,10 @@ final class Supervisor {
   long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(60);
   while(worker.isAlive()&&System.nanoTime()<deadline){
    if(Files.isRegularFile(marker)&&Files.readString(marker).equals(worker.pid()+" "+version)){
-    Thread.sleep(3000);boolean alive=worker.isAlive();diagnostic("Readiness "+(alive?"confirmed":"lost")+" for "+version);return alive;
+    Thread.sleep(3000);boolean alive=worker.isAlive();
+    diagnostic("Readiness "+(alive?"confirmed":"lost")+" for "+version);
+    if(alive)RunnerState.publish(state.resolve("worker-confirmed.json"),Map.of("pid",worker.pid(),"version",version));
+    return alive;
    }
    Thread.sleep(250);
   }
@@ -74,6 +77,7 @@ final class Supervisor {
    worker=null;
   }
   if(marker!=null)try{Files.deleteIfExists(marker);}catch(Exception ignored){}
+  try{Files.deleteIfExists(state.resolve("worker-confirmed.json"));}catch(Exception ignored){}
  }
  private void check()throws Exception{
   if(key==null){status("Signed update key not provisioned; installed worker retained");return;}
@@ -106,11 +110,16 @@ final class Supervisor {
    try{
     recover();
     if(key!=null)Files.writeString(state.resolve("update-enabled"),"");else Files.deleteIfExists(state.resolve("update-enabled"));
-    if(!launch(active)){
-     stop();active=SignedRelease.VERSION;journal();
-     if(!launch(active))throw new IllegalStateException("Bundled worker not ready");
+    int delay=5;
+    while(!Files.exists(state.resolve("stop"))){
+     try{if(launch(active))break;}
+     catch(Exception e){diagnostic("Startup failed: "+e.getClass().getSimpleName());}
+     stop();
+     if(!active.equals(SignedRelease.VERSION)){active=SignedRelease.VERSION;journal();continue;}
+     status("Bundled worker not ready; retrying in "+delay+" seconds");
+     Thread.sleep(delay*1000L);delay=Math.min(300,delay*2);
     }
-    long started=System.nanoTime(),nextCheck=started;int delay=5;
+    long started=System.nanoTime(),nextCheck=started;delay=5;
     while(!Thread.currentThread().isInterrupted()&&!Files.exists(state.resolve("stop"))){
      if(worker==null||!worker.isAlive()){
       stop();status("Worker stopped; restarting in "+delay+" seconds");

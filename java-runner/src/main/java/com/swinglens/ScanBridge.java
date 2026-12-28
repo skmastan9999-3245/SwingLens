@@ -47,6 +47,7 @@ public final class ScanBridge implements AutoCloseable {
        if(!payload.path("page").isIntegralNumber()||!payload.path("page").canConvertToInt())throw new IllegalArgumentException();
        body=RunnerState.JSON.writeValueAsBytes(state.cache.history(LocalDate.parse(payload.path("from").asText()),LocalDate.parse(payload.path("to").asText()),payload.path("page").intValue()));
       }
+      case "history-symbol" -> body=RunnerState.JSON.writeValueAsBytes(state.cache.historySymbol(payload.path("symbol").asText(),LocalDate.parse(payload.path("from").asText()),LocalDate.parse(payload.path("to").asText())));
       case "scan-report" -> {
        if(!Files.isRegularFile(state.report)||Files.size(state.report)>10000000){x.sendResponseHeaders(503,-1);return;}
        body=Files.readAllBytes(state.report);

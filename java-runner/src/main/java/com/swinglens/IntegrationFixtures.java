@@ -44,6 +44,8 @@ final class IntegrationFixtures {
     var history=post(http,url,origin,token,"{\"action\":\"history\",\"page\":0,\"from\":\"2025-01-01\",\"to\":\"2025-01-04\"}");
     check(history.statusCode()==200&&RunnerState.JSON.readTree(history.body()).path("data").path("NSE:TEST-EQ").size()==1,"History failed");
     check(post(http,url,origin,token,"{\"action\":\"history\",\"page\":-1,\"from\":\"2025-01-01\",\"to\":\"2025-01-04\"}").statusCode()==400,"Invalid paging accepted");
+    var one=post(http,url,origin,token,"{\"action\":\"history-symbol\",\"symbol\":\"NSE:TEST-EQ\",\"from\":\"2025-01-01\",\"to\":\"2025-01-04\"}");
+    check(one.statusCode()==200&&RunnerState.JSON.readTree(one.body()).path("candles").size()==1,"Single-symbol history failed");
     check(post(http,url,origin,token,"{\"action\":\"scan-report\"}").statusCode()==200,"Report failed");
    }
    Path signed=Files.createDirectories(root.resolve("signed"));

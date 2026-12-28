@@ -27,6 +27,15 @@ public final class CandleCache {
    r.next();return Map.of("symbols",r.getLong(1),"candles",r.getLong(2));
   }
  }
+ public Map<String,Object> historySymbol(String symbol,LocalDate from,LocalDate to)throws SQLException{
+  if(!symbol.matches("NSE:[A-Z0-9&._%-]{1,45}")||to.isBefore(from)||to.isAfter(from.plusDays(2400)))throw new IllegalArgumentException("Invalid symbol or history range");
+  var result=new ArrayList<List<Object>>();
+  try(var c=connect();var p=c.prepareStatement("SELECT date,open,high,low,close,volume FROM candles WHERE symbol=? AND date BETWEEN ? AND ? ORDER BY date LIMIT 2401")){
+   p.setString(1,symbol);p.setString(2,from.toString());p.setString(3,to.toString());
+   try(var r=p.executeQuery()){while(r.next())result.add(List.of(r.getString(1),r.getDouble(2),r.getDouble(3),r.getDouble(4),r.getDouble(5),r.getLong(6)));}
+  }
+  return Map.of("symbol",symbol,"candles",result);
+ }
  public Map<String,Object> history(LocalDate from,LocalDate to,int offset) throws SQLException {
   if(offset<0||offset>20000||to.isBefore(from)||to.isAfter(from.plusDays(2400)))throw new IllegalArgumentException("Invalid history range");
   var result=new LinkedHashMap<String,List<List<Object>>>();

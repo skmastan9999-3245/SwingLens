@@ -24,10 +24,11 @@ try{
  for($i=0;$i -lt 60;$i++){
   if($proc.HasExited){throw 'Supervisor exited before ready'}
   try{$ready=Call-Runner 'status'}catch{}
-  if($ready -and $ready.version -eq '9.0.0'){break}
+  $confirmed=Join-Path $state 'worker-confirmed.json'
+  if($ready -and $ready.version -eq '9.0.0' -and (Test-Path -LiteralPath $confirmed)){break}
   Start-Sleep -Seconds 1
  }
- if(!$ready -or $ready.version -ne '9.0.0'){throw 'Worker not ready after rollback'}
+ if(!$ready -or $ready.version -ne '9.0.0' -or !(Test-Path -LiteralPath $confirmed)){throw 'Worker not confirmed after rollback'}
  $journal=Get-Content (Join-Path $state 'java-active.json') -Raw|ConvertFrom-Json
  if($journal.current -ne '9.0.0' -or $journal.floor -ne '9.1.0'){throw 'Rollback journal incorrect'}
  Call-Runner 'pause'|Out-Null
@@ -45,7 +46,10 @@ try{
   Start-Sleep -Seconds 1
   try{
    $newMark=Get-ChildItem -LiteralPath $state -Filter 'ready-*' | Where-Object Name -ne $mark.Name | Select-Object -First 1
-   if($newMark -and $newMark.Name -ne $mark.Name -and (Call-Runner 'status').version -eq '9.0.0'){$restarted=$true;break}
+   if($newMark -and (Test-Path -LiteralPath $confirmed) -and (Call-Runner 'status').version -eq '9.0.0'){
+    $newPid=(Get-Content -LiteralPath $confirmed -Raw|ConvertFrom-Json).pid
+    if($newPid -ne $workerPid){$restarted=$true;break}
+   }
   }catch{}
  }
  if(!$restarted){throw 'Crash recovery failed'}
