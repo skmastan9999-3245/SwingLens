@@ -35,6 +35,19 @@ public final class Runner {
    }finally{java.nio.file.Files.deleteIfExists(db);java.nio.file.Files.deleteIfExists(temp);}
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
+  if(args.length==2 && args[0].equals("--pair")){
+   var file=java.nio.file.Path.of(args[1]).toAbsolutePath();
+   java.nio.file.Files.createDirectories(file.getParent());
+   byte[] bytes=new byte[32];new java.security.SecureRandom().nextBytes(bytes);
+   String key=java.util.HexFormat.of().formatHex(bytes);
+   var temp=java.nio.file.Files.createTempFile(file.getParent(),"pair-",".tmp");
+   try{
+    new com.fasterxml.jackson.databind.ObjectMapper().writeValue(temp.toFile(),Map.of("key",key));
+    java.nio.file.Files.move(temp,file,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+   }finally{java.nio.file.Files.deleteIfExists(temp);}
+   java.awt.Desktop.getDesktop().browse(java.net.URI.create("https://swinglens-two.vercel.app/#runner="+key));
+   return;
+  }
   if(args.length==6 && args[0].equals("--serve")){
    var report=java.nio.file.Path.of(args[3]);
    var pairing=java.nio.file.Path.of(args[4]);
