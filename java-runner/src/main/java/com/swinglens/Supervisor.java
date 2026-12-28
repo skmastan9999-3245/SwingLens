@@ -11,10 +11,14 @@ import java.util.concurrent.TimeUnit;
 final class Supervisor {
  final Path state,bundled,slots;
  final PublicKey key;
+ @FunctionalInterface interface UpdateSource{boolean stage(Path dir,PublicKey key,String floor)throws Exception;}
+ private final UpdateSource fixture;
  private Process worker;
  private Path marker;
  private String active=SignedRelease.VERSION,floor=SignedRelease.VERSION;
- Supervisor(Path state,Path bundled,Path keyPath)throws Exception{
+ Supervisor(Path state,Path bundled,Path keyPath)throws Exception{this(state,bundled,keyPath,null);}
+ Supervisor(Path state,Path bundled,Path keyPath,UpdateSource fixture)throws Exception{
+  this.fixture=fixture;
   this.state=state.toAbsolutePath();this.bundled=bundled.toAbsolutePath();slots=this.state.resolve("slots");
   Files.createDirectories(slots);
   key=Files.isRegularFile(keyPath)?SignedRelease.key(keyPath):null;
@@ -84,11 +88,11 @@ final class Supervisor {
   if(Files.exists(state.resolve("research-active"))){status("Update deferred while portfolio backtest is running");return;}
   if(key==null){status("Signed update key not provisioned; installed worker retained");return;}
   var credentials=state.resolve("release.dpapi");
-  if(!Files.isRegularFile(credentials)){status("Private release access not configured; installed worker retained");return;}
+  if(fixture==null&&!Files.isRegularFile(credentials)){status("Private release access not configured; installed worker retained");return;}
   Path temp=Files.createTempDirectory(slots,"download-");
   try{
-   var feed=new SignedRelease.Feed(FyersCredentials.load(credentials).accessToken());
-   if(!feed.stage(temp,key,floor)){status("No newer signed V9 release");return;}
+   boolean staged=fixture!=null?fixture.stage(temp,key,floor):new SignedRelease.Feed(FyersCredentials.load(credentials).accessToken()).stage(temp,key,floor);
+   if(!staged){status("No newer signed V9 release");return;}
    if(Files.exists(state.resolve("research-active"))){status("Update deferred while portfolio backtest is running");return;}
    var version=SignedRelease.verify(temp,key).version();Path dest=slots.resolve(version);
    if(!Files.exists(dest))Files.move(temp,dest,StandardCopyOption.ATOMIC_MOVE);

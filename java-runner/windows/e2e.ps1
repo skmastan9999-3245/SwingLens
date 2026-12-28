@@ -12,10 +12,12 @@ try{
  & $java -jar $jar --self-test
  if($LASTEXITCODE -ne 0){throw 'Packaged runtime self-test failed'}
  & 'java-runner/windows/Install-Runner.ps1' -App $runner -Root $root -V7 $v7 -TestOnly
- & $java -jar $jar --fixture-bad-update $state
+ & $java -jar $jar --fixture-update-prepare $state $jar
  if($LASTEXITCODE -ne 0){throw 'Rollback fixture generation failed'}
  $pub=Join-Path $state 'test-public.der'
- $argsLine="-jar `"$jar`" --supervise `"$state`" `"$jar`" `"$pub`""
+ & $java -jar $jar --verify-release (Join-Path $state 'fixture-feed') $pub 9.2.0
+ if($LASTEXITCODE -ne 0){throw 'Signed update fixture failed verification'}
+ $argsLine="-jar `"$jar`" --fixture-supervise `"$state`" `"$jar`" `"$pub`""
  $proc=Start-Process -FilePath $java -ArgumentList $argsLine -PassThru -WindowStyle Hidden
  $token=(Get-Content (Join-Path $state 'browser.json') -Raw|ConvertFrom-Json).key
  $headers=@{Origin='https://swinglens-two.vercel.app';'X-SwingLens'=$token}
@@ -53,6 +55,25 @@ try{
   }catch{}
  }
  if(!$restarted){throw 'Crash recovery failed'}
+ # Simulate a newly published signed worker via the same feed parsing, verification,
+ # anti-replay journal, worker switch and readiness path (no real credentials).
+ New-Item -ItemType File -Path (Join-Path $state 'fixture-feed-ready') -Force|Out-Null
+ Call-Runner 'check'|Out-Null
+ $updated=$false
+ for($i=0;$i -lt 90;$i++){
+  if($proc.HasExited){throw 'Supervisor exited during signed activation'}
+  try{
+   $journal=Get-Content -LiteralPath (Join-Path $state 'java-active.json') -Raw|ConvertFrom-Json
+   if($journal.current -eq '9.2.0' -and $journal.floor -eq '9.2.0' -and (Call-Runner 'status').version -eq '9.2.0'){$updated=$true;break}
+  }catch{}
+  Start-Sleep -Seconds 1
+ }
+ if(!$updated){throw 'Valid signed update did not activate'}
+ $updatedPid=(Get-Content -LiteralPath $confirmed -Raw|ConvertFrom-Json).pid
+ Call-Runner 'check'|Out-Null
+ Start-Sleep -Seconds 3
+ if((Get-Content -LiteralPath $confirmed -Raw|ConvertFrom-Json).pid -ne $updatedPid){throw 'Replayed release restarted the worker'}
+ Write-Host 'Signed new worker activation and anti-replay passed'
  Write-Host 'Packaged Java runtime, cache migration, rollback, authenticated bridge controls and worker crash recovery passed'
 }catch{
  foreach($name in @('java-supervisor.log','java-worker-startup.log','updates.json','java-active.json')){

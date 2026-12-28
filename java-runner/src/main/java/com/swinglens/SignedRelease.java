@@ -54,11 +54,15 @@ final class SignedRelease {
   if(!MessageDigest.isEqual(HexFormat.of().parseHex(info.sha256),digest.digest()))throw new SignatureException("Artifact hash mismatch");
   return info;
  }
+ @FunctionalInterface interface Transport{byte[] get(String suffix,int max,boolean asset)throws Exception;}
  static final class Feed{
   private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build();
   private final String token;
-  Feed(String token){if(token==null||token.isBlank()||token.length()>4096||token.chars().anyMatch(Character::isWhitespace))throw new IllegalArgumentException("Feed token required");this.token=token;}
+  private final Transport fixture;
+  Feed(String token){if(token==null||token.isBlank()||token.length()>4096||token.chars().anyMatch(Character::isWhitespace))throw new IllegalArgumentException("Feed token required");this.token=token;this.fixture=null;}
+  Feed(Transport fixture){this.token=null;this.fixture=Objects.requireNonNull(fixture);}
   byte[] get(String suffix,int max,boolean asset)throws Exception{
+   if(fixture!=null)return fixture.get(suffix,max,asset);
    URI uri=URI.create(PREFIX+suffix);
    for(int hop=0;hop<2;hop++){
     var builder=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30)).header("User-Agent","SwingLens-V9")

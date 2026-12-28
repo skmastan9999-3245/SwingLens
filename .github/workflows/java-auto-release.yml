@@ -81,6 +81,23 @@ jobs:
           $highest=$versions|Sort-Object -Descending|Select-Object -First 1
           $next="9.$($highest.Minor).$($highest.Build+1)"
           "value=$next" >> $env:GITHUB_OUTPUT
+      - name: Verify published bootstrap, Authenticode and existing release trust
+        if: steps.version.outputs.value
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          V9_PUB: ${{ vars.SWINGLENS_V9_PUBLIC_X509_B64 }}
+          WINDOWS_PUBLISHER_THUMBPRINT: ${{ vars.SWINGLENS_V9_WINDOWS_PUBLISHER_THUMBPRINT }}
+        shell: pwsh
+        run: |
+          if (!$env:V9_PUB -or !$env:WINDOWS_PUBLISHER_THUMBPRINT) { throw 'Release trust configuration missing' }
+          [IO.File]::WriteAllBytes((Join-Path (Get-Location) 'bootstrap-v9.pub'),[Convert]::FromBase64String($env:V9_PUB))
+          gh release download java-runner-v9.0.0 --dir bootstrap --pattern java-v9-worker.jar --pattern java-v9-manifest.json --pattern java-v9-manifest.sig --pattern SwingLensJavaSetup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Trusted bootstrap assets are missing' }
+          java -jar verified/runner-9.0.0-SNAPSHOT.jar --verify-release bootstrap bootstrap-v9.pub 9.0.0
+          if ($LASTEXITCODE -ne 0) { throw 'Bootstrap worker trust verification failed' }
+          $cert=Get-AuthenticodeSignature bootstrap/SwingLensJavaSetup.exe
+          if ($cert.Status -ne 'Valid' -or !$cert.TimeStamperCertificate -or $cert.SignerCertificate.Thumbprint -ne $env:WINDOWS_PUBLISHER_THUMBPRINT) { throw 'Trusted Windows installer signature not verified' }
       - name: Sign the tested worker with the pinned V9 identity
         if: steps.version.outputs.value
         env:
