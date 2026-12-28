@@ -35,6 +35,23 @@ public final class Runner {
    }finally{java.nio.file.Files.deleteIfExists(db);java.nio.file.Files.deleteIfExists(temp);}
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
+  if(args.length==4 && args[0].equals("--sync-cache")){
+   var cache=new CandleCache(java.nio.file.Path.of(args[1]));
+   cache.initialize();
+   var symbols=java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[2])).stream().map(String::strip).filter(s->s.startsWith("NSE:")).distinct().toList();
+   var end=LocalDate.parse(args[3]);
+   if(!end.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))throw new IllegalArgumentException("Use a completed historical date");
+   var api=new FyersClient(System.getenv("FYERS_CLIENT_ID"),System.getenv("FYERS_ACCESS_TOKEN"));
+   int done=0,total=0;
+   for(var symbol:symbols){
+    var existing=cache.read(symbol);
+    var from=existing.isEmpty()?end.minusYears(5):existing.getLast().date().minusDays(7);
+    if(!from.isAfter(end))total+=HistorySync.sync(api,cache,symbol,from,end);
+    done++;
+    System.out.println(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of("completed",done,"symbols",symbols.size(),"candlesFetched",total,"symbol",symbol)));
+   }
+   return;
+  }
   if(args.length==3 && args[0].equals("--scan-cache")){
    var cache=new CandleCache(java.nio.file.Path.of(args[1]));
    var symbols=java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[2])).stream().map(String::strip).filter(s->s.startsWith("NSE:")).distinct().toList();
@@ -49,7 +66,7 @@ public final class Runner {
    System.out.println(json.writeValueAsString(Map.of("symbols",symbols.size(),"symbolsWithHistory",histories.values().stream().filter(v->v.size()>=55).count(),"generatedAt",java.time.Instant.now().toString(),"plans",plans)));
    return;
   }
-  System.err.println("Use --self-test or --scan-cache <database> <symbols-file>. Live service not configured.");
+  System.err.println("Use --self-test or --scan-cache <database> <symbols-file>. or --sync-cache <database> <symbols-file> <completed-date> using FYERS_CLIENT_ID and FYERS_ACCESS_TOKEN environment variables. Live service not configured.");
   System.exit(2);
  }
 }
