@@ -35,6 +35,20 @@ public final class Runner {
    }finally{java.nio.file.Files.deleteIfExists(db);java.nio.file.Files.deleteIfExists(temp);}
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
+  if(args.length==6 && args[0].equals("--serve")){
+   var report=java.nio.file.Path.of(args[3]);
+   var pairing=java.nio.file.Path.of(args[4]);
+   int interval=Integer.parseInt(args[5]);
+   if(interval<60)throw new IllegalArgumentException("Minimum scan interval is 60 seconds");
+   if(!java.nio.file.Files.isRegularFile(pairing))throw new IllegalStateException("Browser pairing file required");
+   var bridge=ScanBridge.run(report,pairing);
+   var worker=Thread.currentThread();
+   var hook=new Thread(()->{worker.interrupt();bridge.stop(0);});
+   Runtime.getRuntime().addShutdownHook(hook);
+   try{ScanService.run(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),report,interval);}
+   finally{bridge.stop(0);try{Runtime.getRuntime().removeShutdownHook(hook);}catch(IllegalStateException ignored){}}
+   return;
+  }
   if(args.length==5 && args[0].equals("--scan-service")){
    ScanService.run(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),java.nio.file.Path.of(args[3]),Integer.parseInt(args[4]));
    return;
