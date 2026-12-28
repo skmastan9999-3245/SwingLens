@@ -63,8 +63,15 @@ jobs:
             $setup=Get-FileHash java-runner/windows/Output/SwingLensJavaSetup.exe -Algorithm SHA256
             $worker=Get-FileHash java-runner/signed-release/java-v9-worker.jar -Algorithm SHA256
             @{version=$env:VERSION;commit=$env:GITHUB_SHA;installerUnsignedSha256=$setup.Hash.ToLowerInvariant();workerSha256=$worker.Hash.ToLowerInvariant()} | ConvertTo-Json -Compress | Set-Content -Encoding utf8 java-runner/release-candidate.json
-            Write-Host 'Installer still requires trusted Windows Authenticode signing by release owner.'
+            Write-Host 'Owner must verify the exact installer: trusted Authenticode (default) or explicit private-hash mode with this independently approved SHA-256.'
+            Write-Host ('Installer unsigned SHA-256: '+$setup.Hash.ToLowerInvariant())
           }
+      - name: Test exact bootstrap installer before candidate upload
+        if: inputs.version == '9.0.0'
+        shell: pwsh
+        run: |
+          ./java-runner/release-tools/Test-V9InstallerTrust.ps1
+          ./java-runner/windows/installer-e2e.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: v9-signed-worker-candidate

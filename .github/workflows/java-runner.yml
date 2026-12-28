@@ -38,6 +38,9 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" java-runner/windows/SwingLensJava.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify optional Authenticode policy and mandatory private installer hash
+        shell: pwsh
+        run: ./java-runner/release-tools/Test-V9InstallerTrust.ps1
       - name: Actual one-click install and uninstall (isolated VM)
         shell: pwsh
         run: ./java-runner/windows/installer-e2e.ps1
