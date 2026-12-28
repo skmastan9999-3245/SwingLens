@@ -76,14 +76,50 @@ export async function prices(db,uid,symbols,from,to,onProgress,signal){
   return {series:result,skipped}
 }
 
-export async function local(uid,action,fields={}){
-  const key=localStorage.getItem('runner:'+uid)
-  if(!key)throw Error('Use Open dashboard in Windows Runner settings first.')
-  const res=await fetch('http://127.0.0.1:48631/v1',{method:'POST',cache:'no-store',redirect:'error',
-    headers:{'Content-Type':'application/json','X-SwingLens':key},credentials:'omit',
-    body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(30000)})
-  if(res.status===403)throw Error('Pair this browser again from SwingLens Runner on this PC.')
+// V9 has its own loopback port. Older V9 installs are discovered on 48631
+// only after authenticated status identifies protocol 9. Legacy requests remain
+// possible for a deliberately paired V8 profile, never a V9 pairing.
+const runnerRoutes=new Map()
+const v9Only=new Set(['scan-report','live-report','history-symbol','backtest-start','backtest-status','backtest-trades','backtest-cancel'])
+async function runnerRequest(port,key,action,fields={},timeout=30000){
+  let res
+  try{
+    res=await fetch('http://127.0.0.1:'+port+'/v1',{method:'POST',cache:'no-store',redirect:'error',
+      headers:{'Content-Type':'application/json','X-SwingLens':key},credentials:'omit',
+      body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(timeout)})
+  }catch{throw Error('Local runner unreachable. Start V9 and allow local network access in your browser.')}
+  if(res.status===403)throw Error('Pair this browser again using SwingLens V9 - Pair dashboard.')
   if(res.status===409)throw Error(action==='check'?'Signed updates are not configured on this PC.':'This runner action is unavailable or busy.')
   if(!res.ok)throw Error('Local runner temporarily unavailable. Retry in a moment.')
   return res.json()
+}
+async function discoverRunner(uid,key,wantsV9){
+  let issue
+  for(const port of [48639,48631]){
+    try{
+      const status=await runnerRequest(port,key,'status',{},3500)
+      const java=status?.protocol===9&&/^9\.\d+\.\d+$/.test(status.version||'')
+      const legacy=port===48631&&/^8\./.test(status?.version||'')
+      if(!java&&!legacy)throw Error('Unrecognized local runner protocol.')
+      if(legacy&&wantsV9)throw Error('Only the old V8 runner responded. Install and pair Java V9.')
+      runnerRoutes.set(uid,{port,key,wantsV9,java})
+      return {...status,bridgePort:port}
+    }catch(e){issue=e.message}
+  }
+  runnerRoutes.delete(uid)
+  throw Error(issue||'Java V9 not connected.')
+}
+export async function local(uid,action,fields={}){
+  const key=localStorage.getItem('runner:'+uid)
+  if(!/^[a-f0-9]{64}$/.test(key||''))throw Error('Open SwingLens V9 - Pair dashboard from the Windows Start menu first.')
+  const wantsV9=localStorage.getItem('runnerProtocol:'+uid)==='9'
+  if(action==='status')return discoverRunner(uid,key,wantsV9)
+  let route=runnerRoutes.get(uid)
+  if(!route||route.key!==key||route.wantsV9!==wantsV9){
+    await discoverRunner(uid,key,wantsV9)
+    route=runnerRoutes.get(uid)
+  }
+  if(!route.java&&v9Only.has(action))throw Error('This feature requires Java V9. Install and pair V9 first.')
+  try{return await runnerRequest(route.port,key,action,fields)}
+  catch(e){runnerRoutes.delete(uid);throw e} // do not replay a side-effecting POST on another port
 }

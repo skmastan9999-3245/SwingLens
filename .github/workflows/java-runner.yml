@@ -1,10 +1,11 @@
 name: Java Runner V9 integration
 on:
   push:
-    branches: [java-runner-v9]
+    branches: [main, java-runner-v9, v9-pairing-repair]
     paths: ['java-runner/**', '.github/workflows/java-runner.yml']
   pull_request:
     paths: ['java-runner/**', '.github/workflows/java-runner.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -46,3 +47,8 @@ jobs:
           path: |
             java-runner/dist
             java-runner/windows/Output/SwingLensJavaSetup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwingLens-V9-Windows-installer-test-candidate
+          path: java-runner/windows/Output/SwingLensJavaSetup.exe
+          if-no-files-found: error

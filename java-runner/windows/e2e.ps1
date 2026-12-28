@@ -19,7 +19,7 @@ try{
  $proc=Start-Process -FilePath $java -ArgumentList $argsLine -PassThru -WindowStyle Hidden
  $token=(Get-Content (Join-Path $state 'browser.json') -Raw|ConvertFrom-Json).key
  $headers=@{Origin='https://swinglens-two.vercel.app';'X-SwingLens'=$token}
- function Call-Runner($action){Invoke-RestMethod -Uri 'http://127.0.0.1:48631/v1' -Method Post -ContentType 'application/json' -Headers $headers -Body (@{action=$action}|ConvertTo-Json -Compress) -TimeoutSec 3}
+ function Call-Runner($action){Invoke-RestMethod -Uri 'http://127.0.0.1:48639/v1' -Method Post -ContentType 'application/json' -Headers $headers -Body (@{action=$action}|ConvertTo-Json -Compress) -TimeoutSec 3}
  $ready=$null
  for($i=0;$i -lt 60;$i++){
   if($proc.HasExited){throw 'Supervisor exited before ready'}

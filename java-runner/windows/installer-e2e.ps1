@@ -6,6 +6,9 @@ $v7=Join-Path $env:USERPROFILE 'Lense'
 if((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $v7)){throw 'Fixture refuses to overwrite an existing profile'}
 $setup=(Resolve-Path 'java-runner/windows/Output/SwingLensJavaSetup.exe').Path
 $modulePath=$env:PSModulePath
+# Simulate the legacy V8 port remaining occupied during a V9 installation.
+$legacyListener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,48631)
+$legacyListener.Start()
 try{
  New-Item -ItemType Directory -Force -Path $v7|Out-Null
  [IO.File]::WriteAllText((Join-Path $v7 'nse_symbols.txt'),"NSE:TEST-EQ")
@@ -15,7 +18,7 @@ try{
  if($proc.ExitCode -ne 0){throw "Installer exit $($proc.ExitCode)"}
  $state=Join-Path $root 'StateV9'
  $pair=(Get-Content -LiteralPath (Join-Path $state 'browser.json') -Raw|ConvertFrom-Json).key
- $health=Invoke-RestMethod -Uri 'http://127.0.0.1:48631/v1' -Method Post -ContentType 'application/json' -Headers @{Origin='https://swinglens-two.vercel.app';'X-SwingLens'=$pair} -Body '{"action":"status"}' -TimeoutSec 5
+ $health=Invoke-RestMethod -Uri 'http://127.0.0.1:48639/v1' -Method Post -ContentType 'application/json' -Headers @{Origin='https://swinglens-two.vercel.app';'X-SwingLens'=$pair} -Body '{"action":"status"}' -TimeoutSec 5
  if($health.protocol -ne 9 -or $health.version -ne '9.0.0'){throw 'Installed worker not running'}
  $env:PSModulePath=$modulePath
  if(!(Get-ScheduledTask -TaskName 'SwingLens Java V9' -ErrorAction SilentlyContinue)){throw 'Startup task missing'}
@@ -28,6 +31,7 @@ try{
  if(!(Test-Path -LiteralPath (Join-Path $state 'fyers_history.sqlite3'))){throw 'Cache lost after uninstall'}
  Write-Host 'One-click Windows installer, scheduled startup, authenticated health, uninstall and retained cache passed'
 }finally{
+ $legacyListener.Stop()
  $env:PSModulePath=$modulePath
  if(Test-Path -LiteralPath $root){
   foreach($name in @('java-supervisor.log','java-worker-startup.log')){

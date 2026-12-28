@@ -18,13 +18,17 @@ final class IntegrationFixtures {
    legacy.write("NSE:TEST-EQ",bars);
    Files.writeString(v7.resolve("nse_symbols.txt"),"NSE:TEST-EQ\n");
    var oldBudget=new RequestBudget(v7.resolve("v82_budget.sqlite3"));oldBudget.reserve(true);oldBudget.cooldown();
+   RunnerState.publish(v8.resolve("browser.json"),Map.of("key","a".repeat(64)));
    LegacyMigration.migrate(v7,v8,state);
+   String v9Key=RunnerState.JSON.readTree(state.resolve("browser.json").toFile()).path("key").asText();
+   check(v9Key.matches("[a-f0-9]{64}")&&!v9Key.equals("a".repeat(64)),"V9 must use an independent pairing key");
    var cache=new CandleCache(state.resolve("fyers_history.sqlite3"));check(cache.read("NSE:TEST-EQ").equals(bars),"Legacy history migration");
    boolean limited=false;try{new RequestBudget(state.resolve("v82_budget.sqlite3")).reserve(true);}catch(FyersClient.Throttled e){limited=true;}
    check(limited,"Legacy cooldown not preserved");
    legacy.write("NSE:ADDED-EQ",bars);
    LegacyMigration.migrate(v7,v8,state);
    check(cache.read("NSE:ADDED-EQ").isEmpty(),"Migration overwrote existing data");
+   check(RunnerState.JSON.readTree(state.resolve("browser.json").toFile()).path("key").asText().equals(v9Key),"Existing V9 pairing lost");
    var runner=new RunnerState(state.resolve("scan-report.json"),cache);
    RunnerState.publish(runner.report,Map.of("state","ready","plans",List.of()));
    runner.research=new ResearchJobs(cache,state.resolve("nse_symbols.txt"));

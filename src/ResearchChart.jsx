@@ -1,16 +1,16 @@
 import React,{useEffect,useMemo,useState} from 'react'
 import {fmt} from './screenerModel.js'
 
-const colors={up:'#087f73',down:'#c75162',e20:'#366bcc',e50:'#92714c',vwap:'#8b79bd',entry:'#2864bc',stop:'#c75162',target:'#087f73'}
+const colors={up:'#087f73',down:'#c75162',e20:'#366bcc',e50:'#92714c',vwap:'#d19c2b',entry:'#2864bc',stop:'#c75162',target:'#087f73'}
 const shortVolume=n=>Number.isFinite(n)?Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:1}).format(n):'—'
 const W=900,H=420,X0=14,X1=794,TOP=20,BOTTOM=268,VTOP=302,VBOTTOM=382
 
-export default function ResearchChart({bars,days,plan,symbol,zones}){
+export default function ResearchChart({bars,days,plan,symbol,zones,breakout,provisional}){
   const b=useMemo(()=>bars.slice(-days),[bars,days])
   const [hover,setHover]=useState(null)
   const [layers,L]=useState({e20:true,e50:false,vwap:true,plan:true,zones:false})
   useEffect(()=>{setHover(null)},[symbol,days,bars])
-  const levels=plan&&layers.plan?[['Entry',plan.entry,colors.entry],['Stop',plan.stop,colors.stop],['Target',plan.target,colors.target]]:[]
+  const levels=[...(plan&&layers.plan?[['Entry',plan.entry,colors.entry],['SL',plan.stop,colors.stop],['Target',plan.target,colors.target]]:[]),...(breakout&&Number.isFinite(breakout.value)?[[breakout.label,breakout.value,'#8b79bd']]:[])]
   const activeLayers=['e20','e50','vwap'].filter(k=>layers[k])
   const zoneRows=[...(Array.isArray(zones?.demand)?zones.demand:[]),...(Array.isArray(zones?.supply)?zones.supply:[])].filter(z=>z?.active&&['demand','supply'].includes(z.side?.toLowerCase())&&Number.isFinite(z.low)&&Number.isFinite(z.high)&&0<z.low&&z.low<z.high)
   const plottedZones=layers.zones?zoneRows:[]
@@ -50,7 +50,7 @@ export default function ResearchChart({bars,days,plan,symbol,zones}){
       {series.map(([id,label])=><button key={id} type="button" aria-pressed={layers[id]} className={layers[id]?'chart-layer active':'chart-layer'} disabled={(id==='plan'&&!plan)||(id==='zones'&&!zoneRows.length)} onClick={()=>L(p=>({...p,[id]:!p[id]}))}>
         <span style={{background:colors[id]||'#64748b'}}/>{label}
       </button>)}
-      <small>Daily candles</small>
+      <small>{provisional?'Last candle provisional':'Daily candles'}</small>
     </div>
     <div className="research-ohlc" aria-live="polite">
       <strong>{current.date}</strong>

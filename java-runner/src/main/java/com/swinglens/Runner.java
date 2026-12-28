@@ -76,7 +76,7 @@ public final class Runner {
     new com.fasterxml.jackson.databind.ObjectMapper().writeValue(temp.toFile(),Map.of("key",key));
     java.nio.file.Files.move(temp,file,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
    }finally{java.nio.file.Files.deleteIfExists(temp);}
-   java.awt.Desktop.getDesktop().browse(java.net.URI.create("https://swinglens-two.vercel.app/#runner="+key));
+   java.awt.Desktop.getDesktop().browse(java.net.URI.create("https://swinglens-two.vercel.app/#runner9="+key));
    return;
   }
   if(args.length==6 && args[0].equals("--serve")){
@@ -90,7 +90,7 @@ public final class Runner {
    state.research=new ResearchJobs(cache,java.nio.file.Path.of(args[2]));
    ScanBridge bridge=null;
    for(int attempt=0;attempt<15;attempt++){
-    try{bridge=ScanBridge.run(state,pairing,48631);break;}
+    try{bridge=ScanBridge.run(state,pairing,48639);break;}
     catch(java.net.BindException e){if(attempt==14)throw e;Thread.sleep(1000);}
    }
    final var liveBridge=java.util.Objects.requireNonNull(bridge);

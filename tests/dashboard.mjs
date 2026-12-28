@@ -13,7 +13,7 @@ const errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const uid='11111111-1111-1111-1111-111111111111'
 const user={id:uid,email:'test@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{}}
-let histories=0,checks=0,runnerChecks=0,runnerPaused=false,javaJob=false
+let histories=0,checks=0,runnerChecks=0,runnerPaused=false,javaJob=false,v9Available=false
 const symbols=new Set()
 const last='2026-12-25'
 function candles(from,to){
@@ -41,11 +41,19 @@ try{
       return json([])
     }
     if(url.hostname!=='127.0.0.1')return route.abort()
-    if(url.port==='48631'){
+    if(['48631','48639'].includes(url.port)){
       if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, X-SwingLens','Access-Control-Allow-Methods':'POST','Access-Control-Allow-Private-Network':'true'}})
-      assert.equal(req.headers()['x-swinglens'],'a'.repeat(64))
       const action=req.postDataJSON().action
+      if(url.port==='48639'&&!v9Available)return route.abort()
+      if(url.port==='48631'){
+        if(req.headers()['x-swinglens']!=='a'.repeat(64))return route.fulfill({status:403,headers:{'Access-Control-Allow-Origin':'*'}})
+        assert.equal(action,'status','V9 action must never be routed to V8')
+        return json({version:'8.3.6',paused:true})
+      }
+      assert.equal(req.headers()['x-swinglens'],'b'.repeat(64))
       if(action==='pause'||action==='resume'){runnerPaused=action==='pause';return json({ok:true})}
+      if(action==='live-report')return json({state:'ready',provisional:true,generatedAt:new Date().toISOString(),symbols:3,symbolsWithHistory:1,timestampVerified:1,plans:[{symbol:'NSE:TEST-EQ',strategy:'Momentum breakout',trigger:103,stop:98,target:113}],quotes:[{symbol:'NSE:TEST-EQ',price:104,changePct:4,volume:1200,quoteAt:new Date().toISOString(),receivedAt:new Date().toISOString(),verified:true,session:'2026-12-28',open:101,high:105,low:100,high1:100,high5:101,high20:102,relativeVolume:2,rangePercent:80}]})
+      if(action==='history-symbol')return json({symbol:req.postDataJSON().symbol,candles:candles('2026-11-01','2026-12-25')})
       if(action==='scan-report')return json({state:'ready',generatedAt:new Date().toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
       if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:new Date().toISOString(),lastVerified:new Date().toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
       if(action==='backtest-start'){javaJob=true;return json({id:'fixture-job',state:'loading'})}
@@ -102,11 +110,15 @@ try{
   await button('Use tested strategy').waitFor()
   assert.equal(histories,count)
   await button('Runner Management').click()
-  const download=page.getByRole('link',{name:'Download Windows installer ↓'})
+  const download=page.getByRole('link',{name:'Get V9 installer (test candidate) ↓'})
   await download.waitFor()
-  assert.equal(await download.getAttribute('href'),'https://github.com/skmastan9999-3245/SwingLens/releases/latest/download/SwingLensSetup.exe')
+  assert.equal(await download.getAttribute('href'),'https://github.com/skmastan9999-3245/SwingLens/actions/workflows/java-runner.yml')
   await page.goto('http://127.0.0.1:4182/#runner='+'a'.repeat(64))
-  await page.getByText('PAIRED HERE',{exact:false}).waitFor()
+  await page.getByText('V8 connected — Java V9 not connected',{exact:true}).waitFor()
+  assert.equal(await button('Pause scanner').count(),0)
+  v9Available=true
+  await page.goto('http://127.0.0.1:4182/#runner9='+'b'.repeat(64))
+  await page.getByText('PAIRED HERE · JAVA V9',{exact:false}).waitFor()
   assert.ok(await page.getByText('9.0.0',{exact:true}).count())
   await button('Pause scanner').click()
   await button('Resume scanner').waitFor()
@@ -118,6 +130,12 @@ try{
   assert.equal(runnerPaused,false)
   assert.ok(runnerChecks>=3)
   assert.equal(await button('Check for updates').isDisabled(),true)
+  await page.getByRole('navigation').getByRole('button',{name:/Breakouts/}).click()
+  await page.getByRole('button',{name:'TEST',exact:true}).waitFor()
+  await page.getByRole('button',{name:'5D high',exact:true}).click()
+  await page.getByRole('button',{name:'Alarm off · 5D',exact:true}).click()
+  await page.getByText('1 new 5D breakout · TEST',{exact:true}).waitFor()
+  await page.getByRole('img',{name:/Daily candlestick chart/}).waitFor()
   await page.getByRole('navigation').getByRole('button',{name:/Backtest/}).click()
   await page.getByText('Java portfolio research',{exact:true}).waitFor()
   await button('Run Java portfolio').click()

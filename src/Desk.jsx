@@ -86,66 +86,74 @@ export function BrokerPanel({db,state,fresh,engine}){
   </div>
 }
 export function useRunnerStatus(uid){
-  const [pc,set]=useState(),[retry,refresh]=useState(0)
+  const [pc,set]=useState(),[retry,refresh]=useState(0),[issue,setIssue]=useState('')
   const paired=!!uid&&!!localStorage.getItem('runner:'+uid)
   useEffect(()=>{
-    if(!paired){set(undefined);return}
+    if(!paired){set(undefined);setIssue('');return}
     let live=true,timer
     async function read(){
-      try{const result=await local(uid,'status');if(live)set(result)}
-      catch{if(live)set(null)}
+      try{const result=await local(uid,'status');if(live){set(result);setIssue('')}}
+      catch(e){if(live){set(null);setIssue(e.message)}}
       finally{if(live)timer=setTimeout(read,15000)}
     }
     read()
     return ()=>{live=false;clearTimeout(timer)}
   },[paired,uid,retry])
-  return {pc,paired,refresh:()=>refresh(x=>x+1)}
+  return {pc,paired,issue,refresh:()=>refresh(x=>x+1)}
 }
 export function RunnerPanel({uid,engine,fresh,stamp,runner}){
-  const {pc,paired,refresh}=runner
+  const {pc,paired,issue,refresh}=runner
   const [msg,say]=useState('')
   const java=pc?.protocol===9
-
+  const legacy=pc&&!java
   async function send(action){
     try{await local(uid,action);say('Request received on this PC.');refresh()}
     catch(e){say(e.message)}
   }
+  function forget(){
+    localStorage.removeItem('runner:'+uid);localStorage.removeItem('runnerProtocol:'+uid)
+    say('Browser pairing removed. Open SwingLens V9 - Pair dashboard from Windows Start.');refresh()
+  }
   return <div className="two">
     <div className="box">
-      <small>WINDOWS · {pc?'PAIRED HERE':fresh?'CLOUD HEARTBEAT':'OFFLINE OR STALE'}</small><h2>Managed runner</h2>
+      <small>WINDOWS · {java?'PAIRED HERE · JAVA V9':legacy?'LEGACY V8 DETECTED':paired?'PAIRING SAVED · OFFLINE':'NOT PAIRED'}</small>
+      <h2>Java V9 Runner</h2>
+      <p className={java?'good':'offline'}>{java?'Connected to this PC':legacy?'V8 connected — Java V9 not connected':'Java V9 not connected'}</p>
       <div className="facts">
-        <Pair name="Version" value={pc?.version||engine?.engine_version}/>
-        <Pair name="Scanner" value={pc?.paused?'Paused':java?pc.scanner:fresh?engine?.scanner_running?'Scanning':'Idle':'Unknown'}/>
-        <Pair name="Last scan coverage" value={java?fmt(pc.covered,0)+' / '+fmt(pc.total,0):engine?fmt(engine.scanned_symbols,0)+' / '+fmt(engine.total_symbols,0):null}/>
-        <Pair name="Cached symbols" value={pc?.symbols}/>
-        <Pair name="Candles" value={pc?fmt(pc.candles,0):null}/>
-        <Pair name="History retries" value={pc?.retry}/>{java&&<><Pair name="PC FYERS" value={pc.broker}/><Pair name="Quote scan" value={pc.live}/><Pair name="Last broker verification" value={stamp(pc.lastVerified)}/></>}
+        <Pair name="Version" value={java?pc.version:null}/>
+        <Pair name="Scanner" value={java?(pc.paused?'Paused':pc.scanner):'Not connected'}/>
+        <Pair name="Last scan coverage" value={java?fmt(pc.covered,0)+' / '+fmt(pc.total,0):null}/>
+        <Pair name="Cached symbols" value={java?pc.symbols:null}/>
+        <Pair name="Candles" value={java?fmt(pc.candles,0):null}/>
+        <Pair name="History retries" value={java?pc.retry:null}/>
+        {java&&<><Pair name="PC FYERS" value={pc.broker}/><Pair name="Quote scan" value={pc.live}/><Pair name="Last broker verification" value={stamp(pc.lastVerified)}/><Pair name="Local bridge" value={'127.0.0.1:'+pc.bridgePort}/></>}
       </div>
-      <p>Last heartbeat · {stamp(java?pc.heartbeat:engine?.last_heartbeat)} IST</p>
-      {!java&&engine?.error_message&&<p role="alert">{engine.error_message}</p>}
-      {pc&&<><p>{pc.message}</p><p>{pc.worker}</p><div className="bar">
+      {java?<><p>Last heartbeat · {stamp(pc.heartbeat)} IST</p><p>{pc.message}</p><p>{pc.worker}</p><div className="bar">
         <button className="outline" onClick={()=>send(pc.paused?'resume':'pause')}>{pc.paused?'Resume':'Pause'} scanner</button>
-        <button className="outline" disabled={java&&!pc.updatesEnabled} onClick={()=>send('check')}>Check for updates</button>
-      </div></>}
-      {paired&&pc===null&&<p>This browser can’t reach the PC. Open the paired dashboard on the runner PC and allow local network access.</p>}
+        <button className="outline" disabled={!pc.updatesEnabled} onClick={()=>send('check')}>Check for updates</button>
+      </div></>:<>
+        {(legacy||engine?.engine_version)&&<p>Legacy V8 version: {pc?.version||engine?.engine_version}. Its cloud heartbeat is historical and does not indicate a V9 connection.</p>}
+        <p role="status">{issue||'Install Java V9, then use its Windows Start menu pairing shortcut.'}</p>
+      </>}
+      <div className="bar"><button className="outline" onClick={refresh}>Check V9 connection</button>{paired&&<button className="outline" onClick={forget}>Reset browser pairing</button>}</div>
       {msg&&<p role="status">{msg}</p>}
     </div>
     <div className="box soft">
-      <small>WINDOWS X64 · PRIVATE RELEASES</small>
-      <h3>{pc?'Automatic worker updates':'Install the runner once'}</h3>
-      <p>{java?(pc.updatesEnabled?'V9 checks its signed private release channel at startup and every five minutes.':'V9 update trust key is not configured. This is an unsigned candidate; automatic updates are disabled.'):pc?'This PC checks for signed worker updates at startup and every six hours. Use Check for updates at any time.':'Install on the Windows PC that holds your existing V7 FYERS data and V8.2 cloud credential. Sign in to GitHub in this browser to access the private release.'}</p>
+      <small>WINDOWS X64 · JAVA 21</small>
+      <h3>{java?'V9 automatic worker updates':'Install and pair Java V9'}</h3>
+      <p>{java?(pc.updatesEnabled?'V9 checks its signed private release channel at startup and every five minutes.':'This candidate has no production update trust key. Signed automatic updates are disabled until the trusted bootstrap is released.'):'The verified worker ZIP is only a JAR. Do not install SwingLensSetup.exe (V8). V9 needs SwingLensJavaSetup.exe, which includes Java, Windows startup, cache migration and pairing.'}</p>
       <div className="bar">
-        {!java&&<a className="action" href={repo+'/releases/latest/download/SwingLensSetup.exe'} target="_blank" rel="noreferrer">Download Windows installer ↓</a>}
-        <a className="outline" href={repo+'/releases/latest'} target="_blank" rel="noreferrer">{java?'Repository releases (V8 and V9) ↗':'Version & SHA-256 ↗'}</a>
+        <a className="action" href={repo+'/actions/workflows/java-runner.yml'} target="_blank" rel="noreferrer">Get V9 installer (test candidate) ↓</a>
+        <a className="outline" href={repo+'/releases'} target="_blank" rel="noreferrer">Signed release channel ↗</a>
       </div>
-      {java?<p>V9 runs on this PC. Use the Windows Start menu shortcuts for pairing, FYERS credentials and private release access. Existing V8 releases are not V9 updates.</p>:<details open={!pc}>
+      <details open={!java}>
         <summary>Pair this Windows PC</summary>
-        <p>1. Stop the old scanner. Install SwingLensSetup.exe and open SwingLens Runner from Start. Keep your existing data folder.</p>
-        <p>2. Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained GitHub token ↗</a> for the SwingLens repository only. Give it read-only access to Contents. Paste it into the Windows settings window and choose <b>Save, start and check</b>.</p>
-        <p>3. Choose <b>Open dashboard and pair this browser</b>. Allow local network access when prompted. Signing out clears this browser’s pairing.</p>
-        <p>4. Go to <b>Backtest → Paired PC · all cached stocks</b> to use the local history. The PC scanner needs its own valid FYERS login. Browser backtests work separately.</p>
-        <a href={repo+'/blob/main/installer/README.md'} target="_blank" rel="noreferrer">Installation and recovery guide ↗</a>
-      </details>}
+        <p>1. Sign in to GitHub, open the latest successful Java Runner V9 integration run, download the installer artifact and extract <b>SwingLensJavaSetup.exe</b>. CI candidates are unsigned; they are not a signed production release.</p>
+        <p>2. Install once on your Windows PC. Existing V7/V8 cache is retained. Use Start → <b>SwingLens V9 - Pair dashboard</b> to start the worker and open this site; allow browser local network access if prompted.</p>
+        <p>3. If the old V8 still appears, reset browser pairing above and open the V9 shortcut again. The V9 bridge uses 127.0.0.1:48639; older V9 builds may still use 48631.</p>
+        <p>4. Use <b>SwingLens V9 - FYERS credentials</b> for PC market data. Web FYERS authorization is separate. Signed auto-updates also require a trusted release and read-only release access.</p>
+        <a href={repo+'/blob/main/java-runner/README.md'} target="_blank" rel="noreferrer">Java V9 installation and recovery guide ↗</a>
+      </details>
     </div>
   </div>
 }

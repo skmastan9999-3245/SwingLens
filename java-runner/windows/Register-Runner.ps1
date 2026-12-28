@@ -16,7 +16,7 @@ $State=[IO.Path]::GetFullPath($State)
 $pair=Join-Path $State 'browser.json'
 $report=Join-Path $State 'scan-report.json'
 if(!(Test-Path -LiteralPath $pair -PathType Leaf)){throw 'Pair browser before registering startup.'}
-if(Get-NetTCPConnection -LocalPort 48631 -State Listen -ErrorAction SilentlyContinue){throw 'Stop existing SwingLens runner before migration.'}
+if(Get-NetTCPConnection -LocalPort 48639 -State Listen -ErrorAction SilentlyContinue){throw 'V9 port 48639 already in use.'}
 function Q([string]$s){if($s.Contains('"') -or $s.EndsWith('\')){throw 'Unsupported path'};return '"'+$s+'"'}
 $argsLine="-jar $(Q $Jar) --serve $(Q $Database) $(Q $Symbols) $(Q $report) $(Q $pair) $Interval"
 $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name

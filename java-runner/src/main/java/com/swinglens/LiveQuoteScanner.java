@@ -7,7 +7,10 @@ import java.util.*;
 /** Bounded read-only quotes. Intraday research is separate from completed daily history. */
 final class LiveQuoteScanner {
  static final ZoneId IST=ZoneId.of("Asia/Kolkata");
- record Quote(String symbol,double price,Double changePct,Long volume,String receivedAt,String quoteAt){}
+ record Quote(String symbol,double price,Double changePct,Long volume,String receivedAt,String quoteAt,
+              boolean verified,String session,Double open,Double high,Double low,Double high1,Double high5,Double high20,Double relativeVolume,Double rangePercent){}
+ static Double finite(double v){return Double.isFinite(v)&&v>0?v:null;}
+ static Double priorHigh(List<BreakoutScanner.Candle> bars,int n){return bars.size()<n?null:bars.subList(bars.size()-n,bars.size()).stream().mapToDouble(BreakoutScanner.Candle::high).max().orElseThrow();}
  static boolean marketWindow(Instant at){
   var now=at.atZone(IST);return now.getDayOfWeek().getValue()<=5&&!now.toLocalTime().isBefore(LocalTime.of(9,15))&&now.toLocalTime().isBefore(LocalTime.of(15,30));
  }
@@ -40,19 +43,32 @@ final class LiveQuoteScanner {
     long volume=value.path("volume").asLong(value.path("vol_traded_today").asLong(-1));
     Instant time=providerTime(value);
     boolean isFresh=fresh(received,time);
-    quotes.add(new Quote(symbol,price,Double.isFinite(change)?change:null,volume<0?null:volume,received.toString(),time==null?"":time.toString()));
-    if(!isFresh)continue;
-    verified++;
-    double prior=value.path("prev_close_price").asDouble(Double.NaN);
-    if(!Double.isFinite(prior)||prior<=0||volume<0)continue;
-    try{
-     var date=received.atZone(IST).toLocalDate();
-     var old=state.cache.read(symbol).stream().filter(b->b.date().isBefore(date)).toList();
-     if(old.size()<55||old.getLast().date().isBefore(date.minusDays(7))||Math.abs(old.getLast().close()/prior-1)>.02)continue;
-     var bars=new ArrayList<>(old);
-     bars.add(new BreakoutScanner.Candle(date,value.path("open_price").asDouble(Double.NaN),value.path("high_price").asDouble(Double.NaN),value.path("low_price").asDouble(Double.NaN),price,volume));
-     covered++;plans.addAll(StrategySignals.evaluate(symbol,bars,benchmark));
-    }catch(IllegalArgumentException ignored){}
+    var date=received.atZone(IST).toLocalDate();
+    Double open=finite(value.path("open_price").asDouble(Double.NaN)),high=finite(value.path("high_price").asDouble(Double.NaN)),low=finite(value.path("low_price").asDouble(Double.NaN));
+    Double h1=null,h5=null,h20=null,rv=null,range=null;
+    if(isFresh){
+     verified++;
+     double prior=value.path("prev_close_price").asDouble(Double.NaN);
+     try{
+      var old=state.cache.read(symbol).stream().filter(b->b.date().isBefore(date)).toList();
+      boolean comparable=!old.isEmpty()&&!old.getLast().date().isBefore(date.minusDays(7))&&Double.isFinite(prior)&&prior>0&&Math.abs(old.getLast().close()/prior-1)<=.02;
+      if(comparable){
+       h1=priorHigh(old,1);h5=priorHigh(old,5);h20=priorHigh(old,20);
+       if(old.size()>=20&&volume>=0){
+        double avg=old.subList(old.size()-20,old.size()).stream().mapToLong(BreakoutScanner.Candle::volume).average().orElse(0);
+        if(avg>0)rv=volume/avg;
+       }
+       if(high!=null&&low!=null&&high>low&&price>=low&&price<=high)range=100*(price-low)/(high-low);
+       if(old.size()>=55&&volume>=0&&open!=null&&high!=null&&low!=null){
+        var bars=new ArrayList<>(old);
+        bars.add(new BreakoutScanner.Candle(date,open,high,low,price,volume));
+        covered++;plans.addAll(StrategySignals.evaluate(symbol,bars,benchmark));
+       }
+      }
+     }catch(IllegalArgumentException ignored){}
+    }
+    quotes.add(new Quote(symbol,price,Double.isFinite(change)?change:null,volume<0?null:volume,received.toString(),time==null?"":time.toString(),
+     isFresh,date.toString(),open,high,low,h1,h5,h20,rv,range));
    }
    state.live="quote batches "+Math.min(offset+50,selected.size())+"/"+selected.size();
   }

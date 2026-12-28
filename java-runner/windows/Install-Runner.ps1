@@ -23,10 +23,10 @@ try {
   $task=Get-ScheduledTask -TaskName 'SwingLens Java V9' -ErrorAction SilentlyContinue
   if($task){& (Join-Path $PSScriptRoot 'Stop-Runner.ps1') -State $State}
   for($i=0;$i -lt 60;$i++){
-   if(!(Get-NetTCPConnection -LocalPort 48631 -State Listen -ErrorAction SilentlyContinue)){break}
+   if(!(Get-NetTCPConnection -LocalPort 48639 -State Listen -ErrorAction SilentlyContinue)){break}
    Start-Sleep -Seconds 1
   }
-  if(Get-NetTCPConnection -LocalPort 48631 -State Listen -ErrorAction SilentlyContinue){throw 'Port 48631 still in use. Close the previous runner and retry.'}
+  if(Get-NetTCPConnection -LocalPort 48639 -State Listen -ErrorAction SilentlyContinue){throw 'V9 port 48639 is already in use. Stop the existing V9 task and retry.'}
  }
  & $java -jar $jar --migrate $V7 $oldState $State
  if($LASTEXITCODE -ne 0){throw 'Cache migration failed; existing data was retained'}
@@ -51,7 +51,7 @@ try {
  $ready=$false
  for($i=0;$i -lt 60;$i++){
   try{
-   $health=Invoke-RestMethod -Uri 'http://127.0.0.1:48631/v1' -Method Post -ContentType 'application/json' -Headers $headers -Body '{"action":"status"}' -TimeoutSec 2
+   $health=Invoke-RestMethod -Uri 'http://127.0.0.1:48639/v1' -Method Post -ContentType 'application/json' -Headers $headers -Body '{"action":"status"}' -TimeoutSec 2
    if($health.protocol -eq 9 -and (Test-Path -LiteralPath (Join-Path $State 'worker-confirmed.json'))){$ready=$true;break}
   }catch{}
   Start-Sleep -Seconds 1

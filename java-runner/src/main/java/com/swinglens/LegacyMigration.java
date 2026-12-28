@@ -52,10 +52,6 @@ final class LegacyMigration {
   new CandleCache(state.resolve("fyers_history.sqlite3")).initialize();
   if(ScanService.symbols(symbols).isEmpty())throw new IllegalStateException("Empty symbol universe");
   Path pair=state.resolve("browser.json");
-  if(!Files.exists(pair)&&Files.isRegularFile(v8.resolve("browser.json"))){
-   String key=RunnerState.JSON.readTree(v8.resolve("browser.json").toFile()).path("key").asText();
-   if(key.matches("[a-f0-9]{64}"))RunnerState.publish(pair,Map.of("key",key));
-  }
   if(!Files.exists(pair)){
    byte[] key=new byte[32];new java.security.SecureRandom().nextBytes(key);
    RunnerState.publish(pair,Map.of("key",HexFormat.of().formatHex(key)));
