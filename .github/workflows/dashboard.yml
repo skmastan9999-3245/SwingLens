@@ -1,7 +1,7 @@
 name: Dashboard regression
 on:
   push:
-    branches: [main]
+    branches: [main, java-runner-v9]
     paths: ['src/**', 'api/**', 'tests/*.js', 'tests/*.mjs', 'package.json', 'vite.config.js', '.github/workflows/dashboard.yml']
   pull_request:
   workflow_dispatch:

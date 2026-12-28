@@ -23,3 +23,5 @@ Do not use the fixture signing key in production. Production V9 signing identity
 `mvn -B -f java-runner/pom.xml verify`, then `java -jar java-runner/target/runner-9.0.0-SNAPSHOT.jar --self-test`.
 Windows CI also packages a self-contained runtime, tests its DPAPI fixture, signed artifact tamper rejection, migration, bridge authorization/history/control, invalid signed worker rollback and post-crash restart, and compiles the installer.
 Actual install on the user's Windows PC, existing vault format/live FYERS authorization, signed remote update and production web origin must still be confirmed before production rollout.
+
+The manual `V9 signed release preparation` workflow is deliberately restricted to main and the protected `swinglens-v9-release` environment. Configure the new V9 key as `SWINGLENS_V9_SIGNING_PKCS8_B64` (secret, Ed25519 PKCS#8 DER) and its matching `SWINGLENS_V9_PUBLIC_X509_B64` (variable, X.509 DER). It builds, tests and signs the worker, then uploads candidate assets; it never creates a GitHub release or deploys to Vercel. Windows Authenticode signing, release review, and publication remain release-stage actions.

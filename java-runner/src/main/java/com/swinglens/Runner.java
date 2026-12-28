@@ -53,6 +53,7 @@ public final class Runner {
    IntegrationFixtures.run();
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
+  if(args.length==5 && args[0].equals("--sign-release")){ReleaseSigner.sign(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),args[3],java.nio.file.Path.of(args[4]));return;}
   if(args.length==2 && args[0].equals("--fixture-bad-update")){IntegrationFixtures.prepareBadUpdate(java.nio.file.Path.of(args[1]));return;}
   if(args.length==4 && args[0].equals("--supervise")){
    new Supervisor(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),java.nio.file.Path.of(args[3])).run();return;

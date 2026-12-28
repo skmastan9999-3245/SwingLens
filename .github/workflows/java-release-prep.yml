@@ -1,0 +1,67 @@
+name: V9 signed release preparation
+# Manual, protected production environment only; produces release candidate assets, never publishes.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'V9 release version (9.x.y)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    environment: swinglens-v9-release
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: java-runner/pom.xml
+      - name: Build and verify worker
+        shell: pwsh
+        run: |
+          mvn -B -f java-runner/pom.xml verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -jar java-runner/target/runner-9.0.0-SNAPSHOT.jar --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test packaged Windows runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force java-runner/package-input
+          Copy-Item java-runner/target/runner-9.0.0-SNAPSHOT.jar java-runner/package-input/
+          jpackage --type app-image --name SwingLensV9 --input java-runner/package-input --main-jar runner-9.0.0-SNAPSHOT.jar --dest java-runner/dist --add-modules java.desktop,java.sql,jdk.httpserver,java.net.http,java.naming,java.management,jdk.crypto.ec --jlink-options "--strip-debug --no-man-pages --no-header-files"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./java-runner/windows/e2e.ps1
+      - name: Sign V9 release candidate
+        env:
+          VERSION: ${{ inputs.version }}
+          SWINGLENS_V9_SIGNING_PKCS8_B64: ${{ secrets.SWINGLENS_V9_SIGNING_PKCS8_B64 }}
+          V9_PUB: ${{ vars.SWINGLENS_V9_PUBLIC_X509_B64 }}
+        shell: pwsh
+        run: |
+          if ($env:VERSION -notmatch '^9\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$') { throw 'Invalid version' }
+          if (!$env:V9_PUB -or !$env:SWINGLENS_V9_SIGNING_PKCS8_B64) { throw 'Provision V9 release identity in the protected environment' }
+          [IO.File]::WriteAllBytes((Join-Path (Get-Location) 'java-runner/release-v9.pub'),[Convert]::FromBase64String($env:V9_PUB))
+          java -jar java-runner/target/runner-9.0.0-SNAPSHOT.jar --sign-release java-runner/target/runner-9.0.0-SNAPSHOT.jar java-runner/signed-release $env:VERSION java-runner/release-v9.pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # First installer is the 9.0.0 bootstrap; higher versions are worker updates only.
+          if ($env:VERSION -eq '9.0.0') {
+            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" java-runner/windows/SwingLensJava.iss
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Get-FileHash java-runner/windows/Output/SwingLensJavaSetup.exe -Algorithm SHA256
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v9-signed-worker-candidate
+          path: |
+            java-runner/signed-release
+            java-runner/release-v9.pub
+            java-runner/windows/Output/SwingLensJavaSetup.exe
