@@ -18,7 +18,7 @@ export default function LiveScanButton({uid,runner,onRefresh,report}){
   }catch(e){E(e.message)}finally{B(false)}
  }
  return <div className="bar wrap">
-  <button className="primary" disabled={!java||busy||pc.paused||capable&&pc.broker!=='connected'||!!request&&!completed} onClick={scan}>{busy?'Requesting…':request&&!completed?'Scan queued…':capable?'Scan live now':'Refresh live scan'}</button>
+  <button className="primary" disabled={!java||busy||!!pc?.paused||(capable&&pc?.broker!=='connected')||(!!request&&!completed)} onClick={scan}>{busy?'Requesting…':request&&!completed?'Scan queued…':capable?'Scan live now':'Refresh live scan'}</button>
   {request&&!completed&&<small role="status">Queued within FYERS rate limits{time(request.nextAllowedAt)?' · scheduled around '+time(request.nextAllowedAt)+' IST':''}. {report?.requestId>=request.requestId&&report.complete===false?report.processed+' / '+report.symbols+' processed.':''}</small>}
   {completed&&<small role="status">Requested scan complete.</small>}
   {!capable&&java&&<small title="Current Runner fetches automatically. Refresh reads the latest report.">Background scan active</small>}
