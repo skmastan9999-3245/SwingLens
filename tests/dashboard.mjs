@@ -15,7 +15,8 @@ const errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const uid='11111111-1111-1111-1111-111111111111'
 const user={id:uid,email:'test@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{}}
-let histories=0,checks=0,runnerChecks=0,runnerPaused=false,javaJob=false,v9Available=false
+let histories=0,checks=0,runnerChecks=0,runnerPaused=false,javaJob=false,v9Available=false,pcBroker='reauthorization required',loginId='fixture-login-1',sharedCount=0
+const handoffChallenge='f'.repeat(64),handoffKey='A'.repeat(392)
 const symbols=new Set()
 const last='2026-12-25'
 function candles(from,to){
@@ -69,10 +70,15 @@ try{
       }
       assert.equal(req.headers()['x-swinglens'],'b'.repeat(64))
       if(action==='pause'||action==='resume'){runnerPaused=action==='pause';return json({ok:true})}
+      if(action==='fyers-handoff-start')return json({version:1,challenge:handoffChallenge,publicKey:handoffKey,expiresAt:new Date(fixtureNow.getTime()+90000).toISOString()})
+      if(action==='fyers-handoff-accept'){
+        assert.deepEqual(req.postDataJSON().envelope,{version:1,challenge:handoffChallenge,encryptedKey:'cipherKey',iv:'cipherIv',ciphertext:'encryptedCredential'})
+        pcBroker='connected';sharedCount++;return json({saved:true})
+      }
       if(action==='live-report')return json({state:'ready',provisional:true,generatedAt:fixtureNow.toISOString(),symbols:12,symbolsWithHistory:10,timestampVerified:10,plans:[{symbol:'NSE:TEST-EQ',strategy:'Momentum breakout',trigger:288,stop:278,target:310}],quotes:quoteFixture})
       if(action==='history-symbol')return json({symbol:req.postDataJSON().symbol,candles:breakoutCandles('2026-10-01','2026-12-25')})
       if(action==='scan-report')return json({state:'ready',generatedAt:fixtureNow.toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
-      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:fixtureNow.toISOString(),lastVerified:fixtureNow.toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
+      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:pcBroker,fyersHandoff:1,heartbeat:fixtureNow.toISOString(),lastVerified:fixtureNow.toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
       if(action==='research-data-status'||action==='research-data-sync')return json({configured:true,provider:'Authorized fixture',state:'ready',loading:action==='research-data-sync',stale:false,retrievedAt:fixtureNow.toISOString(),nextManualSync:fixtureNow.toISOString(),filingCount:2,actionCount:1,symbols:['NSE:TEST-EQ']})
       if(action==='research-filings'){
         const {symbol,asOf}=req.postDataJSON()
@@ -87,7 +93,11 @@ try{
       const body=req.postDataJSON()
       if(body.action==='status'){
         checks++
-        return json({connected:true,verifiedAt:fixtureNow.toISOString()})
+        return json({connected:true,verifiedAt:fixtureNow.toISOString(),loginId})
+      }
+      if(body.action==='runner-handoff'){
+        assert.equal(body.challenge,handoffChallenge);assert.equal(body.publicKey,handoffKey)
+        return json({connected:true,envelope:{version:1,challenge:handoffChallenge,encryptedKey:'cipherKey',iv:'cipherIv',ciphertext:'encryptedCredential'}})
       }
       histories++
       symbols.add(body.symbol)
@@ -142,6 +152,17 @@ try{
   await page.goto('http://127.0.0.1:4182/#runner9='+'b'.repeat(64))
   await page.getByText('PAIRED HERE · JAVA V9',{exact:false}).waitFor()
   assert.ok(await page.getByText('9.0.0',{exact:true}).count())
+  await button('Enable shared FYERS login').click()
+  await page.getByText('Authorization saved securely on this PC. Waiting for runner verification.',{exact:true}).waitFor()
+  assert.equal(sharedCount,1)
+  assert.equal(pcBroker,'connected')
+  // Next daily login: consent persists for this pairing, automatically resends
+  // only the encrypted session if the PC needs reauthorization.
+  loginId='fixture-login-2';pcBroker='reauthorization required'
+  await page.reload()
+  await page.getByText('Authorization saved securely on this PC. Waiting for runner verification.',{exact:true}).waitFor()
+  assert.equal(sharedCount,2)
+  assert.equal(pcBroker,'connected')
   await button('Pause scanner').click()
   await button('Resume scanner').waitFor()
   assert.equal(runnerPaused,true)

@@ -1,8 +1,8 @@
 import {clean,closedDay,shift} from './research.js'
 
-export async function broker(db, action, fields={}){
+export async function broker(db, action, fields={},expectedUid){
   const {data}=await db.auth.getSession()
-  if(!data.session)throw Error('Sign in again.')
+  if(!data.session||(expectedUid&&data.session.user?.id!==expectedUid))throw Error('Sign in to the paired SwingLens account again.')
   const response=await fetch('/api/fyers',{method:'POST',headers:{'Content-Type':'application/json',
     Authorization:'Bearer '+data.session.access_token},credentials:'same-origin',redirect:'error',
     cache:'no-store',body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(25000)})
@@ -80,7 +80,7 @@ export async function prices(db,uid,symbols,from,to,onProgress,signal){
 // only after authenticated status identifies protocol 9. Legacy requests remain
 // possible for a deliberately paired V8 profile, never a V9 pairing.
 const runnerRoutes=new Map()
-const v9Only=new Set(['scan-report','live-report','history-symbol','backtest-start','backtest-status','backtest-trades','backtest-cancel','research-data-status','research-data-sync','research-filings'])
+const v9Only=new Set(['scan-report','live-report','history-symbol','backtest-start','backtest-status','backtest-trades','backtest-cancel','research-data-status','research-data-sync','research-filings','fyers-handoff-start','fyers-handoff-accept'])
 async function runnerRequest(port,key,action,fields={},timeout=30000){
   let res
   try{
@@ -89,6 +89,8 @@ async function runnerRequest(port,key,action,fields={},timeout=30000){
       body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(timeout)})
   }catch{throw Error('Local runner unreachable. Start V9 and allow local network access in your browser.')}
   if(res.status===403)throw Error('Pair this browser again using SwingLens V9 - Pair dashboard.')
+  if(res.status===503&&action==='live-report')throw Error('No live quote snapshot is available yet.')
+  if(res.status===400&&action.startsWith('fyers-handoff-'))throw Error('PC FYERS session transfer was rejected. Try again.')
   if(res.status===409)throw Error(action==='check'?'Signed updates are not configured on this PC.':'This runner action is unavailable or busy.')
   if(!res.ok)throw Error('Local runner temporarily unavailable. Retry in a moment.')
   return res.json()
@@ -122,4 +124,27 @@ export async function local(uid,action,fields={}){
   if(!route.java&&v9Only.has(action))throw Error('This feature requires Java V9. Install and pair V9 first.')
   try{return await runnerRequest(route.port,key,action,fields)}
   catch(e){runnerRoutes.delete(uid);throw e} // do not replay a side-effecting POST on another port
+}
+
+// No plaintext FYERS credential is exposed to JavaScript. Only the server's
+// ciphertext for the short-lived runner key crosses the paired loopback bridge.
+export async function shareFyersSession(db,uid){
+  const pair=localStorage.getItem('runner:'+uid)
+  async function sameAccountAndPair(){
+    const {data}=await db.auth.getSession()
+    if(data.session?.user?.id!==uid||!pair||localStorage.getItem('runner:'+uid)!==pair)throw Error('Account or runner pairing changed. Start again.')
+  }
+  await sameAccountAndPair()
+  const challenge=await local(uid,'fyers-handoff-start')
+  if(challenge?.version!==1||!(/^[a-f0-9]{64}$/).test(challenge.challenge||'')||
+     typeof challenge.publicKey!=='string'||challenge.publicKey.length>800||!Number.isFinite(Date.parse(challenge.expiresAt))||
+     Date.parse(challenge.expiresAt)<=Date.now())throw Error('Update Java V9 to enable shared FYERS login.')
+  const response=await broker(db,'runner-handoff',{challenge:challenge.challenge,publicKey:challenge.publicKey},uid)
+  if(!response.connected)throw Error('FYERS login expired. Connect FYERS again.')
+  const envelope=response.envelope
+  if(envelope?.version!==1||envelope.challenge!==challenge.challenge||!['encryptedKey','iv','ciphertext'].every(k=>typeof envelope[k]==='string'&&/^[a-zA-Z0-9_-]+$/.test(envelope[k]))||envelope.ciphertext.length>12000)throw Error('Invalid encrypted FYERS response.')
+  await sameAccountAndPair()
+  const saved=await local(uid,'fyers-handoff-accept',{envelope})
+  if(saved?.saved!==true)throw Error('PC did not confirm encrypted credential storage.')
+  return true
 }

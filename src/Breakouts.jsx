@@ -19,6 +19,7 @@ export default function Breakouts({db,uid,runner,connected,watch,onTab}){
  useEffect(()=>{const t=setInterval(()=>N(Date.now()),15000);return()=>clearInterval(t)},[])
  useEffect(()=>{
   if(!java){E('Connect Java V9 to receive FYERS quote snapshots.');return}
+  if(['reauthorization required','credentials required'].includes(runner.pc?.broker)){R(null);E('PC FYERS authorization is required. Open FYERS to enable shared login on the paired runner.');return}
   let live=true,timer
   async function read(){
    try{const next=validateLiveReport(await local(uid,'live-report'));if(live){R(next);E('')}}
@@ -26,7 +27,7 @@ export default function Breakouts({db,uid,runner,connected,watch,onTab}){
    finally{if(live)timer=setTimeout(read,15000)}
   }
   read();return()=>{live=false;clearTimeout(timer)}
- },[uid,java,refresh])
+ },[uid,java,refresh,runner.pc?.broker])
  const all=useMemo(()=>((report?.quotes||[]).map(q=>{
    const level=q['high'+period],above=number(level)&&level>0?(q.price/level-1)*100:null
    return {...q,level,above,fresh:recent(q,now)&&!stale}
@@ -68,11 +69,11 @@ export default function Breakouts({db,uid,runner,connected,watch,onTab}){
  return <section className={'breakout-terminal screener'+(expanded?' breakout-expanded':'')} data-working={busy||undefined}>
   <div className="breakout-tools"><span className={'research-state '+(stale?'warning':'success')}><i/>{stale?'No recent live snapshot':'FYERS · scan'}</span><small>{report?'Checked '+time(report.generatedAt)+' IST':'Waiting for Java V9'}</small><div className="toolbar-actions"><button className="outline" onClick={()=>{runner.refresh();F(k=>k+1)}} title="Read the latest runner snapshot; provider requests remain rate limited">↻ Refresh quotes</button><button className="outline" onClick={()=>onTab('Runner Management')}>Runner</button><button className="action" onClick={load} disabled={!connected||!symbol||busy}>{busy?'Loading…':'Load data'}</button></div></div>
   <div className="breakout-scanbar"><div className="research-periods">{[1,5,20].map(n=><button key={n} aria-pressed={period===n} onClick={()=>P(n)}>{n}D high</button>)}</div><span>{report?report.quotes.length.toLocaleString('en-IN')+' / '+report.symbols.toLocaleString('en-IN')+' priced · '+report.verifiedCount+' verified':'No priced stocks'}</span><div className="toolbar-actions"><button className="outline" aria-pressed={alarm} onClick={()=>Alarm(v=>!v)}>Alarm {alarm?'on':'off'} · {period}D</button><button className="action" disabled={!java} onClick={toggleScan}>{runner.pc?.paused?'Resume scan':'Stop scan'}</button></div></div>
-  {alert&&<div className="breakout-alert" role="status">{alert}</div>}{error&&<div className="breakout-message" role="status">{error}</div>}
+  {alert&&<div className="breakout-alert" role="status">{alert}</div>}{error&&<div className="breakout-message" role="status">{error} {java&&['reauthorization required','credentials required'].includes(runner.pc?.broker)&&<button className="outline" onClick={()=>onTab('FYERS')}>Connect PC FYERS</button>}</div>}
   <div className="breakout-grid">
    <section className="breakout-list">
     <div className="breakout-filters"><input aria-label="Search breakout stocks" placeholder="Search stocks" value={search} onChange={e=>Q(e.target.value)}/><select aria-label="Breakout filter" value={scope} onChange={e=>S(e.target.value)}><option value="above">Holding above</option><option value="near">Near breakout</option><option value="all">All quotes</option></select><select aria-label="Breakout sort" value={order} onChange={e=>O(e.target.value)}><option value="gain">Top gainers</option><option value="above">Clearance</option><option value="volume">Relative volume</option></select></div>
-    <div className="breakout-scroll"><table><thead><tr>{['Stock','Price ₹','Change',period+'D high','Above','Rel vol','Range','As of'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length?rows.map(q=><tr key={q.symbol} className={symbol===q.symbol?'chosen':''} onClick={()=>A(q.symbol)}><td><button aria-current={symbol===q.symbol} onClick={()=>A(q.symbol)}>{watch?.some(w=>w.symbol===q.symbol)?'★ ':''}{stockName(q.symbol)}</button></td><td>{fmt(q.price)}</td><td className={q.changePct>=0?'up':'down'}>{pct(q.changePct)}</td><td>{fmt(q.level)}</td><td className={q.above>=0?'up':'down'}>{pct(q.above)}</td><td>{number(q.relativeVolume)?fmt(q.relativeVolume,2)+'×':'—'}</td><td>{number(q.rangePercent)?fmt(q.rangePercent,0)+'%':'—'}</td><td><small>{q.fresh?time(q.quoteAt):'Stale / unverified'}</small></td></tr>):<tr><td colSpan={8} className="breakout-empty">{stale?'No verified current quotes. Pair V9 and wait for a market snapshot.':'No matching stocks. Select All quotes or change the filters.'}</td></tr>}</tbody></table></div>
+    <div className="breakout-scroll"><table><thead><tr>{['Stock','Price ₹','Change',period+'D high','Above','Rel vol','Range','As of'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length?rows.map(q=><tr key={q.symbol} className={symbol===q.symbol?'chosen':''} onClick={()=>A(q.symbol)}><td><button aria-current={symbol===q.symbol} onClick={()=>A(q.symbol)}>{watch?.some(w=>w.symbol===q.symbol)?'★ ':''}{stockName(q.symbol)}</button></td><td>{fmt(q.price)}</td><td className={q.changePct>=0?'up':'down'}>{pct(q.changePct)}</td><td>{fmt(q.level)}</td><td className={q.above>=0?'up':'down'}>{pct(q.above)}</td><td>{number(q.relativeVolume)?fmt(q.relativeVolume,2)+'×':'—'}</td><td>{number(q.rangePercent)?fmt(q.rangePercent,0)+'%':'—'}</td><td><small>{q.fresh?time(q.quoteAt):'Stale / unverified'}</small></td></tr>):<tr><td colSpan={8} className="breakout-empty">{stale?(java?'Waiting for verified live quotes from the connected Java Runner.':'Pair V9 and wait for a market snapshot.'):'No matching stocks. Select All quotes or change the filters.'}</td></tr>}</tbody></table></div>
     <div className="breakout-count"><span>{rows.length} of {all.length} stocks</span><button className="outline" disabled={!rows.length} onClick={exportRows}>↓ Export CSV</button></div>
    </section>
    <section className="breakout-chart">
