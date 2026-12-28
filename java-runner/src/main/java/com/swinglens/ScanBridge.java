@@ -8,7 +8,7 @@ import java.security.MessageDigest;
 import java.util.concurrent.Executors;
 public final class ScanBridge {
  private static final String ORIGIN="https://swinglens-two.vercel.app";
- public static void run(Path report,Path pairing)throws Exception{
+ public static HttpServer run(Path report,Path pairing)throws Exception{
   var json=new ObjectMapper();
   var server=HttpServer.create(new InetSocketAddress("127.0.0.1",48631),16);
   server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -31,5 +31,6 @@ public final class ScanBridge {
    }catch(Exception e){x.close();}
   });
   server.start();
+  return server;
  }
 }
