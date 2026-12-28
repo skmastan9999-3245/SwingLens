@@ -7,7 +7,9 @@ export const strategies={
   sweep:{name:'Liquidity sweep reversal',label:'Support days',lookback:20,volume:1.25,stop:2,reward:2,hold:12,
     rule:'Price undercuts the previous support low and closes back above it, with a bullish candle closing in the top third of its range.'},
   base:{name:'Tight base breakout',label:'Base days',lookback:30,volume:1.8,stop:1.75,reward:3,hold:40,
-    rule:'Close above a base whose high is at most 12% above its low. The preceding five sessions must average less volume than the preceding 20.'}
+    rule:'Close above a base whose high is at most 12% above its low. The preceding five sessions must average less volume than the preceding 20.'},
+  quality:{name:'Quality trend breakout (experimental)',label:'Resistance days',lookback:55,volume:1.5,stop:1.5,reward:2,hold:15,
+    rule:'55-session resistance breakout above rising EMA50/200, prior close above EMA50, close in upper 30% of its range, and no excessive extension or gap. Validate separately before using.'}
 }
 export function preset(strategy,current){
   const {lookback,volume,stop,reward,hold}=strategies[strategy]
@@ -56,7 +58,7 @@ export function study(symbol,bars,input){
     // Pause after large discontinuities until a new trend has formed.
     if(i && (Math.abs(b.o/prev-1)>.35||Date.parse(b.date)-Date.parse(bars[i-1].date)>12*86400000))reset=i
     if(i===reset){average=fast=slow=b.c;atr=b.h-b.l}
-    const priorAverage=average
+    const priorAverage=average,priorFast=fast
     average+=(b.c-average)*2/(p.lookback+1)
     fast+=(b.c-fast)*2/51
     slow+=(b.c-slow)*2/201
@@ -72,8 +74,9 @@ export function study(symbol,bars,input){
       p.strategy==='sweep'?
       b.l<low&&b.c>low&&b.c>b.o&&b.c>=b.h-(b.h-b.l)/3:
       p.strategy==='base'?
-      b.c>high&&high<=low*1.12&&shortVolume*4<vol:b.c>high
-    if(trend && trigger && rv>=p.volume && atr>0 && p.stop*atr/b.c<=.10 && b.c>0){
+      b.c>high&&high<=low*1.12&&shortVolume*4<vol:p.strategy==='quality'?
+      b.c>high&&prev>priorFast&&fast>priorFast&&b.h>b.l&&b.c>=b.h-(b.h-b.l)*.3&&b.c/fast<=1.12&&b.o/prev<=1.03:b.c>high
+    if(trend && trigger && rv>=p.volume && atr>0 && p.stop*atr/b.c<=(p.strategy==='quality'?.06:.10) && b.c>0){
       const entry=money(b.c),sl=money(entry-p.stop*atr),target=money(entry+p.reward*(entry-sl))
       if(entry>sl&&sl>0)plans.set(b.date,{symbol,date:b.date,entry,sl,target,level,rv})
     }
