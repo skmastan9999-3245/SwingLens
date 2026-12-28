@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 public final class FyersClient {
  private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
  private final String auth;
- private long nextNanos;
+ private long nextNanos=System.nanoTime();
  private Instant cooldown=Instant.EPOCH;
  public FyersClient(String client,String token){
   if(client==null||client.isBlank()||token==null||token.isBlank())throw new IllegalArgumentException("Missing FYERS credentials");
@@ -24,7 +24,7 @@ public final class FyersClient {
   return request("history",Map.of("symbol",symbol,"resolution","D","date_format","1","range_from",from.toString(),"range_to",to.toString(),"cont_flag","0"));
  }
  public String quotes(String symbols) throws Exception {return request("quotes",Map.of("symbols",symbols));}
- private String request(String endpoint,Map<String,String> params) throws Exception {
+ private synchronized String request(String endpoint,Map<String,String> params) throws Exception {
   pace();
   var query=new StringJoiner("&");
   params.forEach((k,v)->query.add(URLEncoder.encode(k,StandardCharsets.UTF_8)+"="+URLEncoder.encode(v,StandardCharsets.UTF_8)));
@@ -33,6 +33,12 @@ public final class FyersClient {
   if(response.statusCode()==429){synchronized(this){cooldown=Instant.now().plusSeconds(300);}throw new IllegalStateException("FYERS rate limited");}
   if(response.statusCode()==401||response.statusCode()==403)throw new IllegalStateException("FYERS authentication required");
   if(response.statusCode()!=200)throw new IllegalStateException("FYERS HTTP "+response.statusCode());
+  var body=new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.body());
+  if(body==null)throw new IllegalStateException("Empty FYERS response");
+  int code=body.path("code").asInt(0);
+  if(code==429||code==-429){cooldown=Instant.now().plusSeconds(300);throw new IllegalStateException("FYERS rate limited");}
+  if(Set.of(-8,-15,-16,-17,401,403).contains(code))throw new IllegalStateException("FYERS authentication required");
+  if(!Set.of("ok","no_data").contains(body.path("s").asText()))throw new IllegalStateException("FYERS API rejected request");
   return response.body();
  }
 }
