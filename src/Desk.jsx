@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
 import JavaPortfolio from './JavaPortfolio.jsx'
-import {broker,local,prices,storage,symbolsOf} from './market.js'
+import {broker,local,prices,storage,symbolsOf,shareFyersSession} from './market.js'
 import {startStudy} from './simulation.worker.js'
 import {config,defaults,closedDay,shift,preset,strategies} from './research.js'
 
@@ -35,7 +35,55 @@ export function useBroker(db,uid){
   return {...state,check:()=>refresh(x=>x+1)}
 }
 
-export function BrokerPanel({db,state,fresh,engine}){
+
+export function useFyersHandoff(db,uid,connection,runner){
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[revision,change]=useState(0)
+  const inflight=useRef(false),attempted=useRef('')
+  const pair=uid?localStorage.getItem('runner:'+uid):null
+  const storageKey='fyersHandoff:'+uid
+  const enabled=Boolean(uid&&pair&&localStorage.getItem(storageKey)===pair)
+  const capable=runner.pc?.protocol===9&&runner.pc?.fyersHandoff===1
+  const needs=['reauthorization required','credentials required'].includes(runner.pc?.broker)
+  const loginId=connection.loginId||connection.verifiedAt||''
+  async function sync(){
+    if(!uid||!capable||!connection.connected||inflight.current)return
+    inflight.current=true;setBusy(true);setMessage('Sending encrypted FYERS authorization to the paired PC…')
+    attempted.current=uid+'|'+pair+'|'+loginId
+    try{
+      await shareFyersSession(db,uid)
+      setMessage('Authorization saved securely on this PC. Waiting for runner verification.')
+      runner.refresh()
+    }catch(e){setMessage(e.message)}
+    finally{inflight.current=false;setBusy(false)}
+  }
+  function enable(){
+    if(!uid||!pair||!capable)return
+    localStorage.setItem(storageKey,pair);change(k=>k+1)
+    if(connection.connected)sync()
+  }
+  function disable(){
+    if(uid)localStorage.removeItem(storageKey)
+    change(k=>k+1);setMessage('Automatic shared login disabled. Previously saved PC authorization remains until expiry.')
+  }
+  useEffect(()=>{
+    if(enabled&&capable&&connection.connected&&needs&&loginId&&!runner.pc?.paused&&attempted.current!==uid+'|'+pair+'|'+loginId)sync()
+  },[enabled,capable,connection.connected,needs,loginId,uid,pair,runner.pc?.paused,revision])
+  return {busy,message,enabled,capable,sync,enable,disable}
+}
+function SharedFyersLogin({state,runner,handoff}){
+  const pc=runner.pc
+  const java=pc?.protocol===9
+  return <div className="stack shared-fyers">
+    <h3>FYERS login for Java Runner</h3>
+    <p>PC FYERS: <strong>{java?pc.broker:'Java V9 not connected'}</strong></p>
+    {!java?<p>Pair Java V9 from the Windows Start menu to enable shared login.</p>:!handoff.capable?<p>Install the latest V9 candidate once to support encrypted shared login. Your cache and pairing are retained.</p>:<>
+      <p>{handoff.enabled?'Shared login enabled. When you authorize FYERS here each trading day, the paired PC receives authorization automatically when needed.':'Enable once to share this browser’s market-data authorization securely with this paired PC. Future daily FYERS logins will sync automatically.'}</p>
+      <div className="bar">{handoff.enabled?<><button className="primary" disabled={handoff.busy||!state.connected} onClick={handoff.sync}>{handoff.busy?'Syncing FYERS…':'Sync FYERS to PC now'}</button><button className="outline" disabled={handoff.busy} onClick={handoff.disable}>Disable shared login</button></>:<button className="primary" disabled={handoff.busy} onClick={handoff.enable}>Enable shared FYERS login</button>}</div>
+      {handoff.message&&<p role="status">{handoff.message}</p>}
+    </>}
+  </div>
+}
+export function BrokerPanel({db,state,runner,handoff}){
   const [busy,wait]=useState(false)
   const [error,fail]=useState(new URLSearchParams(location.search).get('broker')==='failed'?'Authorization failed or timed out. Check your registered callback and try again.':'')
   async function connect(event){
@@ -73,15 +121,16 @@ export function BrokerPanel({db,state,fresh,engine}){
       <button onClick={state.check}>Check connection</button>
       {state.connected&&<p className="good">Ready to backtest. Select <b>Backtest → FYERS + browser cache</b>. The PC runner is optional for this data source.</p>}
       {(error||state.error)&&<p role="alert">{error||state.error}</p>}
+      <SharedFyersLogin state={state} runner={runner} handoff={handoff}/>
     </div>
     <div className="box soft">
       <h3>Set up the web app once</h3>
-      <p>Open the <a target="_blank" rel="noreferrer" href="https://fyers.in/web/api-dashboard/user-apps">FYERS API Dashboard ↗</a>. Choose <b>Create non-trading app</b> for SwingLens Web. Keep the existing Windows app unchanged.</p>
+      <p>Open the <a target="_blank" rel="noreferrer" href="https://fyers.in/web/api-dashboard/user-apps">FYERS API Dashboard ↗</a>. Choose <b>Create non-trading app</b> for SwingLens. Use this same market-data authorization for the paired Java Runner.</p>
       <p>Paste this exact Redirect URL into FYERS without an extra slash or query string.</p>
       <code>{callback}</code><button className="outline" onClick={e=>{const b=e.currentTarget;navigator.clipboard.writeText(callback).then(()=>b.textContent='Copied').catch(()=>b.textContent='Select the URL to copy')}}>Copy Redirect URL</button>
       <p>Use the ID and secret belonging to that same app. If FYERS shows <b>redirectUrl mismatch</b>, compare the saved URL and App ID, then start a new login here.</p>
       <p>Complete login and 2FA at FYERS. The app secret is hashed locally. SwingLens exchanges the authorization code on its server and keeps the broker session in a secure HTTP-only cookie. FYERS requires fresh authorization after 6:30 am IST each day.</p>
-      <p><b>Windows scanner</b> · {fresh?(engine?.fyers_connected?'FYERS verified on PC':'PC broker login required'):'No recent heartbeat'}. It uses the PC’s separate saved credentials. Browser access works independently.</p>
+      <p>The paired Java Runner uses the encrypted authorization only for research data. No orders are placed. Manual Windows FYERS credentials remain available as a fallback.</p>
     </div>
   </div>
 }
@@ -101,7 +150,7 @@ export function useRunnerStatus(uid){
   },[paired,uid,retry])
   return {pc,paired,issue,refresh:()=>refresh(x=>x+1)}
 }
-export function RunnerPanel({uid,engine,fresh,stamp,runner}){
+export function RunnerPanel({uid,engine,fresh,stamp,runner,connection,handoff}){
   const {pc,paired,issue,refresh}=runner
   const [msg,say]=useState('')
   const java=pc?.protocol===9
@@ -111,7 +160,7 @@ export function RunnerPanel({uid,engine,fresh,stamp,runner}){
     catch(e){say(e.message)}
   }
   function forget(){
-    localStorage.removeItem('runner:'+uid);localStorage.removeItem('runnerProtocol:'+uid)
+    localStorage.removeItem('runner:'+uid);localStorage.removeItem('runnerProtocol:'+uid);localStorage.removeItem('fyersHandoff:'+uid)
     say('Browser pairing removed. Open SwingLens V9 - Pair dashboard from Windows Start.');refresh()
   }
   return <div className="two">
@@ -137,6 +186,7 @@ export function RunnerPanel({uid,engine,fresh,stamp,runner}){
       </>}
       <div className="bar"><button className="outline" onClick={refresh}>Check V9 connection</button>{paired&&<button className="outline" onClick={forget}>Reset browser pairing</button>}</div>
       {msg&&<p role="status">{msg}</p>}
+      <SharedFyersLogin state={connection} runner={runner} handoff={handoff}/>
     </div>
     <div className="box soft">
       <small>WINDOWS X64 · JAVA 21</small>
@@ -151,7 +201,7 @@ export function RunnerPanel({uid,engine,fresh,stamp,runner}){
         <p>1. Sign in to GitHub, open the latest successful Java Runner V9 integration run, download the installer artifact and extract <b>SwingLensJavaSetup.exe</b>. CI candidates are unsigned; they are not a signed production release.</p>
         <p>2. Install once on your Windows PC. Existing V7/V8 cache is retained. Use Start → <b>SwingLens V9 - Pair dashboard</b> to start the worker and open this site; allow browser local network access if prompted.</p>
         <p>3. If the old V8 still appears, reset browser pairing above and open the V9 shortcut again. The V9 bridge uses 127.0.0.1:48639; older V9 builds may still use 48631.</p>
-        <p>4. Use <b>SwingLens V9 - FYERS credentials</b> for PC market data. Web FYERS authorization is separate. Signed auto-updates also require a trusted release and read-only release access.</p>
+        <p>4. Enable shared FYERS login above to use the website’s daily authorization on this PC. The Windows FYERS credentials shortcut remains a manual fallback. Signed auto-updates also require a trusted release and read-only release access.</p>
         <a href={repo+'/blob/main/java-runner/README.md'} target="_blank" rel="noreferrer">Java V9 installation and recovery guide ↗</a>
       </details>
     </div>

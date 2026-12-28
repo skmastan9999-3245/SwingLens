@@ -27,6 +27,16 @@ try{
  $report=Get-Content -LiteralPath $diag -Raw|ConvertFrom-Json
  if($report.bridge -ne 'authenticated V9' -or !$report.legacyPortListening -or !$report.v9PortListening){throw 'V9 diagnostics did not distinguish ports'}
  if((Get-Content -LiteralPath $diag -Raw).Contains($pair)){throw 'Diagnostics disclosed pairing secret'}
+ # Actual Node gateway envelope -> installed Java runner -> current-user DPAPI.
+ & node tests/fyers-handoff-bridge.mjs $state
+ if($LASTEXITCODE -ne 0){throw 'Cross-language FYERS handoff fixture failed'}
+ $secured=Get-Content -LiteralPath (Join-Path $state 'fyers.dpapi') -Raw | ConvertTo-SecureString
+ $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secured)
+ try{
+  $decoded=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)|ConvertFrom-Json
+  if($decoded.clientId -ne 'TESTAPP-100' -or $decoded.accessToken -ne 'CROSS_LANGUAGE_FIXTURE_ONLY'){throw 'Installed runner DPAPI payload mismatch'}
+ }finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr);$secured.Dispose();Remove-Variable decoded -ErrorAction SilentlyContinue}
+ Remove-Item -LiteralPath (Join-Path $state 'fyers.dpapi') -Force
  $uninstall=Join-Path $root 'JavaV9\unins000.exe'
  Remove-Item Env:PSModulePath -ErrorAction SilentlyContinue
  $proc=Start-Process -FilePath $uninstall -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru

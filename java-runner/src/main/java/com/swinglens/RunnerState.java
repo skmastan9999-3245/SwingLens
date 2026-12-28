@@ -34,7 +34,7 @@ final class RunnerState {
  }
  Map<String,Object> status()throws Exception{
   var result=new HashMap<String,Object>(cache.stats());
-  result.put("version",version);result.put("protocol",9);result.put("paused",paused());
+  result.put("version",version);result.put("protocol",9);result.put("fyersHandoff",1);result.put("paused",paused());
   result.put("worker",sync);result.put("scanner",scan);result.put("broker",broker);
   result.put("lastVerified",lastVerified);result.put("researchEnabled",research!=null);result.put("live",live);result.put("liveAt",liveAt);result.put("heartbeat",heartbeat);result.put("universeSource",universeSource);result.put("universeUpdatedAt",universeUpdatedAt);result.put("total",total);result.put("covered",covered);
   String update="Signed update supervisor not configured";

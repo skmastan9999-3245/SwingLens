@@ -1,5 +1,6 @@
 // Vercel market-data gateway. Never send broker credentials to Supabase or app JS.
-import {randomBytes} from 'node:crypto'
+import {randomBytes,createHash} from 'node:crypto'
+import {handoffTarget,sealFyersSession} from '../server/fyersHandoff.js'
 
 const origin = 'https://swinglens-two.vercel.app'
 const upstream = 'https://api-t1.fyers.in'
@@ -50,7 +51,7 @@ async function callback(req,res) {
     })
     const token = (await response.json()).access_token
     if (!response.ok || typeof token !== 'string' || !token || /\s/.test(token)) throw Error()
-    res.setHeader('Set-Cookie',[clear,cookie(session,{uid:pending.uid,app:pending.app,token},86400)])
+    res.setHeader('Set-Cookie',[clear,cookie(session,{uid:pending.uid,app:pending.app,token,loginId:randomBytes(16).toString('hex')},86400)])
     result = 'verified'
   } catch { /* Never echo provider responses, codes, tokens or URLs. */ }
   res.statusCode = 303
@@ -65,7 +66,7 @@ export default async function handler(req,res) {
   if (req.method==='GET') return callback(req,res)
   if (req.method!=='POST' || req.headers.origin!==origin ||
       !/^application\/json(\s*;|$)/i.test(req.headers['content-type']||'')) return send(403,{error:'Invalid origin'})
-  const {action,app,hash,symbol,from,to} = req.body || {}
+  const {action,app,hash,symbol,from,to,challenge,publicKey} = req.body || {}
   try {
     if (action==='disconnect') {
       res.setHeader('Set-Cookie',[cookie(session,null,0),cookie(flow,null,0,'Lax')])
@@ -84,8 +85,13 @@ export default async function handler(req,res) {
     const saved=read(req,session)
     if (!saved || saved.uid!==uid || !clientPattern.test(saved.app) || !saved.token)
       return send(200,{connected:false})
-    let path
-    if (action==='status') path='quotes?symbols=NSE%3ARELIANCE-EQ'
+    let path,target
+    if(action==='runner-handoff'){
+      // Only the authenticated approved member's own session can be sent, and
+      // only as an authenticated ciphertext for the supplied ephemeral key.
+      try{target=handoffTarget(challenge,publicKey)}catch{return send(400,{error:'Invalid V9 runner challenge.'})}
+      path='quotes?symbols=NSE%3ARELIANCE-EQ'
+    }else if (action==='status') path='quotes?symbols=NSE%3ARELIANCE-EQ'
     else if (action==='history' && typeof symbol==='string' && symbolPattern.test(symbol) &&
              [from,to].every(s=>typeof s==='string' && /^\d{4}-\d{2}-\d{2}$/.test(s)) &&
              Date.parse(to)>=Date.parse(from) && Date.parse(to)-Date.parse(from)<=364*86400000) {
@@ -102,8 +108,10 @@ export default async function handler(req,res) {
     if (action==='history' && data.s==='no_data') return send(200,{connected:true,candles:[]})
     if (!response.ok || data.s!=='ok') return send(502,{error:'FYERS could not verify this request.'})
     if (action==='history' && Array.isArray(data.candles)) return send(200,{connected:true,candles:data.candles})
-    if (action==='status' && data.d?.some(q=>q.s==='ok' && q.n==='NSE:RELIANCE-EQ' && Number(q.v?.lp)>0))
-      return send(200,{connected:true,verifiedAt:new Date().toISOString()})
+    if ((action==='status'||action==='runner-handoff') && data.d?.some(q=>q.s==='ok' && q.n==='NSE:RELIANCE-EQ' && Number(q.v?.lp)>0)){
+      if(action==='runner-handoff')return send(200,{connected:true,envelope:sealFyersSession(target,saved)})
+      return send(200,{connected:true,verifiedAt:new Date().toISOString(),loginId:/^[a-f0-9]{32}$/.test(saved.loginId||'')?saved.loginId:createHash('sha256').update(saved.app+':'+saved.token).digest('hex').slice(0,32)})
+    }
     return send(502,{error:'FYERS returned no valid market data.'})
   } catch {return send(503,{error:'Connection temporarily unavailable. Retry shortly.'})}
 }

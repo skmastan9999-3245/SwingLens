@@ -17,6 +17,7 @@ public final class ScanBridge implements AutoCloseable {
  private final Semaphore requests=new Semaphore(8);
  private final java.util.concurrent.atomic.AtomicBoolean closed=new java.util.concurrent.atomic.AtomicBoolean();
  private ScanBridge(RunnerState state,Path pairing,int port)throws Exception{
+  var handoff=new FyersHandoff(java.time.Clock.systemUTC(),raw->FyersCredentials.save(state.dir.resolve("fyers.dpapi"),raw));
   server=HttpServer.create(new InetSocketAddress("127.0.0.1",port),16);
   server.setExecutor(executor);
   server.createContext("/v1",x->{
@@ -31,12 +32,19 @@ public final class ScanBridge implements AutoCloseable {
     if(!key.matches("[a-f0-9]{64}")||provided==null||!MessageDigest.isEqual(key.getBytes(StandardCharsets.UTF_8),provided.getBytes(StandardCharsets.UTF_8))){x.sendResponseHeaders(403,-1);return;}
     if(!requests.tryAcquire()){x.sendResponseHeaders(429,-1);return;}
     try{
-     byte[] request=x.getRequestBody().readNBytes(1025);
-     if(request.length==0||request.length>1024){x.sendResponseHeaders(400,-1);return;}
+     byte[] request=x.getRequestBody().readNBytes(12289);
+     if(request.length==0||request.length>12288){x.sendResponseHeaders(400,-1);return;}
      var payload=RunnerState.JSON.readTree(request);
      if(payload==null||!payload.isObject()){x.sendResponseHeaders(400,-1);return;}
+     String action=payload.path("action").asText();
+     if(request.length>1024&&!"fyers-handoff-accept".equals(action)){x.sendResponseHeaders(400,-1);return;}
      byte[] body;
-     switch(payload.path("action").asText()){
+     switch(action){
+      case "fyers-handoff-start" -> body=RunnerState.JSON.writeValueAsBytes(handoff.begin());
+      case "fyers-handoff-accept" -> {
+       handoff.accept(payload.path("envelope"));
+       body=RunnerState.JSON.writeValueAsBytes(Map.of("saved",true));
+      }
       case "status" -> body=RunnerState.JSON.writeValueAsBytes(state.status());
       case "pause","resume" -> {state.pause("pause".equals(payload.path("action").asText()));body=RunnerState.JSON.writeValueAsBytes(Map.of("ok",true));}
       case "check" -> {

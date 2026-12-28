@@ -11,6 +11,7 @@ final class IntegrationFixtures {
  static void check(boolean value,String message){if(!value)throw new IllegalStateException(message);}
  static void run()throws Exception{
   ResearchDataFixtures.run();
+  FyersHandoffFixtures.run();
   check(SymbolUniverse.parse("101,\"Example, Ltd\",0,1,0.05,ISIN,session,0,0,NSE:TEST-EQ,10,10\n102,Example ETF,9,1,0.05,ISIN,session,0,0,NSE:ETF-EQ,10,10").equals(List.of("NSE:TEST-EQ")),"Official symbol master parser");
   check(ScanService.quoteInterval(2843)>=600&&ScanService.quoteInterval(50)==300,"Quote cadence budget");
   Path root=Files.createTempDirectory("swinglens-integration-");
@@ -44,6 +45,16 @@ final class IntegrationFixtures {
     check(post(http,url,origin,"bad","{\"action\":\"status\"}").statusCode()==403,"Wrong key accepted");
     var status=post(http,url,origin,token,"{\"action\":\"status\"}");
     check(status.statusCode()==200&&RunnerState.JSON.readTree(status.body()).path("candles").asInt()==1,"Status failed");
+    var begin=post(http,url,origin,token,"{\"action\":\"fyers-handoff-start\"}");
+    check(begin.statusCode()==200&&RunnerState.JSON.readTree(begin.body()).path("version").asInt()==1,"Paired FYERS handoff challenge failed");
+    check(post(http,url,origin,"bad","{\"action\":\"fyers-handoff-start\"}").statusCode()==403,"Unpaired handoff accepted");
+    if(System.getProperty("os.name").startsWith("Windows")){
+     var info=RunnerState.JSON.convertValue(RunnerState.JSON.readTree(begin.body()),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
+     var body=RunnerState.JSON.writeValueAsString(Map.of("action","fyers-handoff-accept","envelope",FyersHandoffFixtures.envelope(info,"{\"clientId\":\"TESTAPP-100\",\"accessToken\":\"BRIDGE_FIXTURE_ONLY\"}")));
+     check(post(http,url,origin,token,body).statusCode()==200,"Paired encrypted token handoff failed");
+     check(FyersCredentials.load(state.resolve("fyers.dpapi")).equals(new FyersCredentials("TESTAPP-100","BRIDGE_FIXTURE_ONLY")),"Actual bridge DPAPI handoff did not persist");
+     check(post(http,url,origin,token,body).statusCode()==400,"Bridge handoff replay accepted");
+    }
     var researchStatus=post(http,url,origin,token,"{\"action\":\"research-data-status\"}");
     check(researchStatus.statusCode()==200&&!RunnerState.JSON.readTree(researchStatus.body()).path("configured").asBoolean(),"Research feed status failed");
     check(post(http,url,origin,token,"{\"action\":\"research-data-sync\"}").statusCode()==400,"Unconfigured research sync accepted");
