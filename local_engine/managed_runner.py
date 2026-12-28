@@ -1,5 +1,6 @@
 """Entry point inside each signed application package. No interactive input."""
 import ast
+import faulthandler
 import contextlib
 import json
 import logging
@@ -35,7 +36,11 @@ def snapshot(source, dest):
         path = Path(temp) / dest.name
         with contextlib.closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as src:
             with contextlib.closing(sqlite3.connect(path)) as db:
-                src.backup(db)
+                deadline = time.monotonic() + 45
+                def progress(status, remaining, total):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('SQLite backup deadline exceeded')
+                src.backup(db, pages=128, progress=progress, sleep=0.1)
                 db.execute("PRAGMA journal_mode=DELETE")
                 if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                     raise ValueError("Invalid snapshot")
@@ -89,30 +94,42 @@ def main():
     threading.Thread(target=watch_parent, daemon=True).start()
     # pythonw has no standard output handles on some Windows installations.
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf8")
+    diagnostic = open(home / "startup-trace.log", "w", encoding="utf8")
+    faulthandler.dump_traceback_later(45, repeat=True, file=diagnostic)
     try:
         phase = "runtime self-test"
+        report("Startup: runtime self-test")
         self_test()
         phase = "V7 profile and cache"
+        report("Startup: V7 profile and cache")
         import engine
         from keyring.backends.Windows import WinVaultKeyring
         source = engine.ROOT.resolve()
         cache = home / "market"
         cache.mkdir(exist_ok=True)
         for name in ("fyers_history.sqlite3", "v82_budget.sqlite3"):
+            report("Startup: snapshot " + name)
             snapshot(source / name, cache / name)
         engine.CACHE = cache
+        report("Startup: initialize market cache")
         engine.init_cache()
         phase = "Windows credential vault"
+        report("Startup: Windows credential vault")
         store = WinVaultKeyring()
 
         def ready():
+            faulthandler.cancel_dump_traceback_later()
             tmp = marker.with_suffix(".tmp")
             tmp.write_text(f"{os.getpid()} {version}", encoding="utf8")
             tmp.replace(marker)
             report("Local engine ready. Verifying cloud and FYERS.")
 
         phase = "V7 profile and cloud credential validation"
+        report("Startup: V7 profile and cloud credential validation")
         engine.main(managed=(store, PROJECT, service_name, ready, report, version))
     except Exception as exc:
         report(f"Startup failed at {phase} ({type(exc).__name__}). Check the V7 profile and saved V8.2 cloud credential.")
         return 1
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+        diagnostic.close()
