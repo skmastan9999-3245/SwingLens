@@ -10,6 +10,9 @@ import java.util.*;
 final class IntegrationFixtures {
  static void check(boolean value,String message){if(!value)throw new IllegalStateException(message);}
  static void run()throws Exception{
+  ResearchDataFixtures.run();
+  check(SymbolUniverse.parse("101,\"Example, Ltd\",0,1,0.05,ISIN,session,0,0,NSE:TEST-EQ,10,10\n102,Example ETF,9,1,0.05,ISIN,session,0,0,NSE:ETF-EQ,10,10").equals(List.of("NSE:TEST-EQ")),"Official symbol master parser");
+  check(ScanService.quoteInterval(2843)>=600&&ScanService.quoteInterval(50)==300,"Quote cadence budget");
   Path root=Files.createTempDirectory("swinglens-integration-");
   try{
    Path v7=Files.createDirectories(root.resolve("legacy")),v8=Files.createDirectories(root.resolve("v8")),state=root.resolve("state");
@@ -18,13 +21,17 @@ final class IntegrationFixtures {
    legacy.write("NSE:TEST-EQ",bars);
    Files.writeString(v7.resolve("nse_symbols.txt"),"NSE:TEST-EQ\n");
    var oldBudget=new RequestBudget(v7.resolve("v82_budget.sqlite3"));oldBudget.reserve(true);oldBudget.cooldown();
+   RunnerState.publish(v8.resolve("browser.json"),Map.of("key","a".repeat(64)));
    LegacyMigration.migrate(v7,v8,state);
+   String v9Key=RunnerState.JSON.readTree(state.resolve("browser.json").toFile()).path("key").asText();
+   check(v9Key.matches("[a-f0-9]{64}")&&!v9Key.equals("a".repeat(64)),"V9 must use an independent pairing key");
    var cache=new CandleCache(state.resolve("fyers_history.sqlite3"));check(cache.read("NSE:TEST-EQ").equals(bars),"Legacy history migration");
    boolean limited=false;try{new RequestBudget(state.resolve("v82_budget.sqlite3")).reserve(true);}catch(FyersClient.Throttled e){limited=true;}
    check(limited,"Legacy cooldown not preserved");
    legacy.write("NSE:ADDED-EQ",bars);
    LegacyMigration.migrate(v7,v8,state);
    check(cache.read("NSE:ADDED-EQ").isEmpty(),"Migration overwrote existing data");
+   check(RunnerState.JSON.readTree(state.resolve("browser.json").toFile()).path("key").asText().equals(v9Key),"Existing V9 pairing lost");
    var runner=new RunnerState(state.resolve("scan-report.json"),cache);
    RunnerState.publish(runner.report,Map.of("state","ready","plans",List.of()));
    runner.research=new ResearchJobs(cache,state.resolve("nse_symbols.txt"));
@@ -37,6 +44,10 @@ final class IntegrationFixtures {
     check(post(http,url,origin,"bad","{\"action\":\"status\"}").statusCode()==403,"Wrong key accepted");
     var status=post(http,url,origin,token,"{\"action\":\"status\"}");
     check(status.statusCode()==200&&RunnerState.JSON.readTree(status.body()).path("candles").asInt()==1,"Status failed");
+    var researchStatus=post(http,url,origin,token,"{\"action\":\"research-data-status\"}");
+    check(researchStatus.statusCode()==200&&!RunnerState.JSON.readTree(researchStatus.body()).path("configured").asBoolean(),"Research feed status failed");
+    check(post(http,url,origin,token,"{\"action\":\"research-data-sync\"}").statusCode()==400,"Unconfigured research sync accepted");
+    check(post(http,url,origin,token,"{\"action\":\"research-filings\",\"symbol\":\"NSE:TEST-EQ\",\"asOf\":\"2025-01-03\"}").statusCode()==200,"Research query failed");
     check(post(http,url,origin,token,"{\"action\":\"pause\"}").statusCode()==200&&runner.paused(),"Pause failed");
     check(post(http,url,origin,token,"{\"action\":\"resume\"}").statusCode()==200&&!runner.paused(),"Resume failed");
     check(post(http,url,origin,token,"{\"action\":\"check\"}").statusCode()==409,"Unsigned updater exposed");

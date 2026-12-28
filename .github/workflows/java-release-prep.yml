@@ -7,11 +7,15 @@ on:
         description: 'V9 release version (9.x.y)'
         required: true
         type: string
+      expected_commit:
+        description: 'Exact reviewed 40-character commit SHA for this candidate'
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v9-pairing-repair') && github.sha == inputs.expected_commit
     environment: swinglens-v9-release
     runs-on: windows-2022
     timeout-minutes: 20
@@ -56,12 +60,23 @@ jobs:
           if ($env:VERSION -eq '9.0.0') {
             & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" java-runner/windows/SwingLensJava.iss
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            Get-FileHash java-runner/windows/Output/SwingLensJavaSetup.exe -Algorithm SHA256
+            $setup=Get-FileHash java-runner/windows/Output/SwingLensJavaSetup.exe -Algorithm SHA256
+            $worker=Get-FileHash java-runner/signed-release/java-v9-worker.jar -Algorithm SHA256
+            @{version=$env:VERSION;commit=$env:GITHUB_SHA;installerUnsignedSha256=$setup.Hash.ToLowerInvariant();workerSha256=$worker.Hash.ToLowerInvariant()} | ConvertTo-Json -Compress | Set-Content -Encoding utf8 java-runner/release-candidate.json
+            Write-Host 'Owner must verify the exact installer: trusted Authenticode (default) or explicit private-hash mode with this independently approved SHA-256.'
+            Write-Host ('Installer unsigned SHA-256: '+$setup.Hash.ToLowerInvariant())
           }
+      - name: Test exact bootstrap installer before candidate upload
+        if: inputs.version == '9.0.0'
+        shell: pwsh
+        run: |
+          ./java-runner/release-tools/Test-V9InstallerTrust.ps1
+          ./java-runner/windows/installer-e2e.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: v9-signed-worker-candidate
           path: |
             java-runner/signed-release
             java-runner/release-v9.pub
+            java-runner/release-candidate.json
             java-runner/windows/Output/SwingLensJavaSetup.exe

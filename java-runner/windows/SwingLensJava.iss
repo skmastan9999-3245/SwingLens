@@ -15,14 +15,19 @@ RestartApplications=no
 Source: "..\dist\SwingLensV9\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "Install-Runner.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "Migrate-Credentials.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Save-ResearchFeed.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "Save-FyersCredentials.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "Save-ReleaseAccess.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Runner-Diagnostics.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "Pair-Runner.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "Stop-Runner.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "..\release-v9.pub"; DestDir: "{app}"; Flags: skipifsourcedoesntexist
 [Icons]
-Name: "{userprograms}\SwingLens V9 - Pair dashboard"; Filename: "{app}\runtime\bin\javaw.exe"; Parameters: "-jar ""{app}\app\runner-9.0.0-SNAPSHOT.jar"" --pair ""{localappdata}\SwingLens\StateV9\browser.json"""
-Name: "{userprograms}\SwingLens V9 - FYERS credentials"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -File ""{app}\windows\Save-FyersCredentials.ps1"""
-Name: "{userprograms}\SwingLens V9 - Update access"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -File ""{app}\windows\Save-ReleaseAccess.ps1"""
+Name: "{userprograms}\SwingLens V9 - Pair dashboard"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Pair-Runner.ps1"""
+Name: "{userprograms}\SwingLens V9 - FYERS credentials"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Save-FyersCredentials.ps1"""
+Name: "{userprograms}\SwingLens V9 - Update access"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Save-ReleaseAccess.ps1"""
+Name: "{userprograms}\SwingLens V9 - Research feed"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Save-ResearchFeed.ps1"""
+Name: "{userprograms}\SwingLens V9 - Diagnostics"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Runner-Diagnostics.ps1"""
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\Stop-Runner.ps1"""; Flags: runhidden waituntilterminated skipifdoesntexist
 

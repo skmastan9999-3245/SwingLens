@@ -55,6 +55,12 @@ public final class Runner {
    System.out.println("Java runtime, scanner, trade plans, SQLite and backtest self-test passed"); return;
   }
   if(args.length==5 && args[0].equals("--sign-release")){ReleaseSigner.sign(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),args[3],java.nio.file.Path.of(args[4]));return;}
+  if(args.length==2 && args[0].equals("--generate-release-identity")){ReleaseSigner.generate(java.nio.file.Path.of(args[1]));return;}
+  if(args.length==4 && args[0].equals("--verify-release")){ReleaseSigner.verify(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),args[3]);return;}
+  if(args.length==3 && args[0].equals("--fixture-update-prepare")){UpdateFixtures.prepare(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]));return;}
+  if(args.length==4 && args[0].equals("--fixture-supervise")){
+   var state=java.nio.file.Path.of(args[1]);new Supervisor(state,java.nio.file.Path.of(args[2]),java.nio.file.Path.of(args[3]),UpdateFixtures.source(state)).run();return;
+  }
   if(args.length==2 && args[0].equals("--fixture-bad-update")){IntegrationFixtures.prepareBadUpdate(java.nio.file.Path.of(args[1]));return;}
   if(args.length==4 && args[0].equals("--supervise")){
    new Supervisor(java.nio.file.Path.of(args[1]),java.nio.file.Path.of(args[2]),java.nio.file.Path.of(args[3])).run();return;
@@ -76,7 +82,7 @@ public final class Runner {
     new com.fasterxml.jackson.databind.ObjectMapper().writeValue(temp.toFile(),Map.of("key",key));
     java.nio.file.Files.move(temp,file,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
    }finally{java.nio.file.Files.deleteIfExists(temp);}
-   java.awt.Desktop.getDesktop().browse(java.net.URI.create("https://swinglens-two.vercel.app/#runner="+key));
+   java.awt.Desktop.getDesktop().browse(java.net.URI.create("https://swinglens-two.vercel.app/#runner9="+key));
    return;
   }
   if(args.length==6 && args[0].equals("--serve")){
@@ -90,7 +96,7 @@ public final class Runner {
    state.research=new ResearchJobs(cache,java.nio.file.Path.of(args[2]));
    ScanBridge bridge=null;
    for(int attempt=0;attempt<15;attempt++){
-    try{bridge=ScanBridge.run(state,pairing,48631);break;}
+    try{bridge=ScanBridge.run(state,pairing,48639);break;}
     catch(java.net.BindException e){if(attempt==14)throw e;Thread.sleep(1000);}
    }
    final var liveBridge=java.util.Objects.requireNonNull(bridge);

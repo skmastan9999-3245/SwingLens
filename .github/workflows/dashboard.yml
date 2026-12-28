@@ -1,7 +1,7 @@
 name: Dashboard regression
 on:
   push:
-    branches: [main, java-runner-v9]
+    branches: [main, java-runner-v9, v9-pairing-repair]
     paths: ['src/**', 'api/**', 'tests/*.js', 'tests/*.mjs', 'package.json', 'vite.config.js', '.github/workflows/dashboard.yml']
   pull_request:
   workflow_dispatch:
@@ -22,3 +22,8 @@ jobs:
       - run: npm run build
       - run: npx playwright install chromium --only-shell
       - run: node tests/dashboard.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v9-breakouts-ui-fixture
+          path: test-artifacts/v9-breakouts-fixture.png
+          if-no-files-found: error

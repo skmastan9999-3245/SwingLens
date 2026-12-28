@@ -61,6 +61,9 @@ public final class ScanBridge implements AutoCloseable {
        };
        body=RunnerState.JSON.writeValueAsBytes(result);
       }
+      case "research-data-status" -> body=RunnerState.JSON.writeValueAsBytes(state.researchData.status());
+      case "research-data-sync" -> body=RunnerState.JSON.writeValueAsBytes(state.researchData.request());
+      case "research-filings" -> body=RunnerState.JSON.writeValueAsBytes(state.researchData.filings(payload.path("symbol").asText(),LocalDate.parse(payload.path("asOf").asText())));
       case "live-report" -> {
        Path live=state.dir.resolve("live-report.json");
        if(!Files.isRegularFile(live)||Files.size(live)>10000000){x.sendResponseHeaders(503,-1);return;}
