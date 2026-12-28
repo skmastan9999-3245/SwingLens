@@ -9,7 +9,8 @@ const site=await preview({preview:{host:'127.0.0.1',port:4182,strictPort:true}})
 const browser=await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH,args:['--no-sandbox']}:{})
 const page=await browser.newPage()
 page.setDefaultTimeout(15000)
-await page.clock.setFixedTime(new Date("2026-12-28T02:41:00+05:30"))
+const fixtureNow=new Date("2026-12-28T11:17:11+05:30")
+await page.clock.setFixedTime(fixtureNow)
 const errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const uid='11111111-1111-1111-1111-111111111111'
@@ -53,10 +54,10 @@ try{
       }
       assert.equal(req.headers()['x-swinglens'],'b'.repeat(64))
       if(action==='pause'||action==='resume'){runnerPaused=action==='pause';return json({ok:true})}
-      if(action==='live-report')return json({state:'ready',provisional:true,generatedAt:new Date().toISOString(),symbols:3,symbolsWithHistory:1,timestampVerified:1,plans:[{symbol:'NSE:TEST-EQ',strategy:'Momentum breakout',trigger:103,stop:98,target:113}],quotes:[{symbol:'NSE:TEST-EQ',price:104,changePct:4,volume:1200,quoteAt:new Date().toISOString(),receivedAt:new Date().toISOString(),verified:true,session:'2026-12-28',open:101,high:105,low:100,high1:100,high5:101,high20:102,relativeVolume:2,rangePercent:80}]})
+      if(action==='live-report')return json({state:'ready',provisional:true,generatedAt:fixtureNow.toISOString(),symbols:3,symbolsWithHistory:1,timestampVerified:1,plans:[{symbol:'NSE:TEST-EQ',strategy:'Momentum breakout',trigger:103,stop:98,target:113}],quotes:[{symbol:'NSE:TEST-EQ',price:104,changePct:4,volume:1200,quoteAt:fixtureNow.toISOString(),receivedAt:fixtureNow.toISOString(),verified:true,session:'2026-12-28',open:101,high:105,low:100,high1:100,high5:101,high20:102,relativeVolume:2,rangePercent:80}]})
       if(action==='history-symbol')return json({symbol:req.postDataJSON().symbol,candles:candles('2026-11-01','2026-12-25')})
-      if(action==='scan-report')return json({state:'ready',generatedAt:new Date().toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
-      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:new Date().toISOString(),lastVerified:new Date().toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
+      if(action==='scan-report')return json({state:'ready',generatedAt:fixtureNow.toISOString(),symbols:3,symbolsWithHistory:3,plans:[]})
+      if(action==='status'){runnerChecks++;return json({protocol:9,version:'9.0.0',paused:runnerPaused,scanner:'ready',broker:'connected',heartbeat:fixtureNow.toISOString(),lastVerified:fixtureNow.toISOString(),symbols:3,candles:1234,covered:3,total:3,updatesEnabled:false,researchEnabled:true,message:'Unsigned fixture',worker:'history ready'})}
       if(action==='backtest-start'){javaJob=true;return json({id:'fixture-job',state:'loading'})}
       if(action==='backtest-status')return json(javaJob?{id:'fixture-job',state:'complete',result:{finalEquity:112500,netReturn:.125,cagr:.125,maxDrawdown:.065,winRate:.5,totalCosts:500,eligibleSymbols:3,tradeCount:0,skippedOrders:0,benchmarkAvailable:true,curve:[{date:'2025-01-01',equity:100000},{date:'2026-01-01',equity:112500}],perStrategy:[],openPositions:[]}}:{id:'',state:'idle'})
       if(action==='backtest-trades')return json({offset:0,total:0,trades:[]})
@@ -66,7 +67,7 @@ try{
       const body=req.postDataJSON()
       if(body.action==='status'){
         checks++
-        return json({connected:true,verifiedAt:new Date().toISOString()})
+        return json({connected:true,verifiedAt:fixtureNow.toISOString()})
       }
       histories++
       symbols.add(body.symbol)

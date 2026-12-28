@@ -95,7 +95,7 @@ async function runnerRequest(port,key,action,fields={},timeout=30000){
 }
 async function discoverRunner(uid,key,wantsV9){
   let issue
-  for(const port of [48639,48631]){
+  for(const port of wantsV9?[48639]:[48639,48631]){
     try{
       const status=await runnerRequest(port,key,'status',{},3500)
       const java=status?.protocol===9&&/^9\.\d+\.\d+$/.test(status.version||'')
