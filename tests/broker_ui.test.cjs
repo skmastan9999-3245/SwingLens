@@ -1,11 +1,11 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
 const src=fs.readFileSync('runner/web/broker.js','utf8'),html=fs.readFileSync('runner/web/broker.html','utf8')
 assert(!html.includes('Current access token'), 'manual token UI must not appear in daily login')
-const ids={};for(const id of ['appId','appSecret','plan','begin','login','loginHint','complete','result','disconnect','brokerStatus','feedState'])ids[id]={value:'',disabled:false,hidden:false,removeAttribute(name){delete this[name]}}
+const ids={};for(const id of ['appId','appSecret','plan','begin','login','loginHint','complete','result','disconnect','brokerStatus','feedState','savedConnection','newApp','rememberRow','remember','vaultNote','savedSummary','resume','change','forget'])ids[id]={value:'',disabled:false,hidden:false,removeAttribute(name){delete this[name]}}
 const window={};window.parent=window
 const reqs=[]
 const ctx={window,document:{getElementById(id){return ids[id]},querySelectorAll(){return [ids.begin,ids.complete,ids.disconnect]}},URL,AbortSignal,setInterval(){},fetch:async(path,opts)=>{reqs.push({path,body:opts.body&&JSON.parse(opts.body)})
- const value=path.endsWith('/status')?{mode:'replay',status:'demo'}:path.endsWith('/start')?{login_url:'https://api-t1.fyers.in/api/v3/generate-authcode?state=fixture'}:path.endsWith('/complete')?{mode:'fyers-smart',state:'verified'}:{mode:'replay'}
+ const value=path.endsWith('/status')?{mode:'replay',status:'demo'}:path.endsWith('/saved')?{available:true,saved:false}:path.endsWith('/start')?{login_url:'https://api-t1.fyers.in/api/v3/generate-authcode?state=fixture'}:path.endsWith('/complete')?{mode:'fyers-smart',state:'verified'}:{mode:'replay'}
  return {ok:true,json:async()=>value}
 }}
 vm.runInNewContext(src,ctx)

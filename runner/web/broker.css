@@ -8,3 +8,5 @@ button:disabled{opacity:.55;cursor:wait}a{color:#1a56c9}.small{font-size:12px;co
 @media(max-width:800px){.broker-grid{grid-template-columns:1fr}.broker-shell{padding:14px}.card{padding:16px}}
 
 .flow-note{padding:14px 18px;border:1px solid #c8d9f4;border-radius:10px;background:#f9fbff;color:#244574}.flow-note strong{display:inline-block;margin-right:8px}.step{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#e7efff;color:#2258de;font-size:15px;margin-right:5px}.step-next{margin-top:22px;padding-top:18px;border-top:1px solid #dce5f0}.redirect-url{display:block;overflow-wrap:anywhere;font-size:12px;padding:10px;background:#f1f5fc;border-radius:7px;color:#244574}input:disabled{background:#f3f6fb}
+
+.remember{display:flex;align-items:flex-start;gap:9px;font-size:13px;color:#244574}.remember input{width:18px;height:18px;flex:0 0 18px;margin:2px 0 0}

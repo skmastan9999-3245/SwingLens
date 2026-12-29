@@ -77,6 +77,11 @@ with tempfile.TemporaryDirectory() as temp:
         except urllib.error.HTTPError as e:assert e.code==403
         else:raise AssertionError('Broker credential API unexpectedly accessible from hosted origin')
         bs=json.loads(get('/api/broker/status'));assert bs['mode']=='replay'
+        meta=json.loads(get('/api/broker/saved'));assert meta['saved']==False and 'digest' not in meta and 'token' not in meta
+        for private in ['/api/broker/saved','/api/broker/forget','/api/broker/auth/start']:
+            try:remote(private,hosted,key)
+            except urllib.error.HTTPError as e:assert e.code==403
+            else:raise AssertionError('Saved credential route accessible from hosted origin')
         # Reject unknown broker mode without calling FYERS or exposing credential values.
         try:post('/api/broker/auth/start',b'{"app_id":"TEST-100","secret":"fixture-secret","redirect":"https://invalid.invalid","mode":"fyers-smart"}')
         except urllib.error.HTTPError as e:assert e.code==400 and b'fixture-secret' not in e.read()

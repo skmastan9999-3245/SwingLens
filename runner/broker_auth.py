@@ -66,11 +66,13 @@ class AuthFlow:
     def __init__(self,clock=time.monotonic):
         self.clock=clock;self.pending=None;self.next_allowed=0
     def begin(self,app_id,secret,redirect,mode):
-        if self.clock()<self.next_allowed:raise ValueError('Wait briefly before starting another FYERS login.')
         app_id=safe_text(app_id,100);secret=safe_text(secret,1024)
-        if not APP.fullmatch(app_id) or mode not in MODES or redirect not in (RECOMMENDED,LOOPBACK):raise ValueError('Use your registered FYERS app ID, redirect URL, and plan.')
+        return self.begin_digest(app_id,hashlib.sha256((app_id+':'+secret).encode()).hexdigest(),redirect,mode)
+    def begin_digest(self,app_id,digest,redirect,mode):
+        if self.clock()<self.next_allowed:raise ValueError('Wait briefly before starting another FYERS login.')
+        if not APP.fullmatch(app_id) or not re.fullmatch(r'[0-9a-f]{64}',digest) or mode not in MODES or redirect not in (RECOMMENDED,LOOPBACK):raise ValueError('Use your registered FYERS app ID, redirect URL, and plan.')
         state=secrets.token_urlsafe(32)
-        self.pending={'app_id':app_id,'digest':hashlib.sha256((app_id+':'+secret).encode()).hexdigest(),'redirect':redirect,'mode':mode,'state':state,'expiry':self.clock()+600}
+        self.pending={'app_id':app_id,'digest':digest,'redirect':redirect,'mode':mode,'state':state,'expiry':self.clock()+600}
         self.next_allowed=self.clock()+10
         return LOGIN+'?'+urllib.parse.urlencode({'client_id':app_id,'redirect_uri':redirect,'response_type':'code','state':state})
     def consume(self,url):

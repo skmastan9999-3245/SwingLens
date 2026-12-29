@@ -1,16 +1,16 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FYERS connection · SwingLens</title><link rel="stylesheet" href="/ui/broker.css"></head><body>
 <main class="broker-shell">
 <div class="broker-heading"><div><span class="eyebrow">PRIVATE BROKER CONNECTION</span><h1>Connect FYERS</h1><p>Read-only market data · One login per day · Credentials stay on this PC.</p></div><span class="pill" id="feedState">Checking runner</span></div>
-<div class="flow-note"><strong>One login. One paste.</strong> Enter your app details, log in on FYERS, then paste the full address from your browser. SwingLens generates the access token for you.</div>
+<div class="flow-note"><strong>Save once. Login daily.</strong> SwingLens can remember your verified app securely on this Windows account, reuse today’s verified token and guide a fresh daily FYERS login.</div>
 <p id="brokerStatus" class="status" role="status">Ready. Start with your FYERS App ID and Secret.</p>
 <div class="broker-grid"><section class="card">
-<h2><span class="step">1</span> Prepare login</h2><p>Use your FYERS non-trading app with Market Data permission.</p>
+<h2><span class="step">1</span> Connect your app</h2><div id="savedConnection" hidden><p id="savedSummary"></p><button id="resume" class="primary">Connect saved FYERS app</button><button id="change">Change app</button><button id="forget" class="danger">Forget saved connection</button></div><div id="newApp"><p>Use your FYERS non-trading app with Market Data permission.</p>
 <label>App ID<input id="appId" autocomplete="off" placeholder="Your FYERS App ID"></label>
 <label>App secret<input id="appSecret" type="password" autocomplete="off" placeholder="Enter securely on this PC"></label>
 <label>Market data plan<select id="plan"><option value="fyers-smart">Standard · Smart shortlist (free)</option><option value="fyers-prime">Prime · Full live universe (paid)</option><option value="fyers">Standard · Manual live watchlist</option></select></label>
 <p class="small">Register this exact redirect URL in the FYERS API dashboard:</p><code class="redirect-url">https://trade.fyers.in/api-login/redirect-uri/index.html</code>
 <p class="small"><a href="https://fyers.in/web/api-dashboard/user-apps" target="_blank" rel="noopener noreferrer">Manage your FYERS app ↗</a></p>
-<button id="begin" class="primary">Prepare login</button>
+<label id="rememberRow" class="remember"><input id="remember" type="checkbox" checked> Remember this verified app and today’s access token on this Windows account</label><p class="small" id="vaultNote">Encrypted with Windows current-user protection. Your actual App Secret, password, PIN, and TOTP are not saved.</p><button id="begin" class="primary">Prepare login</button></div>
 <h2 class="step-next"><span class="step">2</span> Login on FYERS</h2>
 <p>Open the official FYERS site and complete your normal login and 2FA. Never enter your broker password or PIN in SwingLens.</p>
 <a id="login" class="primary link" target="_blank" rel="noopener noreferrer" hidden>Open FYERS login ↗</a>
