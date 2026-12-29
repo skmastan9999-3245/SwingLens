@@ -10,7 +10,41 @@ if(hosted){
  const key=/^#runner=([a-f0-9]{64})$/.exec(location.hash)
  if(key){sessionStorage.setItem('swinglens-bridge',key[1]);history.replaceState(null,'',location.pathname+location.search)}
  $('desktopControl').hidden=false
+ document.body.classList.add('hosted-shell')
+ $('offlineFeatures').hidden=false
+ txt('source','RUNNER OFFLINE')
  for(const a of document.querySelectorAll('a[href^="/desk"]')){a.href=loopback+a.getAttribute('href');a.target='_blank';a.rel='noopener noreferrer'}
+}
+function updatePairState(connected){
+ if(!hosted)return
+ document.body.classList.toggle('connected',connected)
+ $('offlineFeatures').hidden=connected
+ $('setupSteps').hidden=connected
+ $('connectedActions').hidden=!connected
+ $('desktopStop').disabled=!connected
+ $('desktopVersion').classList.toggle('online',connected)
+}
+async function releaseCheck(){
+ const el=$('downloadRunner'),fixed='https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe'
+ try{
+  const r=await fetch('https://api.github.com/repos/skmastan9999-3245/SwingLens/releases/tags/hybrid-v3.0.0',{cache:'no-store',signal:AbortSignal.timeout(6000)})
+  if(!r.ok)throw Error()
+  const d=await r.json()
+  if(d.draft||d.prerelease||!d.assets?.some(a=>a.name==='SwingLensHybridSetup.exe'&&a.browser_download_url===fixed&&a.size>0))throw Error()
+  el.href=fixed;el.textContent='Download Windows runner ↓'
+  txt('releaseStatus','Installer available · Windows x64')
+ }catch{
+  el.href='https://github.com/skmastan9999-3245/SwingLens/releases';el.textContent='View releases ↗'
+  txt('releaseStatus','Installer is not available yet, or release check failed.')
+ }
+}
+if(hosted){
+ updatePairState(false)
+ releaseCheck()
+ setInterval(releaseCheck,120000)
+ for(const a of document.querySelectorAll('nav a, footer a'))a.addEventListener('click',e=>{
+  if(!document.body.classList.contains('connected')){e.preventDefault();txt('desktopStatus','Start or pair the runner first to open this tool.');$('desktopControl').scrollIntoView({behavior:'smooth'})}
+ })
 }
 function apiFetch(path,options={}){
  if(!hosted)return fetch(path,options)
@@ -61,9 +95,9 @@ let pageSize=100
 $('more').onclick=()=>{pageSize+=100;paint()}
 $('search').oninput=$('only').onchange=()=>{pageSize=100;paint()}
 for(const b of document.querySelectorAll('[data-m]'))b.onclick=()=>{minutes=+b.dataset.m;document.querySelector('.active').classList.remove('active');b.classList.add('active');pick(selected)}
-const onStreamError=()=>{txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){txt('desktopStatus','Local runner unavailable. Start / pair it, or open the private local dashboard.');txt('desktopVersion','Not connected')}}
+const onStreamError=()=>{txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){updatePairState(false);txt('desktopStatus',sessionStorage.getItem('swinglens-bridge')?'Runner is offline. Start it again, then allow local network access.':'Install the Windows runner, then click Start to pair this browser.');txt('desktopVersion','● Not connected');txt('source','RUNNER OFFLINE')}}
 function updateRunner(e){
- data=JSON.parse(e.data);if(hosted){txt('desktopVersion','Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode)};const demo=['replay','csv'].includes(data.mode)
+ data=JSON.parse(e.data);if(hosted){updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode)};const demo=['replay','csv'].includes(data.mode)
  const stale=!demo&&(!data.last||data.now-data.last>15)
  txt('source',data.mode==='replay'?'SYNTHETIC REPLAY':data.mode==='csv'?'CSV REPLAY':data.mode.toUpperCase()+' · PRIVATE')
  txt('services',' · '+data.bus+' / '+data.db)

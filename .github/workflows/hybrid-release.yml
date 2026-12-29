@@ -1,14 +1,9 @@
-name: Hybrid signed Windows release
+name: Hybrid attested Windows release
 on:
   push:
     branches: [main]
     paths: ['runner/**', 'public/**', 'app/screen.html', 'desktop/**', '.github/workflows/hybrid-release.yml']
   workflow_dispatch:
-    inputs:
-      bootstrap:
-        description: 'Build initial installer candidate for manual trust review (does not publish)'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -43,13 +38,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/check.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  signed:
+  release:
     if: github.ref == 'refs/heads/main'
     needs: verify
     runs-on: windows-2022
     environment: swinglens-hybrid-release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,35 +54,53 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install cryptography pyinstaller
-      - name: Check trusted bootstrap before issuing a worker update
-        if: ${{ !inputs.bootstrap }}
+      - run: pip install pyinstaller cryptography
+      - name: Determine immutable release version and trusted root
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PUBLIC_KEY: ${{ vars.SWINGLENS_HYBRID_PUBLIC_X509_B64 }}
-          APPROVED_INSTALLER_SHA: ${{ vars.SWINGLENS_HYBRID_APPROVED_INSTALLER_SHA256 }}
         shell: pwsh
         run: |
-          if (!$env:APPROVED_INSTALLER_SHA -or $env:APPROVED_INSTALLER_SHA -notmatch '^[a-fA-F0-9]{64}$') { throw 'Bootstrap installer hash not approved. No automatic release.' }
-          gh release download hybrid-v3.0.0 --dir trusted --pattern SwingLensHybridSetup.exe --pattern hybrid-manifest.json --pattern hybrid-manifest.sig --pattern hybrid-payload.zip
-          if ($LASTEXITCODE -ne 0) { throw 'No approved bootstrap release' }
-          if ((Get-FileHash trusted/SwingLensHybridSetup.exe -Algorithm SHA256).Hash -ne $env:APPROVED_INSTALLER_SHA) { throw 'Bootstrap installer hash mismatch' }
-          python desktop/verify_bootstrap.py trusted $env:PUBLIC_KEY
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Sign Hybrid worker
-        env:
-          SWINGLENS_HYBRID_SIGNING_PKCS8_B64: ${{ secrets.SWINGLENS_HYBRID_SIGNING_PKCS8_B64 }}
-          SWINGLENS_HYBRID_PUBLIC_X509_B64: ${{ vars.SWINGLENS_HYBRID_PUBLIC_X509_B64 }}
-          BOOTSTRAP: ${{ inputs.bootstrap }}
-        shell: pwsh
-        run: |
-          $version=if ($env:BOOTSTRAP -eq 'true') {'3.0.0'} else {"3.0.$env:GITHUB_RUN_NUMBER"}
+          $list=gh release list --limit 100 --json tagName,isDraft,isPrerelease
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to verify release state' }
+          $versions=@($list|ConvertFrom-Json|Where-Object {!$_.isDraft -and !$_.isPrerelease -and $_.tagName -match '^hybrid-v3\.\d+\.\d+$'})
+          $boot=@($versions|Where-Object {$_.tagName -eq 'hybrid-v3.0.0'})
+          $isBootstrap=$boot.Count -eq 0
+          if($isBootstrap -and $versions.Count){throw 'Existing signed worker without the required bootstrap; investigate'}
+          $version=if($isBootstrap){'3.0.0'}else{ $v=$versions|ForEach-Object{[version]($_.tagName.Substring(8))}|Sort-Object -Descending|Select-Object -First 1; "3.$($v.Minor).$($v.Build+1)" }
           "SWING_VERSION=$version" >> $env:GITHUB_ENV
-          python desktop/make_release.py $version
+          "SWING_BOOTSTRAP=$($isBootstrap.ToString().ToLower())" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force desktop/dist/bootstrap | Out-Null
+          $root=gh attestation trusted-root
+          if ($LASTEXITCODE -ne 0 -or !$root){throw 'Could not acquire verified Sigstore trust root'}
+          $root|Set-Content desktop/dist/bootstrap/trusted-root.jsonl -Encoding utf8
+          Copy-Item (Get-Command gh.exe).Source desktop/dist/bootstrap/gh.exe
+          if(!$isBootstrap){
+            gh release download hybrid-v3.0.0 --dir trusted --pattern SwingLensHybridSetup.exe --pattern SwingLensHybridSetup.bundle.json --pattern hybrid-manifest.json --pattern hybrid-manifest.bundle.json --pattern hybrid-payload.zip
+            if ($LASTEXITCODE -ne 0) { throw 'Previously published bootstrap assets missing' }
+            python desktop/verify_bootstrap.py trusted desktop/dist/bootstrap/gh.exe desktop/dist/bootstrap/trusted-root.jsonl
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build worker archive and manifest
+        shell: pwsh
+        run: |
+          python desktop/make_release.py $env:SWING_VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build installer candidate
-        if: inputs.bootstrap
+      - name: Attest worker manifest through GitHub OIDC
+        id: attest_worker
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: desktop/dist/bootstrap/hybrid-manifest.json
+      - name: Verify worker attestation offline using pinned repo/workflow/ref
+        env:
+          BUNDLE_PATH: ${{ steps.attest_worker.outputs.bundle-path }}
+        shell: pwsh
+        run: |
+          Copy-Item $env:BUNDLE_PATH desktop/dist/bootstrap/hybrid-manifest.bundle.json
+          python -c "import sys;sys.path.insert(0,'desktop');from attestation import verify_file;from pathlib import Path;p=Path('desktop/dist/bootstrap');verify_file(p/'hybrid-manifest.json',p/'hybrid-manifest.bundle.json',p/'gh.exe',p/'trusted-root.jsonl')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build one-time Windows installer
+        if: env.SWING_BOOTSTRAP == 'true'
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --onefile --windowed --name SwingLensLauncher --distpath desktop/dist --workpath desktop/build --specpath desktop desktop/launcher.py
@@ -95,23 +110,28 @@ jobs:
           & $iscc desktop/SwingLensHybrid.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-FileHash desktop/dist/SwingLensHybridSetup.exe -Algorithm SHA256
-      - uses: actions/upload-artifact@v4
-        if: inputs.bootstrap
+      - name: Attest exact installer
+        if: env.SWING_BOOTSTRAP == 'true'
+        id: attest_installer
+        uses: actions/attest-build-provenance@v3
         with:
-          name: reviewed-hybrid-bootstrap-candidate
-          path: |
-            desktop/dist/SwingLensHybridSetup.exe
-            desktop/dist/bootstrap/hybrid-manifest.json
-            desktop/dist/bootstrap/hybrid-manifest.sig
-            desktop/dist/bootstrap/hybrid-payload.zip
-            desktop/dist/bootstrap/release-public.der
-          if-no-files-found: error
-      - name: Publish signed worker release
-        if: ${{ !inputs.bootstrap }}
+          subject-path: desktop/dist/SwingLensHybridSetup.exe
+      - name: Verify installer before publication
+        if: env.SWING_BOOTSTRAP == 'true'
+        env:
+          BUNDLE_PATH: ${{ steps.attest_installer.outputs.bundle-path }}
+        shell: pwsh
+        run: |
+          Copy-Item $env:BUNDLE_PATH desktop/dist/SwingLensHybridSetup.bundle.json
+          python -c "import sys;sys.path.insert(0,'desktop');from attestation import verify_file;from pathlib import Path;p=Path('desktop/dist');verify_file(p/'SwingLensHybridSetup.exe',p/'SwingLensHybridSetup.bundle.json',p/'bootstrap'/'gh.exe',p/'bootstrap'/'trusted-root.jsonl')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish attested immutable release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: pwsh
         run: |
-          gh release create "hybrid-v$env:SWING_VERSION" desktop/dist/bootstrap/hybrid-manifest.json desktop/dist/bootstrap/hybrid-manifest.sig desktop/dist/bootstrap/hybrid-payload.zip --target $env:GITHUB_SHA --latest=false --title "SwingLens Hybrid $env:SWING_VERSION" --notes "Verified worker update. Installed runner checks this channel at next Run."
+          $assets=@('desktop/dist/bootstrap/hybrid-manifest.json','desktop/dist/bootstrap/hybrid-manifest.bundle.json','desktop/dist/bootstrap/hybrid-payload.zip')
+          if($env:SWING_BOOTSTRAP -eq 'true'){$assets+=@('desktop/dist/SwingLensHybridSetup.exe','desktop/dist/SwingLensHybridSetup.bundle.json')}
+          gh release create "hybrid-v$env:SWING_VERSION" @assets --target $env:GITHUB_SHA --latest=false --title "SwingLens Hybrid $env:SWING_VERSION" --notes "GitHub OIDC-attested build from main. Worker verifies provenance and payload SHA-256 before execution. Installer is not Windows Authenticode-signed. No broker credentials or orders."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

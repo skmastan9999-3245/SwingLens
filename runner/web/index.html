@@ -1,15 +1,23 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SwingLens · Private terminal</title><link rel="stylesheet" href="/ui/style.css"></head>
+<title>SwingLens · Private terminal</title><link rel="stylesheet" href="/ui/style.css?v=3.1"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <nav><b>Market runner</b><a href="/desk">Screener ↗</a><a href="/desk#eps">EPS scanner ↗</a><a href="#research">Backtest</a></nav>
 <span id="source">Starting…</span></header>
 <main>
-<section class="box" id="desktopControl" hidden><div class="bar"><h2>Windows Runner · one-click</h2><span id="desktopVersion">Not connected</span></div>
-<p id="desktopStatus" role="status">Install the trusted runner once. Start it from this page; your FYERS data stays on this PC.</p>
-<div class="bar"><a class="run" href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe" target="_blank" rel="noopener noreferrer">Download Windows runner</a><a class="run" href="swinglens-hybrid://start">Start / pair runner</a><button type="button" id="desktopStop">Stop runner</button><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open private local dashboard</a></div>
-<p class="caption">First download requires a published approved signed release. Allow the browser to open SwingLens and access this local network only when prompted. If connection fails use the private dashboard.</p></section>
+<section id="desktopControl" class="setup-card" hidden>
+  <div class="setup-top"><div><span class="eyebrow">SWINGLENS HYBRID · WINDOWS</span><h1>Market Runner</h1><p>Your private live trading research workstation.</p></div><span class="connection-pill" id="desktopVersion"><span>●</span> Not connected</span></div>
+  <div class="setup-status" role="status"><span class="status-symbol">ⓘ</span><span id="desktopStatus">Install the Windows runner once, then connect it here.</span></div>
+  <div class="setup-steps" id="setupSteps">
+    <article><span class="step-no">01</span><div><h3>Download</h3><p>Get the verified Windows installer.</p></div><a class="primary-btn" id="downloadRunner" href="https://github.com/skmastan9999-3245/SwingLens/releases" target="_blank" rel="noopener noreferrer">Check release ↗</a><small id="releaseStatus">Checking latest installer…</small></article>
+    <article><span class="step-no">02</span><div><h3>Start &amp; pair</h3><p>Open the installed runner and choose FYERS or Kite.</p></div><a class="secondary-btn" id="desktopStart" href="swinglens-hybrid://start">Start runner ↗</a><small>Allow the app to open if prompted.</small></article>
+    <article><span class="step-no">03</span><div><h3>Analyze live</h3><p>Prices, candles, signals and backtests stay on this PC.</p></div><a class="text-btn" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open local dashboard ↗</a><small>Private fallback when the runner is active.</small></article>
+  </div>
+  <div id="connectedActions" class="connected-actions" hidden><a class="secondary-btn" href="swinglens-hybrid://start">Open runner</a><button class="stop-btn" type="button" id="desktopStop">Stop runner</button><a class="text-btn" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Private local dashboard ↗</a></div>
+  <div class="setup-note">🔒 Broker credentials are entered only in the Windows app. No automatic orders or public redistribution of your market data.</div>
+</section>
+<div id="offlineFeatures" hidden class="feature-grid"><article><span class="feature-icon">↗</span><h3>Live Market Watch</h3><p>Real quotes, candles and volume from your own connected broker.</p></article><article><span class="feature-icon">◎</span><h3>Smart Universe</h3><p>Standard shortlist or Prime full-market mode, with API usage limits.</p></article><article><span class="feature-icon">✦</span><h3>Strategy Research</h3><p>EPS screening, signal history and historical backtesting.</p></article></div>
 <div class="info"><div><span class="dot" id="dot"></span><strong id="connection">Waiting for Java</strong> <span id="services"></span></div><span id="clock"></span></div>
 <div id="warning" hidden role="alert"></div>
 <div class="work">
@@ -24,7 +32,7 @@
 <canvas id="plot" aria-label="Closed candlesticks with EMA 20 and volume"></canvas>
 <div class="caption"><span class="key"></span> EMA 20 &nbsp; · &nbsp; Volume &nbsp; · &nbsp; Drag to pan · Wheel to zoom · Faded bars are incomplete</div></section>
 </div>
-<section><div class="bar"><h2>Signal alerts (history) <span id="signalCount"></span></h2><span id="scans"></span></div>
+<section id="historyAlerts"><div class="bar"><h2>Signal alerts (history) <span id="signalCount"></span></h2><span id="scans"></span></div>
 <div class="caption">5-minute close reference · 5% stop · 10% target · Indicative levels only. No orders.</div>
 <div class="log"><table><thead><tr><th>Bar start · IST</th><th>Stock</th><th>Setup</th><th>RVOL</th><th>EPS beat</th><th>Ref ₹</th><th>Stop ₹</th><th>Target ₹</th></tr></thead><tbody id="signals"></tbody></table></div></section>
 <section id="universe" hidden><div class="bar"><h2>Smart Universe Scanner</h2><span id="universeStatus"></span></div>
@@ -37,4 +45,4 @@
 <div class="caption" id="note">Next open · 10 bars maximum · 0.30% round trip · Stop first on ambiguous bars. Daily CSV uses data/daily.csv.</div>
 <div class="log"><table><thead><tr><th>Setup</th><th>Stocks</th><th>Entries</th><th>Target</th><th>SL</th><th>Time</th><th>Win %</th><th>Avg net</th></tr></thead><tbody id="results"></tbody></table></div></section>
 <footer>Private workstation · Read-only market data · <span id="eps"></span> · <a href="/desk#eps">Manage EPS reports</a></footer>
-</main><script src="/ui/runner.js"></script></body></html>
+</main><script src="/ui/runner.js?v=3.1"></script></body></html>

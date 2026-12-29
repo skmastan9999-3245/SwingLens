@@ -4,12 +4,14 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 from update import *
+from attestation import verify_file, REPO_ID
 class TestUpdate(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);self.key=Ed25519PrivateKey.generate()
   self.pub=self.key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
-  self.boot=self.root/'bootstrap';self.boot.mkdir();(self.boot/'release-public.der').write_bytes(self.pub)
+  self.boot=self.root/'bootstrap';self.boot.mkdir()
   self.make(self.boot,'3.0.0')
+ def verify_fixture(self,raw,sig):self.key.public_key().verify(sig,raw)
  def tearDown(self):self.tmp.cleanup()
  def make(self,d,v):
   p=d/PAYLOAD
@@ -20,8 +22,8 @@ class TestUpdate(unittest.TestCase):
   return raw,self.key.sign(raw),p
  def test_signature_and_hash(self):
   raw=(self.boot/MANIFEST).read_bytes();sig=(self.boot/SIG).read_bytes()
-  m=verified_manifest(raw,sig,self.pub)
-  with self.assertRaises(Exception):verified_manifest(raw+b' ',sig,self.pub)
+  m=verified_manifest(raw,sig,self.verify_fixture)
+  with self.assertRaises(Exception):verified_manifest(raw+b' ',sig,self.verify_fixture)
   verify_payload(self.boot/PAYLOAD,m)
   with (self.boot/PAYLOAD).open('ab') as f:f.write(b'corrupt')
   with self.assertRaises(ValueError):verify_payload(self.boot/PAYLOAD,m)
@@ -35,12 +37,12 @@ class TestUpdate(unittest.TestCase):
   with self.assertRaises(ValueError):extract(p,self.root/'dest')
   self.assertFalse((self.root/'escape').exists())
  def test_clean_slot(self):
-  up=Updater(self.root/'state',self.boot)
+  up=Updater(self.root/'state',self.boot,verify=self.verify_fixture)
   v=up.bootstrap_version();self.assertEqual(v,'3.0.0')
   d=up.installed(v);(d/'runner'/'launch.py').write_text('modified')
   self.assertEqual((up.installed(v)/'runner'/'launch.py').read_text(),'# fixture')
  def test_offline_fallback_and_floor(self):
-  up=Updater(self.root/'state',self.boot)
+  up=Updater(self.root/'state',self.boot,verify=self.verify_fixture)
   with patch('update.fetch',side_effect=OSError):
    current,candidate,floor=up.candidates()
   self.assertEqual((current,candidate,floor),('3.0.0',None,'3.0.0'))
@@ -55,4 +57,14 @@ class TestUpdate(unittest.TestCase):
   # Failure/interrupt keeps floor at 3.0.1 and previous confirmed worker.
   with patch('update.fetch',return_value=resp):self.assertEqual(up.candidates(),('3.0.0',None,'3.0.1'))
   up.confirm('3.0.1','3.0.1');self.assertEqual(up.read()['current'],'3.0.1')
+ def test_attestor_command_policy(self):
+  from types import SimpleNamespace
+  p=self.root/'dummy';p.write_text('fixture')
+  good=json.dumps([{"verificationResult":{"signature":{"certificate":{"sourceRepositoryIdentifier":REPO_ID}}}}])
+  with patch('attestation.subprocess.run',return_value=SimpleNamespace(returncode=0,stdout=good)) as run:
+   self.assertTrue(verify_file(p,p,p,p))
+   args=run.call_args.args[0];self.assertIn('--source-ref',args);self.assertIn('refs/heads/main',args);self.assertIn('--deny-self-hosted-runners',args)
+  bad=good.replace(REPO_ID,'invalid')
+  with patch('attestation.subprocess.run',return_value=SimpleNamespace(returncode=0,stdout=bad)):
+   with self.assertRaises(ValueError):verify_file(p,p,p,p)
 if __name__=='__main__':unittest.main()
