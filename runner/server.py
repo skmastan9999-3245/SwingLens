@@ -10,7 +10,7 @@ from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
 from strategies import IST,evaluate,eps_for,earnings,plan,summary,backtest,date,SYMBOL,contiguous
 from storage import Database
 from smart_universe import Universe
-from broker_auth import AuthFlow,exchange,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
+from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
 
 DATA.mkdir(exist_ok=True)
 CFG_PATH=(DATA/'settings.json') if os.environ.get('SWING_DATA_DIR') else ROOT/'settings.json'
@@ -311,8 +311,9 @@ async def broker_start(req:Request):
 async def complete_fyers(url):
     app_id,digest,code,mode=auth.consume(url)
     token=await asyncio.to_thread(exchange,digest,code)
+    await asyncio.to_thread(verify_market_token,app_id,token)
     await switch_mode(mode,app_id+':'+token)
-    return {'state':'authorization accepted; waiting for provider data','mode':MODE}
+    return {'state':'authorization and market quote verified; waiting for live ticks','mode':MODE}
 @app.post('/api/broker/auth/complete')
 async def broker_complete(req:Request):
     try:
@@ -330,8 +331,9 @@ async def broker_token(req:Request):
     try:
         r=await req.json();app_id=safe_text(r['app_id'],100);token=safe_text(r['access_token'],8192)
         if not APP.fullmatch(app_id) or r['mode'] not in MODES:raise ValueError('Invalid FYERS app or plan.')
+        await asyncio.to_thread(verify_market_token,app_id,token)
         await switch_mode(r['mode'],app_id+':'+token)
-        return {'state':'token supplied; waiting for provider data','mode':MODE}
+        return {'state':'access token and market quote verified; waiting for live ticks','mode':MODE}
     except (ValueError,KeyError,TypeError) as e:return JSONResponse({'error':str(e) if isinstance(e,ValueError) else 'Invalid token'},400)
 @app.post('/api/broker/disconnect')
 async def broker_disconnect():

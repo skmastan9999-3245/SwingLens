@@ -17,16 +17,18 @@ async function act(fn){
 }
 by('begin').onclick=()=>act(async()=>{
  const secret=by('appSecret').value.trim()
- by('appSecret').value=''
+ by('appSecret').value='';by('appSecret').placeholder='Enter securely on this PC'
+ by('login').hidden=true;by('login').removeAttribute('href')
  const d=await call('auth/start',{app_id:by('appId').value.trim(),secret,redirect:by('redirect').value,mode:by('plan').value})
  const u=new URL(d.login_url);if(u.origin!=='https://api-t1.fyers.in'||u.pathname!=='/api/v3/generate-authcode')throw Error('Unexpected login URL.')
  by('login').href=u.href;by('login').hidden=false
- say('Open FYERS login, authorize the app yourself, then return here.')
+ by('appSecret').placeholder='Prepared securely; secret cleared'
+ say('Login prepared securely. Open FYERS login, authorize, then paste the full returned URL.')
 })
 by('complete').onclick=()=>act(async()=>{
  const redirect_url=by('result').value.trim();by('result').value=''
+ by('login').hidden=true;by('login').removeAttribute('href');by('appSecret').placeholder='Enter secret for a fresh login'
  const d=await call('auth/complete',{redirect_url})
- by('login').removeAttribute('href');by('login').hidden=true
  say('FYERS '+d.state+'. Mode: '+d.mode+'. Check the runner status; fresh ticks require a live exchange session.')
 })
 by('manual').onclick=()=>act(async()=>{

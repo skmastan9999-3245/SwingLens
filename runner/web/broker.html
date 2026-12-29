@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FYERS connection · SwingLens</title><link rel="stylesheet" href="/ui/broker.css"></head><body>
 <main class="broker-shell">
 <div class="broker-heading"><div><span class="eyebrow">PRIVATE BROKER CONNECTION</span><h1>Connect FYERS</h1><p>Read-only market data · Credentials are processed directly on this PC.</p></div><span class="pill" id="feedState">Checking runner</span></div>
+<p id="brokerStatus" class="status" role="status">No credentials are stored in browser storage, GitHub or Vercel. Authorization state expires in ten minutes. A market quote is checked before a feed starts.</p>
 <div class="broker-grid"><section class="card">
 <h2>1 · Set up your FYERS app</h2><p>Use the Market Data non-trading app and its exact registered redirect URL. Do not enter your broker password, PIN or TOTP in SwingLens.</p>
 <label>App ID<input id="appId" autocomplete="off" placeholder="Your FYERS App ID"></label>
@@ -16,9 +17,9 @@
 <label>FYERS redirect result URL<input id="result" type="password" autocomplete="off" placeholder="Paste the full returned URL"></label>
 <button id="complete" class="primary">Authorize &amp; start feed</button>
 <div class="divider"></div>
-<details><summary>Already have a current access token?</summary><label>Current access token<input id="token" type="password" autocomplete="off"></label><button id="manual">Start with current token</button></details>
+<details><summary>Already have a current access token?</summary><p class="small">Use only an access token previously exchanged via the FYERS API. The auth code on the login redirect page is not an access token.</p><label>Current access token<input id="token" type="password" autocomplete="off"></label><button id="manual">Start with current token</button></details>
 <p class="small">With the local callback option, the provider redirects directly to the runner and no paste is needed if accepted. Daily login is still required.</p>
 <button id="disconnect" class="danger">Disconnect FYERS / return to replay</button>
 </section></div>
-<p id="brokerStatus" class="status" role="status">No credentials are stored in browser storage, GitHub or Vercel. FYERS auth state is single use and expires in ten minutes.</p>
+
 </main><script src="/ui/broker.js"></script></body></html>
