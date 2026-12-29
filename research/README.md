@@ -1,0 +1,17 @@
+# 2026 screener report
+
+The three files ending in -2026.csv summarize a browser run of Backtest & save all. Requested 1 January through 28 December 2026. EkDost NSE EQ archive actually available through 24 December with 242 sessions in range. The run used a 50-session warm-up download, 1.5× volume, original 2 ATR stop, 1:3 target, five sessions maximum holding, 0.20% round-trip cost and 5 basis points of slippage per side. 2,901 of 3,054 symbols were tested. Nifty relative strength and growth lacked matched inputs. Annual independent backtests differ from the separate portfolio results in holdout.csv and walk-forward.csv.
+
+Momentum had 1,778 net winners. Of 4,387 trades, 1,153 exited via stops (903 distinct symbols), 88 via targets, 3,061 via time limit and 85 at period end. The levels and trailing files replay those same entries without the fixed profit cap. For example, an entry hitting 3R can subsequently reach 4R or be stopped. The levels are cumulative. Rare extremes can be driven by data problems, corporate actions or illiquid prints. These summaries do not establish a reliable edge.
+
+## V9.1 matched comparison
+
+The separate retest-comparison-2026.csv records the results of two new runs of Breakout retest and Momentum breakout using identical EkDost NSE EQ data for each pair. The browser backtests requested 1 Jan through 28 Dec 2026. The available dates ended on 24 Dec. Both tests kept the initial 5% stop, a five-session maximum hold and 1.5× relative volume. Entry occurs at the next available open. Prices include 5 basis points of slippage on each side and net returns deduct 0.20% round-trip costs. Targets are measured from the entry fill. Mean net is per trade, with overlapping positions allowed across symbols. Both strategies had negative mean net returns. These are historical research results. No out-of-sample profitability has been established.
+
+## V9.2 VWAP
+
+vwap-comparison.csv contains all six runs for each of two samples. These were recorded from the application on 28 December 2026 IST using the third-party EkDost NSE daily archive. The current-year request covered 1 January through 28 December 2026. The archive ended on 24 December. The second run covered 3 March through 31 December 2025 to allow 50 prior sessions from the archive beginning on 9 December 2024. The tests used 2,901 and 2,424 eligible symbols respectively, including symbols without trades. The rule thresholds were fixed before the first test and were identical across samples.
+
+All positions used an original 5% fixed stop and a 15% or 20% target from simulated entry. Maximum holding periods count the entry day. No trailing stops were applied. A winning trade is a positive net result after 0.20% round trip and five basis points slippage per side. Target and stop counts include opening gaps. Time exits can win or lose. Period-end exits use the last available close, including early data cutoffs. All twelve mean net returns were negative. Figures are equally weighted per trade. No account-level rate of return was computed.
+
+The archive can include funds, incomplete histories, illiquid symbols, price limits, adjustment errors and missing dates. Entry and stop fills may be unavailable in practice. The tests do not model liquidity or portfolio capacity. Indicators use completed observations with the same 50-bar warm-up as other strategies. The two windows have different symbol coverage.

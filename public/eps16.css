@@ -1,0 +1,26 @@
+body.epsOpen main>:not(#epsDesk):not(footer){display:none!important}
+body.epsOpen nav button.on:not(#epsTab){border-color:transparent;background:none}
+#epsDesk{flex:1;overflow:auto;background:linear-gradient(135deg,#eef6ff,#f6f4ff);padding:22px var(--edge);color:#122849}
+#epsDesk>*{margin:0 auto 15px;max-width:1360px}
+#epsDesk .tools,#epsDesk .row{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+#epsDesk label{display:grid;gap:4px;color:#243c65;font-weight:600}
+#epsDesk input,#epsDesk select,#epsDesk button{min-height:40px;max-width:100%}
+#epsDesk input[type=file]{padding:7px;max-width:280px}
+#epsDesk details,#epsLocal,#epsDesk .scroll,#epsControls{padding:15px;background:white;border:1px solid #cfdef2;border-radius:12px}
+#epsDesk summary,#epsDesk a{color:#284bc1;font-weight:650;cursor:pointer}
+#epsDesk p{margin-top:6px;line-height:1.5;color:#263e60}
+#epsDesk .scroll{overflow:auto;padding:0;max-height:58vh}
+#epsDesk table{width:100%;min-width:800px}
+#epsDesk td,#epsDesk th{padding:12px;font-size:15px;text-align:right}
+#epsDesk td:first-child,#epsDesk th:first-child{text-align:left;font-weight:700}
+#epsDesk td button{margin-left:auto;min-height:32px;color:#174eb3}
+#epsDesk small{display:block}
+#epsDesk b{color:#293bb0}
+#epsDesk .gain{color:#006347;background:#e3fbef;font-weight:750}
+#epsDesk .miss{color:#a52446;background:#fff2f5}
+#epsDesk #epsLocal details{border:none;padding:8px 0 0}
+@media(max-width:650px){#epsDesk label{max-width:100%}#epsDesk .row{align-items:start}#epsDesk .tools{gap:8px}#epsDesk select{max-width:165px}}
+#epsDesk #epsResult{border:1px solid #c6dddd;border-radius:12px;background:#effffa;padding:14px;line-height:1.6}
+#epsDesk .tools{margin:10px auto}
+#epsQuery{color:#3422a2;overflow-wrap:anywhere}
+#epsDesk label input[type=number]{max-width:145px}

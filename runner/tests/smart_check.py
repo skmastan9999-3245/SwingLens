@@ -1,0 +1,102 @@
+import sys,time,tempfile,os,json,unittest,asyncio
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from smart_universe import *
+from datetime import timedelta
+from unittest.mock import patch,AsyncMock
+from strategies import eps_for,contiguous,backtest
+class SmartTests(unittest.TestCase):
+    def setUp(self):
+        self.now=time.time()
+        self.names=[f"ST{i:04}" for i in range(5000)]
+    def fixture(self, names):
+        return {"s":"ok","d":[{"n":f"NSE:{s}-EQ","s":"ok","v":{"lp":110+i/100,"high_price":113,"low_price":100,"prev_close_price":100,"volume":10000+i}} for i,s in enumerate(names)]}
+    def test_master_exact(self):
+        raw={f"NSE:{s}-EQ":{"tradeStatus":1} for s in self.names}
+        raw.update({"NSE:DEAD-EQ":{"tradeStatus":0},"NSE:NIFTY-INDEX":{"tradeStatus":1}})
+        self.assertEqual(len(master_symbols(raw)),5000)
+        self.assertEqual(len(batches(self.names)),100)
+        self.assertEqual(max(map(len,batches(self.names))),50)
+    def test_5000_snapshot_and_priority(self):
+        rows={}
+        for batch in batches(self.names):
+            rows.update(quote_rows(self.fixture(batch),set(batch),self.now))
+        self.assertEqual(len(rows),5000)
+        yesterday=datetime.fromtimestamp(self.now,IST).date()-timedelta(days=1)
+        ranked=rank_quotes(rows,{self.names[-1]:[(yesterday,20)]},{self.names[-2]},self.now)
+        self.assertEqual(ranked[0]["s"],self.names[-1])
+        picks=select(ranked,[],["ST0000","ST0001"],{},self.now)
+        self.assertEqual(len(set(picks)),100)
+        self.assertIn(self.names[-1],picks)
+        self.assertIn(self.names[-2],picks)
+        fresh=select(list(reversed(ranked)),picks,["ST0000","ST0001"],dict.fromkeys(picks,self.now),self.now+600)
+        self.assertEqual(set(picks),set(fresh))
+        rotated=select(list(reversed(ranked)),picks,["ST0000","ST0001"],dict.fromkeys(picks,self.now),self.now+7000)
+        self.assertLessEqual(len(set(rotated)-set(picks)),10)
+        self.assertIn("ST0000",rotated)
+        self.assertEqual(len(rank_quotes(rows,{},set(),self.now+901)),0)
+    def test_budget_restart_and_pause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"ledger.json"
+            b=Budget(path,"2026-12-29")
+            for _ in range(38*100):self.assertTrue(b.reserve("quotes"))
+            for _ in range(40):self.assertTrue(b.reserve("screeners"))
+            self.assertFalse(b.reserve("screeners"))
+            b=Budget(path,"2026-12-29")
+            self.assertEqual(b.state["quotes"],3800)
+            for _ in range(200):self.assertTrue(b.reserve("quotes"))
+            self.assertFalse(b.reserve("quotes"))
+            b.pause();self.assertFalse(Budget(path,"2026-12-29").reserve("screeners"))
+            self.assertTrue(Budget(path,"2026-12-30").reserve("quotes"))
+    def test_quote_errors(self):
+        r=self.fixture(["ST0001","ST0002"]);r["d"][1]["s"]="error"
+        self.assertEqual(list(quote_rows(r,{"ST0001","ST0002"},self.now)),["ST0001"])
+        self.assertEqual(quote_rows({"s":"error"},set(),self.now),{})
+    def test_screener(self):
+        conf={"s":"ok","data":{"universes":[{"id":"cs001","name":"All Stocks"}],"screeners_standard":[{"id":"high_volume_breakout","name":"High breakout","category":"Breakout with Volume","supported_params":["universe","timeframe"],"allowed_timeframes":["t0"]}]}}
+        self.assertEqual(screener_spec(conf),{"screener_id":"high_volume_breakout","universe":"cs001","timeframe":"t0"})
+        response={"s":"ok","data":{"last_update_time":int(self.now),"header":[{"unique_key":"symbolticker"}],"body":[["NSE:ST0001-EQ"],["BSE:ST0002-EQ"]]}}
+        self.assertEqual(screener_symbols(response,self.now),{"ST0001"})
+        self.assertEqual(screener_symbols(response,self.now+901),set())
+    def test_rate_limit_fail_closed(self):
+        async def check():
+            with tempfile.TemporaryDirectory() as tmp:
+                u=Universe({"symbols":["ST0000"]});u.budget=Budget(Path(tmp)/"q.json")
+                with patch("smart_universe.SPACING",0):
+                    self.assertIsNone(await u.call("quotes",lambda:{"code":429,"s":"error"}))
+                    self.assertTrue(u.budget.state["paused"])
+                    self.assertIsNone(await u.call("quotes",lambda:self.fail("must not send after rate limit")))
+        asyncio.run(check())
+    def test_no_cross_gap_signal(self):
+        a=[dict(t=300*i,o=100,h=101,l=99,c=100,v=100) for i in range(31)]
+        a[20].update(c=102,h=103,v=200);a[21].update(h=115)
+        self.assertTrue(contiguous(a))
+        self.assertEqual(len(backtest({"X":a},{},15,require_contiguous=True)),1)
+        for b in a[15:]:b["t"]+=300
+        self.assertFalse(contiguous(a))
+        self.assertEqual(backtest({"X":a},{},15,require_contiguous=True),[])
+    def test_stale_signal_and_rotation(self):
+        import server
+        with patch.object(server,"LIVE",True),patch.object(server,"MODE","fyers"),patch.object(server,"SMART",False):
+            h=server.Hub()
+            now=int(time.time())
+            h.feed_state(["ST1"],"FYERS receiving ticks")
+            h.apply(f"Q,ST1,{now},100,500,99")
+            h.signals["ST1"]={"rules":["Volume breakout"],"candle":now-300}
+            self.assertTrue(h.snapshot()["quotes"][0]["fresh"])
+            self.assertEqual(h.snapshot()["quotes"][0]["rules"],["Volume breakout"])
+            h.feed_state([],"FYERS rotating shortlist")
+            self.assertFalse(h.snapshot()["quotes"][0]["fresh"])
+            self.assertEqual(h.snapshot()["quotes"][0]["rules"],[])
+            h.feed_state(["ST1"],"FYERS receiving ticks")
+            h.apply(f"Q,ST1,{now-61},100,500,99")
+            self.assertFalse(h.snapshot()["quotes"][0]["fresh"])
+    def test_prime_universe(self):
+        async def check():
+            u=Universe({"symbols":["ST0000"]},True)
+            with patch("smart_universe.load_master",return_value=self.names+["TOO_MANY"]):
+                await u.master()
+            self.assertEqual(len(u.selected),5000)
+            self.assertEqual(u.master_total,5001)
+        asyncio.run(check())
+if __name__=="__main__":unittest.main()

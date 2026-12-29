@@ -1,0 +1,58 @@
+import io,unittest,tempfile,hashlib,json,zipfile
+from unittest.mock import patch
+from pathlib import Path
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+from update import *
+class TestUpdate(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);self.key=Ed25519PrivateKey.generate()
+  self.pub=self.key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+  self.boot=self.root/'bootstrap';self.boot.mkdir();(self.boot/'release-public.der').write_bytes(self.pub)
+  self.make(self.boot,'3.0.0')
+ def tearDown(self):self.tmp.cleanup()
+ def make(self,d,v):
+  p=d/PAYLOAD
+  with zipfile.ZipFile(p,'w') as z:
+   z.writestr('runner/launch.py','# fixture');z.writestr('runner/web/index.html','<html></html>')
+  m=dict(product='SwingLensHybrid',platform='windows-x64',protocol=1,version=v,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+  raw=json.dumps(m).encode();(d/MANIFEST).write_bytes(raw);(d/SIG).write_bytes(self.key.sign(raw))
+  return raw,self.key.sign(raw),p
+ def test_signature_and_hash(self):
+  raw=(self.boot/MANIFEST).read_bytes();sig=(self.boot/SIG).read_bytes()
+  m=verified_manifest(raw,sig,self.pub)
+  with self.assertRaises(Exception):verified_manifest(raw+b' ',sig,self.pub)
+  verify_payload(self.boot/PAYLOAD,m)
+  with (self.boot/PAYLOAD).open('ab') as f:f.write(b'corrupt')
+  with self.assertRaises(ValueError):verify_payload(self.boot/PAYLOAD,m)
+ def test_release_choice(self):
+  rs=[{'tag_name':t,'draft':False,'prerelease':False} for t in ['java-runner-v9.0.0','hybrid-v3.0.1','hybrid-v3.0.10','hybrid-v3.0.2']]
+  self.assertEqual(choose_release(rs,'3.0.2'),'hybrid-v3.0.10')
+  self.assertIsNone(choose_release(rs,'3.0.10'))
+ def test_zip_traversal(self):
+  p=self.root/'evil.zip'
+  with zipfile.ZipFile(p,'w') as z:z.writestr('../escape','bad')
+  with self.assertRaises(ValueError):extract(p,self.root/'dest')
+  self.assertFalse((self.root/'escape').exists())
+ def test_clean_slot(self):
+  up=Updater(self.root/'state',self.boot)
+  v=up.bootstrap_version();self.assertEqual(v,'3.0.0')
+  d=up.installed(v);(d/'runner'/'launch.py').write_text('modified')
+  self.assertEqual((up.installed(v)/'runner'/'launch.py').read_text(),'# fixture')
+ def test_offline_fallback_and_floor(self):
+  up=Updater(self.root/'state',self.boot)
+  with patch('update.fetch',side_effect=OSError):
+   current,candidate,floor=up.candidates()
+  self.assertEqual((current,candidate,floor),('3.0.0',None,'3.0.0'))
+  # Stage a signed replacement, retain prior current until health checks confirm.
+  newer=self.root/'new';newer.mkdir();raw,sig,p=self.make(newer,'3.0.1')
+  resp=json.dumps([{'tag_name':'hybrid-v3.0.1','draft':False,'prerelease':False}]).encode()
+  def fake(url,limit):return resp if 'api.github' in url else p.read_bytes()
+  with patch('update.fetch',side_effect=fake),patch('update.release_assets',return_value=(raw,sig,'https://github.com/fixture.zip')):
+   current,candidate,floor=up.candidates()
+  self.assertEqual((current,candidate,floor),('3.0.0','3.0.1','3.0.1'))
+  self.assertEqual(up.read()['current'],'3.0.0')
+  # Failure/interrupt keeps floor at 3.0.1 and previous confirmed worker.
+  with patch('update.fetch',return_value=resp):self.assertEqual(up.candidates(),('3.0.0',None,'3.0.1'))
+  up.confirm('3.0.1','3.0.1');self.assertEqual(up.read()['current'],'3.0.1')
+if __name__=='__main__':unittest.main()

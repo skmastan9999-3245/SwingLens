@@ -1,0 +1,8 @@
+SwingLens Hybrid Smart Universe / Prime
+========================================
+New: option 5 FYERS Standard smart scan: up to 5,000 available EQ snapshot symbols, 100 live subscriptions. Option 6 FYERS Prime: up to 5,000 available EQ symbols continuously subscribed, if entitled.
+Standard quote scans use 50 names/batch, 10-minute sweep cadence, local daily budgets (4,000 quote attempts and 40 screener attempts), rate-limit stop and separate data provenance. Smart classification is a heuristic, not a backtested strategy. No snapshot prices are treated as live ticks.
+Stale/rotated quotes cannot count as new active alerts. Existing alert history is retained. Smart recorded 5m backtests exclude gaps instead of inventing entries/exits. Live candidates require 21 contiguous finished 5m bars.
+Prime counts actual eligible symbols, not fake symbols. No live data entitlement is created by this program.
+Offline verification: 9 smart unit tests; Java candle/reconnect tests; original Python replay/API/SSE/backtest integration. Synthetic benchmark: 305,000 ticks over 5,000 symbols, 2.02 seconds on development machine including JVM startup and Python parsing (not a broker latency or production throughput guarantee).
+Not verified: actual broker login, real FYERS subscription acknowledgements, live exchange feed capacity, Docker, or this updated package on Windows. The previous version ran on Windows. Broker tokens remain local; no automated orders.

@@ -1,0 +1,40 @@
+services:
+  runner:
+    build: .
+    ports: ["127.0.0.1:8765:8765"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://swing:${SWING_DB_PASSWORD:?Set a random alphanumeric SWING_DB_PASSWORD in the shell}@postgres:5432/swing
+      SWING_MODE: ${SWING_MODE:-replay}
+      KITE_API_KEY: ${KITE_API_KEY:-}
+      KITE_ACCESS_TOKEN: ${KITE_ACCESS_TOKEN:-}
+      FYERS_ACCESS_TOKEN: ${FYERS_ACCESS_TOKEN:-}
+    volumes:
+      - ./runner/data:/swing/runner/data
+      - ./runner/settings.example.json:/swing/runner/settings.json:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--save","","--appendonly","no"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 3s
+      retries: 15
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: swing
+      POSTGRES_DB: swing
+      POSTGRES_PASSWORD: ${SWING_DB_PASSWORD}
+    volumes:
+      - swingpg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U swing -d swing"]
+      interval: 3s
+      retries: 15
+volumes:
+  swingpg:
