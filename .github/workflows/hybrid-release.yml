@@ -26,6 +26,7 @@ jobs:
           java-version: '21'
       - run: pip install -r runner/requirements.txt cryptography
       - run: python desktop/test_update.py
+      - run: python runner/tests/broker_check.py
       - shell: pwsh
         run: |
           cd runner

@@ -64,6 +64,24 @@ with tempfile.TemporaryDirectory() as temp:
             stream.readline()
             assert stream.readline().startswith(b'data:')
         assert b'Private runner' in get('/desk')
+        with open_url(url+'/desk?embed=1') as r:
+            assert 'frame-ancestors https://swinglens-two.vercel.app' in r.headers['Content-Security-Policy']
+            assert not r.headers.get('X-Frame-Options')
+            assert b'data-embedded="true"' in r.read()
+        with open_url(url+'/desk') as r:
+            assert r.headers['X-Frame-Options']=='DENY'
+        with open_url(url+'/broker?embed=1') as r:
+            assert 'frame-ancestors https://swinglens-two.vercel.app' in r.headers['Content-Security-Policy']
+            assert b'App secret' in r.read()
+        try:remote('/api/broker/status',hosted,key)
+        except urllib.error.HTTPError as e:assert e.code==403
+        else:raise AssertionError('Broker credential API unexpectedly accessible from hosted origin')
+        bs=json.loads(get('/api/broker/status'));assert bs['mode']=='replay'
+        # Reject unknown broker mode without calling FYERS or exposing credential values.
+        try:post('/api/broker/auth/start',b'{"app_id":"TEST-100","secret":"fixture-secret","redirect":"https://invalid.invalid","mode":"fyers-smart"}')
+        except urllib.error.HTTPError as e:assert e.code==400 and b'fixture-secret' not in e.read()
+        print('Embedded desk framing and private broker endpoint checks passed')
+
         assert b'Market watch' in get('/')
         assert post('/api/pairs',b'[{"symbol":"SIM","reported":"2025-01-01","estimate":100,"actual":120}]')['count']==1
         try:open_url(urllib.request.Request(url+'/api/research/recorded',data=b'{}'))

@@ -24,6 +24,7 @@ jobs:
           node-version: '22'
       - run: pip install -r runner/requirements.txt cryptography
       - run: python desktop/test_update.py
+      - run: node tests/pairing.test.cjs && node tests/desk_bridge.test.cjs && python runner/tests/broker_check.py
       - run: node --check runner/web/runner.js && node scripts/build-vercel.mjs
       - run: |
           cd runner

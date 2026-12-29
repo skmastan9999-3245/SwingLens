@@ -6,18 +6,74 @@ const stamp=t=>new Date(t*1000).toLocaleString('en-GB',{day:'2-digit',month:'sho
 let data=null,selected='',minutes=5,bars=[],offset=0,width=56,drag=null,seq=0,hover=-1,seen=''
 const hosted=location.origin==='https://swinglens-two.vercel.app'
 const loopback='http://127.0.0.1:8765'
+let pairing=null,deskReady=false,deskLoaded=false,deskView='runner',deskTimer=null,deskKind=''
+const deskViews=new Set(['screener','breakouts','watchlist','eps','backtest','broker','alerts'])
 if(hosted){
- const key=/^#runner=([a-f0-9]{64})$/.exec(location.hash)
- if(key){sessionStorage.setItem('swinglens-bridge',key[1]);history.replaceState(null,'',location.pathname+location.search)}
+ let l=null,ss=null;try{l=window.localStorage}catch{}try{ss=window.sessionStorage}catch{}
+ pairing=createSwingLensPairing(l,ss)
+ if(pairing.initialize(location.hash))history.replaceState(null,'',location.pathname+location.search)
  $('desktopControl').hidden=false
  document.body.classList.add('hosted-shell')
  $('offlineFeatures').hidden=false
  txt('source','RUNNER OFFLINE')
- for(const a of document.querySelectorAll('a[href^="/desk"]')){a.href=loopback+a.getAttribute('href');a.target='_blank';a.rel='noopener noreferrer'}
+ for(const a of document.querySelectorAll('nav a[data-view]'))a.href='#'+a.dataset.view
+ for(const a of document.querySelectorAll('footer a[href^="/desk"]'))a.href='#eps'
+}else{
+ $('runnerMenu').hidden=true
+ for(const a of document.querySelectorAll('nav a[data-view]'))if(a.dataset.view==='runner')a.href='#runnerMain'
+}
+function requestedView(){const hash=location.hash.slice(1);return hash==='research'?'backtest':deskViews.has(hash)?hash:'runner'}
+function showRunner(){
+ document.body.classList.remove('desk-view')
+ $('deskShell').hidden=true
+ $('runnerMain').hidden=false
+ for(const a of document.querySelectorAll('nav a[data-view]'))a.classList.toggle('nav-active',a.dataset.view==='runner')
+}
+function sendDeskView(view){
+ if(deskReady)$('privateDesk').contentWindow?.postMessage({type:'swinglens-desk-view',view},loopback)
+}
+function showDesk(view){
+ if(!hosted||!deskViews.has(view)){showRunner();return}
+ if(!document.body.classList.contains('connected')){
+  showRunner();txt('desktopStatus','Start or pair the runner first to open this tool.');return
+ }
+ if(!data?.embedded_desk){
+  showRunner();$('updateBanner').hidden=false;txt('updateBanner','New UI update: click Runner ▾ → Stop runner, then Run / auto-update in the Windows app to enable the integrated desk.');return
+ }
+ $('updateBanner').hidden=true;deskView=view;document.body.classList.add('desk-view')
+ $('runnerMain').hidden=true;$('deskShell').hidden=false
+ for(const a of document.querySelectorAll('nav a[data-view]'))a.classList.toggle('nav-active',a.dataset.view===view)
+ const kind=view==='broker'?'broker':'desk';$('deskFallbackLink').href=loopback+'/'+kind;$('deskFallbackLink').textContent=kind==='broker'?'Open private FYERS setup ↗':'Open local desk ↗'
+ if(!deskLoaded||kind!==deskKind){
+  deskReady=false;deskLoaded=true;deskKind=kind
+  $('deskNotice').hidden=false;$('deskFallback').hidden=true
+  $('privateDesk').setAttribute('sandbox',kind==='broker'?'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox':'allow-scripts allow-same-origin allow-downloads allow-forms')
+  $('privateDesk').src=kind==='broker'?loopback+'/broker?embed=1':loopback+'/desk?embed=1&view='+encodeURIComponent(view)
+  clearTimeout(deskTimer);deskTimer=setTimeout(()=>{if(!deskReady){$('deskNotice').hidden=true;$('deskFallback').hidden=false}},12000)
+ }else sendDeskView(view)
+}
+function navigateView(view,historyUpdate=true){
+ if(!hosted)return
+ $('runnerMenu').open=false
+ if(historyUpdate){history.pushState(null,'','#'+view);window.scrollTo(0,0)}
+ if(view==='runner'){deskView='runner';showRunner()}
+ else showDesk(view)
+}
+if(hosted){
+ window.addEventListener('message',e=>{
+  if(e.origin!==loopback||e.source!==$('privateDesk').contentWindow||e.data?.type!=='swinglens-desk-ready')return
+  deskReady=true;clearTimeout(deskTimer);$('deskNotice').hidden=true;$('deskFallback').hidden=true
+  if(deskViews.has(deskView))sendDeskView(deskView)
+ })
+ window.addEventListener('popstate',()=>navigateView(requestedView(),false))
+ window.addEventListener('hashchange',()=>navigateView(requestedView(),false))
+ const forget=()=>{pairing.forget();deskReady=false;deskLoaded=false;deskKind='';$('privateDesk').removeAttribute('src');data=null;bars=[];selected='';seq++;navigateView('runner');updatePairState(false);txt('desktopStatus','Pairing forgotten. Open the Windows runner to pair again.')}
+ $('forgetPair').onclick=forget;$('menuForget').onclick=forget
 }
 function updatePairState(connected){
  if(!hosted)return
  document.body.classList.toggle('connected',connected)
+ $('menuStop').disabled=!connected;$('menuForget').disabled=!pairing?.get();txt('menuStatus',connected?'● Runner connected ▾':'Runner offline ▾')
  $('offlineFeatures').hidden=connected
  $('setupSteps').hidden=connected
  $('connectedActions').hidden=!connected
@@ -26,13 +82,12 @@ function updatePairState(connected){
 }
 if(hosted){
  updatePairState(false)
- for(const a of document.querySelectorAll('nav a, footer a'))a.addEventListener('click',e=>{
-  if(!document.body.classList.contains('connected')){e.preventDefault();txt('desktopStatus','Start or pair the runner first to open this tool.');$('desktopControl').scrollIntoView({behavior:'smooth'})}
- })
+ for(const a of document.querySelectorAll('nav a[data-view]'))a.addEventListener('click',e=>{e.preventDefault();navigateView(a.dataset.view)})
+ for(const a of document.querySelectorAll('footer a[href="#eps"]'))a.addEventListener('click',e=>{e.preventDefault();navigateView('eps')})
 }
 function apiFetch(path,options={}){
  if(!hosted)return fetch(path,options)
- const key=sessionStorage.getItem('swinglens-bridge')
+ const key=pairing?.get()
  if(!key)return Promise.reject(new Error('Pair the installed runner first'))
  const headers=new Headers(options.headers||{})
  headers.delete('x-swinglens')
@@ -79,9 +134,9 @@ let pageSize=100
 $('more').onclick=()=>{pageSize+=100;paint()}
 $('search').oninput=$('only').onchange=()=>{pageSize=100;paint()}
 for(const b of document.querySelectorAll('[data-m]'))b.onclick=()=>{minutes=+b.dataset.m;document.querySelector('.active').classList.remove('active');b.classList.add('active');pick(selected)}
-const onStreamError=()=>{txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){updatePairState(false);txt('desktopStatus',sessionStorage.getItem('swinglens-bridge')?'Runner is offline. Start it again, then allow local network access.':'Install the Windows runner, then click Start to pair this browser.');txt('desktopVersion','● Not connected');txt('source','RUNNER OFFLINE')}}
+const onStreamError=()=>{txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){updatePairState(false);showRunner();if(!pairing?.get()&&deskLoaded){$('privateDesk').removeAttribute('src');deskReady=false;deskLoaded=false;deskKind=''}txt('desktopStatus',pairing?.get()?'Runner is offline. Start it again, then allow local network access.':'Start or pair the installed Windows runner. You do not need to reinstall it.');txt('desktopVersion','● Not connected');txt('source','RUNNER OFFLINE')}}
 function updateRunner(e){
- data=JSON.parse(e.data);if(hosted){updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode)};const demo=['replay','csv'].includes(data.mode)
+ data=JSON.parse(e.data);if(hosted){const was=document.body.classList.contains('connected');updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode);if(!was&&requestedView()!=='runner')navigateView(requestedView(),false)};const demo=['replay','csv'].includes(data.mode)
  const stale=!demo&&(!data.last||data.now-data.last>15)
  txt('source',data.mode==='replay'?'SYNTHETIC REPLAY':data.mode==='csv'?'CSV REPLAY':data.mode.toUpperCase()+' · PRIVATE')
  txt('services',' · '+data.bus+' / '+data.db)
@@ -103,10 +158,10 @@ if(hosted){
  async function poll(){
   if(busy)return
   busy=true
-  try{const r=await apiFetch('/api/runner');if(!r.ok)throw Error();const j=await r.json();updateRunner({data:JSON.stringify(j)})}catch{onStreamError()}finally{busy=false}
+  try{const k=pairing?.get();const r=await apiFetch('/api/runner');if(!r.ok)throw Error();const j=await r.json();if(k&&k===pairing?.get())updateRunner({data:JSON.stringify(j)})}catch{onStreamError()}finally{busy=false}
  }
  setInterval(poll,1000)
- $('desktopStop').onclick=async()=>{try{const r=await apiFetch('/api/control/stop',{method:'POST'});if(!r.ok)throw Error();txt('desktopStatus','Stopping runner on this PC…')}catch{txt('desktopStatus','Unable to stop; use the local launcher.')} }
+ const stop=async()=>{try{const r=await apiFetch('/api/control/stop',{method:'POST'});if(!r.ok)throw Error();txt('desktopStatus','Stopping runner on this PC…')}catch{txt('desktopStatus','Unable to stop; use the local launcher.')} };$('desktopStop').onclick=stop;$('menuStop').onclick=stop
 }else{
  const stream=new EventSource('/api/live')
  stream.onerror=onStreamError

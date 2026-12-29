@@ -1,4 +1,4 @@
-import asyncio,contextlib,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets
+import asyncio,contextlib,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets,importlib.util
 from pathlib import Path
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +10,7 @@ from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
 from strategies import IST,evaluate,eps_for,earnings,plan,summary,backtest,date,SYMBOL,contiguous
 from storage import Database
 from smart_universe import Universe
+from broker_auth import AuthFlow,exchange,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
 
 DATA.mkdir(exist_ok=True)
 CFG_PATH=(DATA/'settings.json') if os.environ.get('SWING_DATA_DIR') else ROOT/'settings.json'
@@ -90,13 +91,13 @@ class Hub:
     def quote_view(self,s,x,now):
         row={**x,**self.signals.get(s,{})}
         if LIVE:
-            current=(not MODE.startswith('fyers') or s in self.active) and 0<=now-x['t']<=60 and now-self.last<=15 and not self.error and not any(w in self.status.lower() for w in ('disconnect','reconnect','connecting','waiting','rotating','refused'))
+            current=(not MODE.startswith('fyers') or s in self.active) and 0<=now-x['t']<=60 and now-self.last<=15 and not self.error and not any(w in self.status.lower() for w in ('disconnect','reconnect','connecting','waiting','rotating','refused','changing'))
             row['fresh']=bool(current);row['source']='Live tick' if current else 'Retained / stale'
             if not current or now-row.get('candle',0)>630:row['rules']=[]
         return row
     def snapshot(self):
         now=time.time()
-        return dict(version=os.environ.get("SWING_VERSION","2.0.0"),mode=MODE,status=self.status,error=self.error,eps=self.eps_status,scanned=self.scanned,
+        return dict(version=os.environ.get("SWING_VERSION","2.0.0"),embedded_desk=True,broker_ui=True,mode=MODE,status=self.status,error=self.error,eps=self.eps_status,scanned=self.scanned,
             db='PostgreSQL' if self.db and self.db.pg else 'SQLite',bus='Redis' if self.redis else 'Local pipe',
             quotes=[self.quote_view(s,x,now) for s,x in self.quotes.items()],
             universe=self.universe.info() if self.universe else None,
@@ -171,8 +172,11 @@ async def guard(name,coro):
         if name!='Feed' and hub.proc and hub.proc.returncode is None:hub.proc.terminate()
         print(hub.error,flush=True)
 
-@contextlib.asynccontextmanager
-async def life(app):
+tasks=[]
+transition_lock=asyncio.Lock()
+auth=AuthFlow()
+async def start_services():
+    global tasks
     hub.reload()
     hub.db=await dbcall(Database,MODE)
     tasks=[]
@@ -184,15 +188,49 @@ async def life(app):
         hub.channel='swing:'+MODE+':'+os.urandom(8).hex()
         tasks.append(asyncio.create_task(guard('Redis',redis_loop())))
     tasks.extend([asyncio.create_task(guard('Feed',feed_loop())),asyncio.create_task(guard('Database',persist()))])
+async def stop_services():
+    global tasks
+    for task in tasks:task.cancel()
+    await asyncio.gather(*tasks,return_exceptions=True)
+    tasks=[]
+    if hub.redis:
+        await hub.redis.delete(hub.channel)
+        await hub.redis.aclose();hub.redis=None
+    if hub.db:
+        await dbcall(hub.db.save,hub.pending)
+        await dbcall(hub.db.close);hub.db=None
+async def switch_mode(mode,token=None):
+    global hub,MODE,LIVE,SMART
+    if mode not in MODES and mode!='replay':raise ValueError('Unsupported feed mode')
+    if mode in MODES and (not token or not importlib.util.find_spec('fyers_apiv3')):
+        raise ValueError('FYERS runtime not installed. Run the signed updater before connecting.')
+    if transition_lock.locked() or hub.testing.locked():raise ValueError('A research job or mode switch is active. Wait for it to finish.')
+    async with transition_lock:
+        async with hub.testing:
+            if mode=='replay' and MODE=='replay':return
+            old_mode=MODE;old_token=os.environ.get('FYERS_ACCESS_TOKEN')
+            hub.status='Changing market feed'
+            await stop_services()
+            try:
+                if token:os.environ['FYERS_ACCESS_TOKEN']=token
+                else:os.environ.pop('FYERS_ACCESS_TOKEN',None)
+                MODE=mode;LIVE=mode!='replay';SMART=mode in ('fyers-smart','fyers-prime')
+                hub=Hub();await start_services()
+            except Exception:
+                await stop_services()
+                MODE=old_mode;LIVE=MODE not in ('replay','csv');SMART=MODE in ('fyers-smart','fyers-prime')
+                if old_token:os.environ['FYERS_ACCESS_TOKEN']=old_token
+                else:os.environ.pop('FYERS_ACCESS_TOKEN',None)
+                hub=Hub();await start_services()
+                raise ValueError('Feed switch failed. Previous feed restored.') from None
+@contextlib.asynccontextmanager
+async def life(app):
+    await start_services()
     try:yield
     finally:
-        for task in tasks:task.cancel()
-        await asyncio.gather(*tasks,return_exceptions=True)
-        if hub.redis:
-            await hub.redis.delete(hub.channel)
-            await hub.redis.aclose()
-        await dbcall(hub.db.save,hub.pending)
-        await dbcall(hub.db.close)
+        auth.clear()
+        await stop_services()
+        os.environ.pop('FYERS_ACCESS_TOKEN',None)
 
 app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
@@ -232,8 +270,11 @@ async def local(req:Request,call_next):
         if req.method=='POST' and (origin!=str(req.base_url).rstrip('/') or req.headers.get('x-swinglens')!='1'):return Response(status_code=403)
     res=await call_next(req)
     if paired:bridge_headers(res)
-    res.headers.update({'Cache-Control':'no-store','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-        'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; img-src 'self' data:; frame-ancestors 'none'"})
+    embedded=req.url.path in ('/desk','/broker') and req.query_params.get('embed')=='1'
+    ancestors=HOSTED_ORIGIN if embedded else "'none'"
+    res.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+        'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; img-src 'self' data:; frame-ancestors "+ancestors+"; form-action 'self'; base-uri 'none'"})
+    if not embedded:res.headers['X-Frame-Options']='DENY'
     return res
 
 @app.post('/api/control/stop')
@@ -246,13 +287,58 @@ async def stop_runner():
 @app.get('/')
 def home():return FileResponse(ROOT/'web/index.html')
 @app.get('/desk')
-def desk():
+def desk(request:Request):
     markup=(ROOT.parent/'app/screen.html').read_text(encoding='utf8')
     markup=markup.replace('<button id="broker">Connect FYERS</button>','<button id="broker" hidden>Broker</button><a style="color:white" href="/">Private runner</a>')
-    markup=markup.replace('</html>','<script src="/ui/bridge.js"></script></html>')
+    markup=markup.replace('</html>','<script src="/ui/bridge.js?v=3.2"></script></html>')
+    if request.query_params.get("embed")=="1":markup=markup.replace("<html ",'<html data-embedded="true" ',1)
     markup=markup.replace('Use an EODHD token','The local desk accepts CSV only. Use the hosted edition with an EODHD token')
     markup=markup.replace('<option value="feed">Live feed</option>','<option value="feed" disabled>Hosted feed only</option>')
     return HTMLResponse(markup)
+@app.get('/broker')
+async def broker_page():
+    return FileResponse(ROOT/'web/broker.html')
+@app.get('/api/broker/status')
+async def broker_status():
+    return {'mode':MODE,'status':hub.status,'fresh_ticks':bool(LIVE and hub.last and time.time()-hub.last<=15)}
+@app.post('/api/broker/auth/start')
+async def broker_start(req:Request):
+    try:
+        r=await req.json()
+        url=auth.begin(r['app_id'],r['secret'],r['redirect'],r['mode'])
+        return {'login_url':url}
+    except (ValueError,KeyError,TypeError) as e:return JSONResponse({'error':str(e) if isinstance(e,ValueError) else 'Invalid FYERS setup'},400)
+async def complete_fyers(url):
+    app_id,digest,code,mode=auth.consume(url)
+    token=await asyncio.to_thread(exchange,digest,code)
+    await switch_mode(mode,app_id+':'+token)
+    return {'state':'authorization accepted; waiting for provider data','mode':MODE}
+@app.post('/api/broker/auth/complete')
+async def broker_complete(req:Request):
+    try:
+        r=await req.json();return await complete_fyers(r['redirect_url'])
+    except (ValueError,KeyError,TypeError) as e:return JSONResponse({'error':str(e) if isinstance(e,ValueError) else 'Invalid login response'},400)
+@app.get('/fyers-callback')
+async def broker_callback(req:Request):
+    try:
+        await complete_fyers(str(req.url))
+        return HTMLResponse('<!doctype html><title>SwingLens FYERS</title><h2>FYERS authorization accepted</h2><p>Return to your paired SwingLens website. The live feed will start; market data remains private.</p>')
+    except (ValueError,KeyError,TypeError):
+        return HTMLResponse('<!doctype html><title>SwingLens FYERS</title><h2>Authorization not accepted</h2><p>Return to SwingLens and start a fresh login.</p>',status_code=400)
+@app.post('/api/broker/token')
+async def broker_token(req:Request):
+    try:
+        r=await req.json();app_id=safe_text(r['app_id'],100);token=safe_text(r['access_token'],8192)
+        if not APP.fullmatch(app_id) or r['mode'] not in MODES:raise ValueError('Invalid FYERS app or plan.')
+        await switch_mode(r['mode'],app_id+':'+token)
+        return {'state':'token supplied; waiting for provider data','mode':MODE}
+    except (ValueError,KeyError,TypeError) as e:return JSONResponse({'error':str(e) if isinstance(e,ValueError) else 'Invalid token'},400)
+@app.post('/api/broker/disconnect')
+async def broker_disconnect():
+    try:
+        auth.clear();await switch_mode('replay')
+        return {'mode':MODE}
+    except ValueError as e:return JSONResponse({'error':str(e)},409)
 @app.get('/api/runner')
 async def snapshot():
     return hub.snapshot()
@@ -293,7 +379,7 @@ def daily():
 @app.post('/api/research/{kind}')
 async def research(kind:str):
     if kind not in ('daily','recorded'):return JSONResponse({'error':'Unknown source'},400)
-    async with hub.testing:
+    async with transition_lock,hub.testing:
         try:
             if kind=='daily':data=await asyncio.to_thread(daily)
             else:data=await dbcall(hub.db.history)

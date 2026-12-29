@@ -1,11 +1,13 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SwingLens · Private terminal</title><link rel="stylesheet" href="/ui/style.css?v=3.1.1"></head>
+<title>SwingLens · Private terminal</title><link rel="stylesheet" href="/ui/style.css?v=3.2.0"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
-<nav><b>Market runner</b><a href="/desk">Screener ↗</a><a href="/desk#eps">EPS scanner ↗</a><a href="#research">Backtest</a></nav>
-<span id="source">Starting…</span></header>
-<main>
+<nav id="topNav"><a class="nav-active" data-view="runner" href="#runner">Market runner</a><a data-view="screener" href="/desk">Screener</a><a data-view="breakouts" href="/desk?view=breakouts">Breakouts</a><a data-view="watchlist" href="/desk?view=watchlist">Watchlist</a><a data-view="eps" href="/desk#eps">EPS scanner</a><a data-view="backtest" href="#research">Backtest</a><a data-view="broker" href="/broker">FYERS</a><a data-view="alerts" href="/desk?view=alerts">Alerts</a></nav>
+<div id="runnerTools"><span id="source">Starting…</span><details id="runnerMenu"><summary id="menuStatus">Runner ▾</summary><div class="runner-menu"><a href="swinglens-hybrid://start" id="menuOpen">Start / pair runner</a><button id="menuStop" type="button" disabled>Stop runner</button><button id="menuForget" type="button" disabled>Forget this browser</button><a href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe" target="_blank" rel="noopener noreferrer">Download Windows runner</a></div></details></div></header>
+<div id="deskShell" hidden><div id="deskNotice" role="status" hidden>Starting private research desk…</div><iframe id="privateDesk" title="Private SwingLens research desk" sandbox="allow-scripts allow-same-origin allow-downloads allow-forms" allow="local-network-access" referrerpolicy="no-referrer"></iframe><div id="deskFallback" hidden>Private desk is not available in this browser. <a id="deskFallbackLink" href="http://127.0.0.1:8765/desk" target="_blank" rel="noopener noreferrer">Open local desk ↗</a></div></div>
+<main id="runnerMain">
+<div id="updateBanner" hidden role="status"></div>
 <section id="desktopControl" class="setup-card" hidden>
   <div class="setup-top"><div><span class="eyebrow">SWINGLENS HYBRID · WINDOWS</span><h1>Market Runner</h1><p>Your private live trading research workstation.</p></div><span class="connection-pill" id="desktopVersion"><span>●</span> Not connected</span></div>
   <div class="setup-status" role="status"><span class="status-symbol">ⓘ</span><span id="desktopStatus">Install the Windows runner once, then connect it here.</span></div>
@@ -14,8 +16,8 @@
     <article><span class="step-no">02</span><div><h3>Start &amp; pair</h3><p>Open the installed runner and choose FYERS or Kite.</p></div><a class="secondary-btn" id="desktopStart" href="swinglens-hybrid://start">Start runner ↗</a><small>Allow the app to open if prompted.</small></article>
     <article><span class="step-no">03</span><div><h3>Analyze live</h3><p>Prices, candles, signals and backtests stay on this PC.</p></div><a class="text-btn" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open local dashboard ↗</a><small>Private fallback when the runner is active.</small></article>
   </div>
-  <div id="connectedActions" class="connected-actions" hidden><a class="secondary-btn" href="swinglens-hybrid://start">Open runner</a><button class="stop-btn" type="button" id="desktopStop">Stop runner</button><a class="text-btn" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Private local dashboard ↗</a></div>
-  <div class="setup-note">🔒 Broker credentials are entered only in the Windows app. No automatic orders or public redistribution of your market data.</div>
+  <div id="connectedActions" class="connected-actions" hidden><a class="secondary-btn" href="swinglens-hybrid://start">Open runner</a><button class="stop-btn" type="button" id="desktopStop">Stop runner</button><a class="text-btn" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Private local dashboard ↗</a><button type="button" id="forgetPair" class="text-btn">Forget browser</button></div>
+  <div class="setup-note">🔒 Browser pairing is remembered for 12 hours in this browser profile. Broker credentials are entered only in the Windows app. No automatic orders or public redistribution of your market data.</div>
 </section>
 <div id="offlineFeatures" hidden class="feature-grid"><article><span class="feature-icon">↗</span><h3>Live Market Watch</h3><p>Real quotes, candles and volume from your own connected broker.</p></article><article><span class="feature-icon">◎</span><h3>Smart Universe</h3><p>Standard shortlist or Prime full-market mode, with API usage limits.</p></article><article><span class="feature-icon">✦</span><h3>Strategy Research</h3><p>EPS screening, signal history and historical backtesting.</p></article></div>
 <div class="info"><div><span class="dot" id="dot"></span><strong id="connection">Waiting for Java</strong> <span id="services"></span></div><span id="clock"></span></div>
@@ -45,4 +47,4 @@
 <div class="caption" id="note">Next open · 10 bars maximum · 0.30% round trip · Stop first on ambiguous bars. Daily CSV uses data/daily.csv.</div>
 <div class="log"><table><thead><tr><th>Setup</th><th>Stocks</th><th>Entries</th><th>Target</th><th>SL</th><th>Time</th><th>Win %</th><th>Avg net</th></tr></thead><tbody id="results"></tbody></table></div></section>
 <footer>Private workstation · Read-only market data · <span id="eps"></span> · <a href="/desk#eps">Manage EPS reports</a></footer>
-</main><script src="/ui/runner.js?v=3.1.1"></script></body></html>
+</main><script src="/ui/pairing.js?v=3.2.0"></script><script src="/ui/runner.js?v=3.2.0"></script></body></html>

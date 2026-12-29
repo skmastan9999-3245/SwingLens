@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
+const ctx=vm.createContext({Date})
+vm.runInContext(fs.readFileSync('runner/web/pairing.js','utf8'),ctx)
+const make=ctx.createSwingLensPairing
+const storage=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}}
+let now=1000,clock=()=>now,shared=storage(),a=storage(),b=storage()
+const key='a'.repeat(64)
+const p1=make(shared,a,clock),p2=make(shared,b,clock)
+assert.equal(p1.initialize('#runner='+key),true)
+assert.equal(p2.initialize('#research'),false)
+assert.equal(p2.get(),key)
+p2.forget()
+assert.equal(p1.get(),null)
+a.setItem('swinglens-bridge',key)
+p1.initialize('')
+assert.equal(p1.get(),null,'forgotten grant must not be recovered from stale session')
+p1.initialize('#runner='+key)
+now+=12*60*60*1000
+assert.equal(p2.get(),null)
+const local2=storage(),legacy=storage();legacy.setItem('swinglens-bridge',key)
+const p3=make(local2,legacy,clock);p3.initialize('')
+assert.equal(p3.get(),key);assert.equal(legacy.getItem('swinglens-bridge'),null)
+const disabled={getItem:()=>{throw Error()},setItem:()=>{throw Error()},removeItem:()=>{}}
+const p4=make(disabled,storage(),clock);p4.initialize('#runner='+key)
+assert.equal(p4.get(),key);p4.forget();assert.equal(p4.get(),null)
+console.log('Same-browser pairing, expiration, legacy migration and forget tests passed')
