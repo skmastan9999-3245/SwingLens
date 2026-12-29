@@ -24,24 +24,8 @@ function updatePairState(connected){
  $('desktopStop').disabled=!connected
  $('desktopVersion').classList.toggle('online',connected)
 }
-async function releaseCheck(){
- const el=$('downloadRunner'),fixed='https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe'
- try{
-  const r=await fetch('https://api.github.com/repos/skmastan9999-3245/SwingLens/releases/tags/hybrid-v3.0.0',{cache:'no-store',signal:AbortSignal.timeout(6000)})
-  if(!r.ok)throw Error()
-  const d=await r.json()
-  if(d.draft||d.prerelease||!d.assets?.some(a=>a.name==='SwingLensHybridSetup.exe'&&a.browser_download_url===fixed&&a.size>0))throw Error()
-  el.href=fixed;el.textContent='Download Windows runner ↓'
-  txt('releaseStatus','Installer available · Windows x64')
- }catch{
-  el.href='https://github.com/skmastan9999-3245/SwingLens/releases';el.textContent='View releases ↗'
-  txt('releaseStatus','Installer is not available yet, or release check failed.')
- }
-}
 if(hosted){
  updatePairState(false)
- releaseCheck()
- setInterval(releaseCheck,120000)
  for(const a of document.querySelectorAll('nav a, footer a'))a.addEventListener('click',e=>{
   if(!document.body.classList.contains('connected')){e.preventDefault();txt('desktopStatus','Start or pair the runner first to open this tool.');$('desktopControl').scrollIntoView({behavior:'smooth'})}
  })
