@@ -14,3 +14,16 @@
   }catch{button.textContent='Local import failed'}
  }
 })()
+;(()=>{
+ const parentOrigin='https://swinglens-two.vercel.app'
+ if(window.parent===window||document.documentElement.dataset.embedded!=='true')return
+ const views={screener:'all',breakouts:'breakouts',watchlist:'watch',eps:'epsTab',backtest:'bt',alerts:'bell'}
+ function select(view){const id=views[view];if(id)document.getElementById(id)?.click()}
+ window.addEventListener('message',event=>{
+  if(event.origin!==parentOrigin||event.source!==window.parent||event.data?.type!=='swinglens-desk-view')return
+  select(event.data.view)
+ })
+ const initial=new URLSearchParams(location.search).get('view')
+ if(initial)select(initial)
+ window.parent.postMessage({type:'swinglens-desk-ready'},parentOrigin)
+})()

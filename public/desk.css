@@ -438,3 +438,5 @@ input,select,textarea{border-color:#acbfdf;color:#112645}
 #test #patternOptions{background:white;padding:10px 18px;border:1px solid var(--line)}
 #test #patternSymbols{width:100%;font-weight:400}
 #test #patternRun:enabled{color:#0c5552;border-color:#60beac;background:#dcfbf4}
+html[data-embedded="true"] body>header{display:none}
+html[data-embedded="true"] main{height:100dvh;min-height:100dvh}
