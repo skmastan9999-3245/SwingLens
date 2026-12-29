@@ -1,5 +1,5 @@
 """FYERS individual-app OAuth. App secret is hashed on the private local runner."""
-import hashlib,hmac,json,re,secrets,time,urllib.parse,urllib.request
+import hashlib,hmac,json,re,secrets,time,urllib.parse,urllib.request,urllib.error
 
 LOGIN='https://api-t1.fyers.in/api/v3/generate-authcode'
 TOKEN='https://api-t1.fyers.in/api/v3/validate-authcode'
@@ -13,28 +13,66 @@ def safe_text(s,max_len):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):raise ValueError('Unexpected FYERS response redirect')
 
-def exchange(digest,code):
-    payload=json.dumps({'grant_type':'authorization_code','appIdHash':digest,'code':code}).encode()
-    req=urllib.request.Request(TOKEN,data=payload,headers={'Content-Type':'application/json','Accept':'application/json'},method='POST')
+QUOTES='https://api-t1.fyers.in/data/quotes?'+urllib.parse.urlencode({'symbols':'NSE:SBIN-EQ'})
+def error_detail(d,status=None):
+    # Never display arbitrary provider text: it may contain credentials or user data.
+    code=d.get('code') if isinstance(d,dict) else None
+    suffix=[]
+    if isinstance(code,int) and not isinstance(code,bool) and abs(code)<=99999:suffix.append(f'FYERS code {code}')
+    if isinstance(status,int) and 100<=status<=599:suffix.append(f'HTTP {status}')
+    return ' ('+', '.join(suffix)+')' if suffix else ''
+def request_json(req,operation):
     try:
         with urllib.request.build_opener(NoRedirect()).open(req,timeout=20) as response:
             raw=response.read(65537)
+    except urllib.error.HTTPError as exc:
+        status=exc.code
+        try:
+            raw=exc.read(65537);d=json.loads(raw) if len(raw)<=65536 else {}
+        except Exception:d={}
+        finally:exc.close()
+        raise ValueError(operation+' rejected'+error_detail(d,status)+'. Check the FYERS app permissions and fresh credentials.') from None
+    except (OSError,ValueError):
+        raise ValueError(operation+' could not reach FYERS. Check internet connection and retry once.') from None
+    try:
         if len(raw)>65536:raise ValueError()
         d=json.loads(raw)
-        if d.get('s')!='ok' or str(d.get('code'))!='200':raise ValueError()
-        return safe_text(d['access_token'],8192)
-    except Exception:
-        raise ValueError('FYERS did not accept the authorization code. Check app permissions, secret, redirect URL and login expiry.') from None
+        if not isinstance(d,dict):raise ValueError()
+    except (ValueError,TypeError):
+        raise ValueError(operation+' returned an unexpected response. Retry only with a fresh login.') from None
+    return d
+
+def exchange(digest,code):
+    payload=json.dumps({'grant_type':'authorization_code','appIdHash':digest,'code':code}).encode()
+    req=urllib.request.Request(TOKEN,data=payload,headers={'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    d=request_json(req,'FYERS authorization code exchange')
+    if d.get('s')!='ok' or str(d.get('code'))!='200':
+        raise ValueError('FYERS authorization code exchange rejected'+error_detail(d)+'. Check App Secret and start a fresh login.')
+    try:return safe_text(d['access_token'],8192)
+    except (ValueError,KeyError):raise ValueError('FYERS did not return a valid access token.') from None
+
+def verify_market_token(app_id,token):
+    # This read-only quote check requires no orders or private account information.
+    # It validates both access-token authentication and Market Data permission.
+    req=urllib.request.Request(QUOTES,headers={'Authorization':app_id+':'+token,'Accept':'application/json'},method='GET')
+    d=request_json(req,'FYERS market token verification')
+    if d.get('s')!='ok':
+        raise ValueError('FYERS market token rejected'+error_detail(d)+'. Use a current access token, not an authorization code, and check Market Data permission.')
+    rows=d.get('d')
+    if not isinstance(rows,list) or not any(isinstance(row,dict) and row.get('s')=='ok' and row.get('n')=='NSE:SBIN-EQ' and isinstance(row.get('v'),dict) and isinstance(row['v'].get('lp'),(int,float)) for row in rows):
+        raise ValueError('FYERS did not return a valid market quote'+error_detail(d)+'. Check Market Data permission or provider status.')
 
 class AuthFlow:
     def __init__(self,clock=time.monotonic):
         self.clock=clock;self.pending=None;self.next_allowed=0
     def begin(self,app_id,secret,redirect,mode):
-        if self.clock()<self.next_allowed:raise ValueError('Wait briefly before starting another FYERS login.')
         app_id=safe_text(app_id,100);secret=safe_text(secret,1024)
-        if not APP.fullmatch(app_id) or mode not in MODES or redirect not in (RECOMMENDED,LOOPBACK):raise ValueError('Use your registered FYERS app ID, redirect URL, and plan.')
+        return self.begin_digest(app_id,hashlib.sha256((app_id+':'+secret).encode()).hexdigest(),redirect,mode)
+    def begin_digest(self,app_id,digest,redirect,mode):
+        if self.clock()<self.next_allowed:raise ValueError('Wait briefly before starting another FYERS login.')
+        if not APP.fullmatch(app_id) or not re.fullmatch(r'[0-9a-f]{64}',digest) or mode not in MODES or redirect not in (RECOMMENDED,LOOPBACK):raise ValueError('Use your registered FYERS app ID, redirect URL, and plan.')
         state=secrets.token_urlsafe(32)
-        self.pending={'app_id':app_id,'digest':hashlib.sha256((app_id+':'+secret).encode()).hexdigest(),'redirect':redirect,'mode':mode,'state':state,'expiry':self.clock()+600}
+        self.pending={'app_id':app_id,'digest':digest,'redirect':redirect,'mode':mode,'state':state,'expiry':self.clock()+600}
         self.next_allowed=self.clock()+10
         return LOGIN+'?'+urllib.parse.urlencode({'client_id':app_id,'redirect_uri':redirect,'response_type':'code','state':state})
     def consume(self,url):

@@ -1,4 +1,4 @@
-import asyncio,contextlib,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets,importlib.util
+import asyncio,contextlib,functools,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets,importlib.util
 from pathlib import Path
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -10,9 +10,11 @@ from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
 from strategies import IST,evaluate,eps_for,earnings,plan,summary,backtest,date,SYMBOL,contiguous
 from storage import Database
 from smart_universe import Universe
-from broker_auth import AuthFlow,exchange,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
+from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
+from broker_vault import Vault
 
 DATA.mkdir(exist_ok=True)
+vault=Vault(DATA/'fyers-connection.dpapi')
 CFG_PATH=(DATA/'settings.json') if os.environ.get('SWING_DATA_DIR') else ROOT/'settings.json'
 CFG=json.loads((CFG_PATH if CFG_PATH.exists() else ROOT/'settings.example.json').read_text(encoding='utf-8-sig'))
 MODE=os.environ.get('SWING_MODE',CFG['mode']).lower()
@@ -301,24 +303,61 @@ async def broker_page():
 @app.get('/api/broker/status')
 async def broker_status():
     return {'mode':MODE,'status':hub.status,'fresh_ticks':bool(LIVE and hub.last and time.time()-hub.last<=15)}
+broker_lock=asyncio.Lock()
+def broker_operation(fn):
+    @functools.wraps(fn)
+    async def wrapped(*args,**kwargs):
+        if broker_lock.locked():return JSONResponse({'error':'Another broker operation is active. Wait briefly.'},409)
+        async with broker_lock:return await fn(*args,**kwargs)
+    return wrapped
+@app.get('/api/broker/saved')
+async def broker_saved():
+    return vault.metadata()
 @app.post('/api/broker/auth/start')
+@broker_operation
 async def broker_start(req:Request):
     try:
         r=await req.json()
-        url=auth.begin(r['app_id'],r['secret'],r['redirect'],r['mode'])
+        if r.get('use_saved') is True:
+            saved=vault.read()
+            if not saved:raise ValueError('No saved FYERS app. Enter your App ID and Secret.')
+            token=vault.active_token(saved)
+            if token:
+                try:
+                    await asyncio.to_thread(verify_market_token,saved['app_id'],token)
+                except ValueError:
+                    vault.clear_token()
+                else:
+                    await switch_mode(saved['mode'],saved['app_id']+':'+token)
+                    auth.clear()
+                    return {'resumed':True,'mode':MODE}
+            url=auth.begin_digest(saved['app_id'],saved['digest'],RECOMMENDED,saved['mode'])
+            auth.pending['remember']=True
+        else:
+            if r.get('remember') is True and not vault.available:raise ValueError('Windows credential storage is unavailable on this device.')
+            url=auth.begin(r['app_id'],r['secret'],r['redirect'],r['mode'])
+            auth.pending['remember']=r.get('remember') is True
         return {'login_url':url}
     except (ValueError,KeyError,TypeError) as e:return JSONResponse({'error':str(e) if isinstance(e,ValueError) else 'Invalid FYERS setup'},400)
 async def complete_fyers(url):
+    remember=bool(auth.pending and auth.pending.get('remember'))
     app_id,digest,code,mode=auth.consume(url)
     token=await asyncio.to_thread(exchange,digest,code)
+    await asyncio.to_thread(verify_market_token,app_id,token)
     await switch_mode(mode,app_id+':'+token)
-    return {'state':'authorization accepted; waiting for provider data','mode':MODE}
+    saved=False;warning=''
+    if remember:
+        try:vault.save(app_id,digest,mode,token);saved=True
+        except ValueError:warning='Connected, but secure storage failed. Re-enter app details next time.'
+    return {'state':'authorization and market quote verified; waiting for live ticks','mode':MODE,'saved':saved,'warning':warning}
 @app.post('/api/broker/auth/complete')
+@broker_operation
 async def broker_complete(req:Request):
     try:
         r=await req.json();return await complete_fyers(r['redirect_url'])
     except (ValueError,KeyError,TypeError) as e:return JSONResponse({'error':str(e) if isinstance(e,ValueError) else 'Invalid login response'},400)
 @app.get('/fyers-callback')
+@broker_operation
 async def broker_callback(req:Request):
     try:
         await complete_fyers(str(req.url))
@@ -326,17 +365,30 @@ async def broker_callback(req:Request):
     except (ValueError,KeyError,TypeError):
         return HTMLResponse('<!doctype html><title>SwingLens FYERS</title><h2>Authorization not accepted</h2><p>Return to SwingLens and start a fresh login.</p>',status_code=400)
 @app.post('/api/broker/token')
+@broker_operation
 async def broker_token(req:Request):
     try:
         r=await req.json();app_id=safe_text(r['app_id'],100);token=safe_text(r['access_token'],8192)
         if not APP.fullmatch(app_id) or r['mode'] not in MODES:raise ValueError('Invalid FYERS app or plan.')
+        await asyncio.to_thread(verify_market_token,app_id,token)
         await switch_mode(r['mode'],app_id+':'+token)
-        return {'state':'token supplied; waiting for provider data','mode':MODE}
+        return {'state':'access token and market quote verified; waiting for live ticks','mode':MODE}
     except (ValueError,KeyError,TypeError) as e:return JSONResponse({'error':str(e) if isinstance(e,ValueError) else 'Invalid token'},400)
 @app.post('/api/broker/disconnect')
+@broker_operation
 async def broker_disconnect():
     try:
         auth.clear();await switch_mode('replay')
+        vault.clear_token()
+        return {'mode':MODE}
+    except ValueError as e:return JSONResponse({'error':str(e)},409)
+@app.post('/api/broker/forget')
+@broker_operation
+async def broker_forget():
+    try:
+        auth.clear()
+        if MODE in MODES:await switch_mode('replay')
+        vault.forget()
         return {'mode':MODE}
     except ValueError as e:return JSONResponse({'error':str(e)},409)
 @app.get('/api/runner')
