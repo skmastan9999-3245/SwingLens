@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id),txt=(id,v)=>$(id).textContent=v
 const fmt=n=>n==null?'—':n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})
 const pc=n=>n==null?'—':(n>0?'+':'')+n.toFixed(2)+'%'
 const stamp=t=>new Date(t*1000).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})
-let data=null,selected='',minutes=5,bars=[],offset=0,width=56,drag=null,seq=0,hover=-1,seen=''
+let data=null,selected='',minutes=5,bars=[],offset=0,width=56,drag=null,seq=0,hover=-1,seen='',sourceRevision=0
 const hosted=location.origin==='https://swinglens-two.vercel.app'
 const loopback='http://127.0.0.1:8765'
 let pairing=null,deskReady=false,deskLoaded=false,deskView='runner',deskTimer=null,deskKind=''
@@ -67,7 +67,7 @@ if(hosted){
  })
  window.addEventListener('popstate',()=>navigateView(requestedView(),false))
  window.addEventListener('hashchange',()=>navigateView(requestedView(),false))
- const forget=()=>{pairing.forget();deskReady=false;deskLoaded=false;deskKind='';$('privateDesk').removeAttribute('src');data=null;bars=[];selected='';seq++;navigateView('runner');updatePairState(false);txt('desktopStatus','Pairing forgotten. Open the Windows runner to pair again.')}
+ const forget=()=>{pairing.forget();deskReady=false;deskLoaded=false;deskKind='';$('privateDesk').removeAttribute('src');data=null;resetSource();navigateView('runner');updatePairState(false);txt('desktopStatus','Pairing forgotten. Open the Windows runner to pair again.')}
  $('forgetPair').onclick=forget;$('menuForget').onclick=forget
 }
 function updatePairState(connected){
@@ -101,11 +101,21 @@ function row(parent,values,s,color=[]) {
  values.forEach((v,i)=>{const c=tr.insertCell();c.textContent=v;if(color.includes(i))c.className=String(v).startsWith('-')?'neg':'pos'})
  return tr
 }
+function clearChart(){
+ selected='';bars=[];offset=0;hover=-1;drag=null;seq++
+ txt('symbol','Select a stock');txt('price','');txt('move','');$('move').className='';txt('clock','No market trade yet');draw()
+}
+function resetSource(){
+ sourceRevision++;clearChart();seen='';universeData=null;universePage=100;pageSize=100
+ $('stocks').replaceChildren();txt('size',0);$('signals').replaceChildren();txt('signalCount',0)
+ $('universe').hidden=true;$('universeRows').replaceChildren();$('results').replaceChildren();$('csv').hidden=true;txt('note','Choose a backtest source and run a new research job.')
+}
 function paint(){
  if(!data)return
  const q=$('search').value.toUpperCase()
  const a=data.quotes.filter(x=>x.s.includes(q)&&(!$('only').checked||x.rules?.length)).sort((a,b)=>a.s.localeCompare(b.s))
- if(!selected&&a.length)selected=a[0].s
+ if(selected&&!data.quotes.some(x=>x.s===selected)&&!data.alerts.some(x=>x.s===selected))clearChart()
+ if(!selected&&a.length){selected=a[0].s;bars=[];offset=0;hover=-1;draw()}
  const host=$('stocks');host.replaceChildren();txt('size',a.length)
  for(const x of a.slice(0,pageSize)){
   const r=row(host,[x.s,fmt(x.price),pc(x.change),x.rv?x.rv.toFixed(2)+'×':'—'],x.s,[2])
@@ -116,6 +126,8 @@ function paint(){
  $('more').hidden=pageSize>=a.length
  const x=data.quotes.find(x=>x.s===selected)
  if(x){txt('symbol',x.s);txt('price','₹'+fmt(x.price));txt('move',pc(x.change));$('move').className=x.change>=0?'pos':'neg';txt('clock',(x.fresh===false?'Retained last trade · ':'Last trade · ')+stamp(x.t)+' IST')}
+ else if(selected){txt('symbol',selected);txt('price','');txt('move','');$('move').className='';txt('clock','Historical alert · no current quote')}
+ else{txt('symbol','Select a stock');txt('price','');txt('move','');$('move').className='';txt('clock','No market trade yet')}
 }
 async function chart(){
  if(!selected)return
@@ -124,11 +136,12 @@ async function chart(){
   const res=await apiFetch('/api/bars/'+encodeURIComponent(selected)+'/'+minutes)
   const a=await res.json()
   if(seq!==rev)return
+  if(!res.ok||!Array.isArray(a))throw Error('Chart unavailable')
   if(offset&&bars.length&&a.length)offset+=a.filter(b=>b.t>bars.at(-1).t).length
   bars=a;draw()
  }catch{if(seq===rev)txt('ohlc','Chart disconnected')}
 }
-function pick(s){selected=s;offset=0;bars=[];hover=-1;paint();draw();chart()}
+function pick(s){if(!s||!data||!data.quotes.some(x=>x.s===s)&&!data.alerts.some(x=>x.s===s))return;selected=s;offset=0;bars=[];hover=-1;seq++;paint();draw();chart()}
 for(const id of ['stocks','signals'])$(id).onclick=e=>{const s=e.target.closest('tr')?.dataset.s;if(s)pick(s)}
 let pageSize=100
 $('more').onclick=()=>{pageSize+=100;paint()}
@@ -136,12 +149,13 @@ $('search').oninput=$('only').onchange=()=>{pageSize=100;paint()}
 for(const b of document.querySelectorAll('[data-m]'))b.onclick=()=>{minutes=+b.dataset.m;document.querySelector('.active').classList.remove('active');b.classList.add('active');pick(selected)}
 const onStreamError=()=>{txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){updatePairState(false);showRunner();if(!pairing?.get()&&deskLoaded){$('privateDesk').removeAttribute('src');deskReady=false;deskLoaded=false;deskKind=''}txt('desktopStatus',pairing?.get()?'Runner is offline. Start it again, then allow local network access.':'Start or pair the installed Windows runner. You do not need to reinstall it.');txt('desktopVersion','● Not connected');txt('source','RUNNER OFFLINE')}}
 function updateRunner(e){
- data=JSON.parse(e.data);if(hosted){const was=document.body.classList.contains('connected');updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode);if(!was&&requestedView()!=='runner')navigateView(requestedView(),false)};const demo=['replay','csv'].includes(data.mode)
+ const next=JSON.parse(e.data);if(data?.mode!==next.mode)resetSource();data=next;if(hosted){const was=document.body.classList.contains('connected');updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode);if(!was&&requestedView()!=='runner')navigateView(requestedView(),false)};const demo=['replay','csv'].includes(data.mode)
  const stale=!demo&&(!data.last||data.now-data.last>15)
  txt('source',data.mode==='replay'?'SYNTHETIC REPLAY':data.mode==='csv'?'CSV REPLAY':data.mode.toUpperCase()+' · PRIVATE')
  txt('services',' · '+data.bus+' / '+data.db)
  txt('connection',stale?'Waiting for fresh market ticks · '+data.status:data.status);$('dot').className='dot'+(!stale&&!data.error?' ok':'')
- txt('warning',data.error||(stale?'No fresh ticks in 15 seconds. Check feed and market hours.':data.mode==='replay'?'Simulated prices · one trading minute per second · no broker connected.':''))
+ const ist=new Date(data.now*1000+19800000),mins=ist.getUTCHours()*60+ist.getUTCMinutes(),outside=ist.getUTCDay()===0||ist.getUTCDay()===6||mins<555||mins>=930
+ txt('warning',data.error||(stale?(outside?'Outside regular NSE trading hours; waiting for the next session.':'No fresh ticks in 15 seconds. Check feed and market hours.'):data.mode==='replay'?'Simulated prices · one trading minute per second · no broker connected.':''))
  $('warning').hidden=!$('warning').textContent
  txt('eps',data.eps);txt('scans',data.scanned.toLocaleString()+' five-minute bars processed')
  txt('signalCount',data.alerts.length)
@@ -207,14 +221,16 @@ function zoom(x){width=Math.max(10,Math.min(240,width+x));draw()}
 canvas.onwheel=e=>{e.preventDefault();zoom(Math.sign(e.deltaY)*6)}
 $('minus').onclick=()=>zoom(10);$('plus').onclick=()=>zoom(-10);$('latest').onclick=()=>{offset=0;draw()}
 $('run').onclick=async()=>{
+ const rev=sourceRevision
  $('run').disabled=true;$('results').replaceChildren();$('csv').hidden=true;txt('note','Calculating completed trades…')
  try{
   const r=await apiFetch('/api/research/'+$('kind').value,{method:'POST',headers:{'x-swinglens':'1'}}),x=await r.json()
+  if(rev!==sourceRevision)return
   if(!r.ok)throw Error(x.error||'Backtest failed')
   txt('note',x.symbols+' symbols · '+x.n+' closed trades · 10 bars max · 5% SL · 10% target · 0.30% costs · independent trades')
   $('csv').hidden=!x.n
   for(const t of x.summary)row($('results'),[t.rule,t.stocks,t.n,t.target,t.sl,t.n-t.target-t.sl,pc(t.win),pc(t.avg)],null,[7])
- }catch(e){txt('note',e.message)}finally{$('run').disabled=false}
+ }catch(e){if(rev===sourceRevision)txt('note',e.message)}finally{$('run').disabled=false}
 }
 
 let universeData=null,universePage=100
@@ -235,8 +251,9 @@ function paintUniverse(){
 $('universeSearch').oninput=()=>{universePage=100;paintUniverse()}
 $('universeMore').onclick=()=>{universePage+=100;paintUniverse()}
 async function readUniverse(){
- if(!data?.universe)return
- try{const r=await apiFetch('/api/universe');universeData=await r.json();paintUniverse()}catch{}
+ if(!data?.universe){$('universe').hidden=true;return}
+ const rev=sourceRevision
+ try{const r=await apiFetch('/api/universe'),next=await r.json();if(rev!==sourceRevision||!data?.universe||!r.ok)return;universeData=next;paintUniverse()}catch{}
 }
 setInterval(readUniverse,10000)
 
