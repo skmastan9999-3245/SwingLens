@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
 const src=fs.readFileSync('runner/web/broker.js','utf8'),html=fs.readFileSync('runner/web/broker.html','utf8')
 assert(!html.includes('Current access token'), 'manual token UI must not appear in daily login')
-const ids={};for(const id of ['appId','appSecret','plan','begin','login','loginHint','complete','result','disconnect','brokerStatus','feedState','savedConnection','newApp','rememberRow','remember','vaultNote','savedSummary','resume','change','forget'])ids[id]={value:'',disabled:false,hidden:false,removeAttribute(name){delete this[name]}}
+const ids={};for(const id of ['appId','appSecret','plan','begin','login','loginHint','complete','result','disconnect','brokerStatus','feedState','savedConnection','newApp','rememberRow','remember','vaultNote','savedSummary','secretFeedback','authFeedback','resume','change','forget'])ids[id]={value:'',disabled:false,hidden:false,dataset:{},removeAttribute(name){delete this[name]}}
 const window={};window.parent=window
 const reqs=[]
 const ctx={window,document:{getElementById(id){return ids[id]},querySelectorAll(){return [ids.begin,ids.complete,ids.disconnect]}},URL,AbortSignal,setInterval(){},fetch:async(path,opts)=>{reqs.push({path,body:opts.body&&JSON.parse(opts.body)})
@@ -11,14 +11,17 @@ const ctx={window,document:{getElementById(id){return ids[id]},querySelectorAll(
 vm.runInNewContext(src,ctx)
 ;(async()=>{
  assert(ids.complete.disabled&&ids.result.disabled)
- ids.appId.value='TEST-100';ids.appSecret.value='fixture-secret';ids.plan.value='fyers-smart'
+ ids.appId.value='TEST-100';ids.plan.value='fyers-smart'
+ await ids.begin.onclick();assert.match(ids.secretFeedback.textContent,/App Secret is required/);assert.equal(ids.secretFeedback.dataset.kind,'error');assert(!reqs.some(r=>r.path.endsWith('/start')))
+ ids.appSecret.value='fixture-secret';ids.appSecret.oninput();assert.match(ids.secretFeedback.textContent,/Secret entered/)
+
  await ids.begin.onclick()
- assert.equal(ids.appSecret.value,'')
+ assert.equal(ids.appSecret.value,'');assert.match(ids.secretFeedback.textContent,/Secret received securely/);assert.equal(ids.secretFeedback.dataset.kind,'success')
  assert.equal(ids.login.hidden,false);assert.equal(ids.complete.disabled,false)
  assert.equal(reqs.find(r=>r.path.endsWith('/start')).body.redirect,'https://trade.fyers.in/api-login/redirect-uri/index.html')
  ids.result.value='fixture-auth-code';await ids.complete.onclick()
- assert.equal(ids.complete.disabled,false);assert(!reqs.some(r=>r.path.endsWith('/complete')))
+ assert.equal(ids.complete.disabled,false);assert.match(ids.authFeedback.textContent,/Copy the entire/);assert(!reqs.some(r=>r.path.endsWith('/complete')))
  ids.result.value='https://trade.fyers.in/api-login/redirect-uri/index.html?auth_code=fixture&state=fixture';await ids.complete.onclick()
- assert(reqs.some(r=>r.path.endsWith('/complete')));assert(ids.complete.disabled);assert.equal(ids.result.value,'')
+ assert(reqs.some(r=>r.path.endsWith('/complete')));assert(ids.complete.disabled);assert.equal(ids.result.value,'');assert.match(ids.authFeedback.textContent,/quote verified/)
  console.log('FYERS guided login UI: one URL input, correct order and local credential clearing passed')
 })().catch(e=>{console.error(e);process.exitCode=1})

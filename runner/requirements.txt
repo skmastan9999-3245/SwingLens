@@ -1,3 +1,4 @@
 fastapi>=0.115,<1
 uvicorn>=0.32,<1
 fyers-apiv3>=3.1,<4
+requests>=2.31,<3

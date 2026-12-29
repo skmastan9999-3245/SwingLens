@@ -3,6 +3,9 @@ const by=id=>document.getElementById(id),say=s=>by('brokerStatus').textContent=s
 const HOSTED='https://swinglens-two.vercel.app'
 const REDIRECT='https://trade.fyers.in/api-login/redirect-uri/index.html'
 let busy=false,prepared=false
+function feedback(id,message,kind='info'){const el=by(id);el.textContent=message;el.dataset.kind=kind}
+by('appSecret').oninput=()=>feedback('secretFeedback',by('appSecret').value.trim()?'✓ Secret entered. Click Prepare login to continue.':'Enter your FYERS API Secret Key.',by('appSecret').value.trim()?'success':'info')
+by('result').oninput=()=>feedback('authFeedback',by('result').value.trim()?'URL entered. Click Connect & verify market data.':'Paste the full browser address after FYERS login.')
 function setPrepared(value){prepared=value;by('result').disabled=!value;by('complete').disabled=!value;by('loginHint').hidden=value}
 async function call(route,body){
  const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-SwingLens':'1'},body:JSON.stringify(body)}
@@ -11,10 +14,10 @@ async function call(route,body){
  if(!r.ok)throw Error(d.error||'Local broker request failed')
  return d
 }
-async function act(fn){
+async function act(fn,field){
  if(busy)return
  busy=true;for(const b of document.querySelectorAll('button'))b.disabled=true
- try{await fn()}catch(e){say(e.message||'Connection failed. Try a fresh authorized session.')}
+ try{await fn()}catch(e){const message=e.message||'Connection failed. Try a fresh authorized session.';say(message);if(field)feedback(field,message,'error')}
  finally{busy=false;for(const b of document.querySelectorAll('button'))b.disabled=false;setPrepared(prepared)}
 }
 async function loadSaved(){
@@ -29,6 +32,7 @@ async function loadSaved(){
 }
 function resetLogin(){
  setPrepared(false);by('login').hidden=true;by('login').removeAttribute('href');by('result').value=''
+ feedback('authFeedback','Prepare login first, then paste the full result URL.')
 }
 async function prepare(body){
  resetLogin()
@@ -37,15 +41,21 @@ async function prepare(body){
  const u=new URL(d.login_url);if(u.origin!=='https://api-t1.fyers.in'||u.pathname!=='/api/v3/generate-authcode')throw Error('Unexpected login URL.')
  by('login').href=u.href;by('login').hidden=false;setPrepared(true)
  by('appSecret').placeholder='Prepared securely; secret cleared'
+ feedback('secretFeedback','✓ Secret received securely. Login prepared; the secret field was cleared. The connection is not yet verified or saved.','success')
+ feedback('authFeedback','Open FYERS login, complete 2FA, then paste the resulting browser address.')
  say('Login prepared securely. Open FYERS login, authorize, then paste the full returned URL.')
 }
 by('begin').onclick=()=>act(async()=>{
- const secret=by('appSecret').value.trim()
+ const secret=by('appSecret').value.trim(),appId=by('appId').value.trim()
+ if(!/^[A-Za-z0-9_-]{3,100}$/.test(appId))throw Error('Enter a valid FYERS App ID from the API dashboard.')
+ if(!secret)throw Error('App Secret is required. Copy the Secret Key from the FYERS API dashboard, not an auth code.')
+ if(/\s/.test(secret)||secret.length>1024)throw Error('App Secret contains spaces or unexpected characters. Copy only the Secret Key.')
+ feedback('secretFeedback','Preparing secure login…')
  by('appSecret').value='';by('appSecret').placeholder='Enter securely on this PC'
- await prepare({app_id:by('appId').value.trim(),secret,redirect:REDIRECT,mode:by('plan').value,remember:by('remember').checked})
-})
+ await prepare({app_id:appId,secret,redirect:REDIRECT,mode:by('plan').value,remember:by('remember').checked})
+},'secretFeedback')
 by('resume').onclick=()=>act(()=>prepare({use_saved:true}))
-by('change').onclick=()=>{resetLogin();by('newApp').hidden=false}
+by('change').onclick=()=>{resetLogin();by('newApp').hidden=false;feedback('secretFeedback','Enter your FYERS API Secret Key.')}
 by('forget').onclick=()=>act(async()=>{await call('forget',{});resetLogin();await loadSaved();say('Saved connection removed from this PC. Synthetic replay is active.')})
 by('complete').onclick=()=>act(async()=>{
  if(!prepared)throw Error('Prepare a fresh FYERS login first.')
@@ -54,10 +64,12 @@ by('complete').onclick=()=>act(async()=>{
  const expected=new URL(REDIRECT)
  if(u.origin!==expected.origin||u.pathname!==expected.pathname||!u.searchParams.get('auth_code')||!u.searchParams.get('state'))throw Error('Paste the full FYERS result URL, including its authorization code and state.')
  by('result').value=''
+ feedback('authFeedback','Authorizing and verifying a market quote…')
  setPrepared(false);by('login').hidden=true;by('login').removeAttribute('href');by('appSecret').placeholder='Enter secret for a fresh login'
  const d=await call('auth/complete',{redirect_url})
- await loadSaved();say('FYERS '+d.state+'. '+(d.saved?'Saved securely for next time. ':'')+(d.warning||'Fresh ticks require a live exchange session.'))
-})
+ await loadSaved();const message='✓ FYERS authorization and quote verified. '+(d.saved?'Connection saved securely on this PC. ':'')+(d.warning||'Waiting for live exchange ticks.')
+ feedback('authFeedback',message,d.warning?'info':'success');say(message)
+},'authFeedback')
 by('disconnect').onclick=()=>act(async()=>{await call('disconnect',{});resetLogin();await loadSaved();say('Live feed disconnected. Synthetic replay is active.')})
 async function status(){
  try{const d=await call('status');by('feedState').textContent=d.mode.toUpperCase()+' · '+(d.fresh_ticks?'fresh ticks':d.status)}
