@@ -1,8 +1,10 @@
 from pathlib import Path
-import base64,sys
+import sys
 from update import *
-root=Path(sys.argv[1]);pub=base64.b64decode(sys.argv[2])
-m=verified_manifest((root/MANIFEST).read_bytes(),(root/SIG).read_bytes(),pub)
+from attestation import verify_file,verify_bytes
+root=Path(sys.argv[1]);gh=Path(sys.argv[2]);trust=Path(sys.argv[3])
+m=verified_manifest((root/MANIFEST).read_bytes(),(root/SIG).read_bytes(),lambda raw,b:verify_bytes(raw,b,gh,trust))
 if m["version"]!="3.0.0":raise ValueError("Wrong bootstrap version")
 verify_payload(root/PAYLOAD,m)
-print("Verified pinned bootstrap worker")
+verify_file(root/"SwingLensHybridSetup.exe",root/"SwingLensHybridSetup.bundle.json",gh,trust)
+print("Verified attested bootstrap manifest, worker and installer")

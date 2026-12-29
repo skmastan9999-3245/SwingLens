@@ -1,13 +1,13 @@
 """SwingLens Hybrid signed release bootstrap / updater. No secrets downloaded or executed."""
 from pathlib import Path, PurePosixPath
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from attestation import verify_bytes
 import hashlib, json, os, re, shutil, stat, tempfile, urllib.request, urllib.parse, zipfile
 REPO="skmastan9999-3245/SwingLens"
 API=f"https://api.github.com/repos/{REPO}/releases"
 TAG="hybrid-v"
 MANIFEST="hybrid-manifest.json"
-SIG="hybrid-manifest.sig"
+SIG="hybrid-manifest.bundle.json"
+MAX_BUNDLE=262144
 PAYLOAD="hybrid-payload.zip"
 MAX=64*1024*1024
 def version(v):
@@ -21,11 +21,9 @@ def valid_json(raw):
             out[k]=v
         return out
     return json.loads(raw,object_pairs_hook=pairs)
-def verified_manifest(raw,sig,pub):
-    if len(raw)>8192 or len(sig)!=64:raise ValueError("Invalid release metadata")
-    key=serialization.load_der_public_key(pub)
-    if not isinstance(key,Ed25519PublicKey):raise ValueError("Invalid release trust anchor")
-    key.verify(sig,raw)
+def verified_manifest(raw,bundle,verify):
+    if not 1<=len(raw)<=8192 or not 1<=len(bundle)<=MAX_BUNDLE:raise ValueError("Invalid release metadata")
+    verify(raw,bundle)
     m=valid_json(raw)
     if set(m)!={"product","platform","protocol","version","size","sha256"} or m["product"]!="SwingLensHybrid" or m["platform"]!="windows-x64" or m["protocol"]!=1:
         raise ValueError("Wrong release product or protocol")
@@ -81,12 +79,12 @@ def choose_release(releases,floor):
 def release_assets(tag):
     v=tag[len(TAG):];version(v)
     base=f"https://github.com/{REPO}/releases/download/{tag}/"
-    return fetch(base+MANIFEST,8192),fetch(base+SIG,64),base+PAYLOAD
+    return fetch(base+MANIFEST,8192),fetch(base+SIG,MAX_BUNDLE),base+PAYLOAD
 class Updater:
-    def __init__(self,state,bootstrap):
+    def __init__(self,state,bootstrap,verify=None):
         self.state=Path(state);self.bootstrap=Path(bootstrap)
         self.slots=self.state/"versions";self.slots.mkdir(parents=True,exist_ok=True)
-        self.pub=(self.bootstrap/"release-public.der").read_bytes()
+        self.verify=verify if verify is not None else lambda raw,bundle:verify_bytes(raw,bundle,self.bootstrap/"gh.exe",self.bootstrap/"trusted-root.jsonl")
         self.journal=self.state/"active.json"
     def read(self):
         if not self.journal.exists():return {"current":None,"floor":"3.0.0"}
@@ -94,7 +92,7 @@ class Updater:
         if j["current"] is not None:version(j["current"])
         return j
     def stage(self,raw,sig,payload):
-        m=verified_manifest(raw,sig,self.pub);verify_payload(payload,m)
+        m=verified_manifest(raw,sig,self.verify);verify_payload(payload,m)
         d=self.slots/m["version"]
         if d.exists():
             # Re-verify sealed artifact and re-extract to avoid executing modified files.
@@ -114,7 +112,7 @@ class Updater:
         return self.stage((a/MANIFEST).read_bytes(),(a/SIG).read_bytes(),a/PAYLOAD)
     def installed(self,v):
         a=self.slots/v/"archive"
-        m=verified_manifest((a/MANIFEST).read_bytes(),(a/SIG).read_bytes(),self.pub)
+        m=verified_manifest((a/MANIFEST).read_bytes(),(a/SIG).read_bytes(),self.verify)
         if m["version"]!=v:raise ValueError("Slot version mismatch")
         verify_payload(a/PAYLOAD,m)
         # Extract a clean working image for every launch; private state is outside it.
@@ -131,7 +129,7 @@ class Updater:
             tags=valid_json(fetch(API+"?per_page=50",1024*1024))
             tag=choose_release(tags,floor)
             if tag:
-                raw,sig,url=release_assets(tag);m=verified_manifest(raw,sig,self.pub)
+                raw,sig,url=release_assets(tag);m=verified_manifest(raw,sig,self.verify)
                 if m["version"]!=tag[len(TAG):]:raise ValueError("Release tag mismatch")
                 with tempfile.TemporaryDirectory(dir=self.state) as tmp:
                     p=Path(tmp)/PAYLOAD;p.write_bytes(fetch(url,m["size"]));candidate=self.stage(raw,sig,p)
@@ -143,7 +141,7 @@ class Updater:
         return current,candidate,floor
     def installed_check(self,v):
         a=self.slots/v/"archive"
-        m=verified_manifest((a/MANIFEST).read_bytes(),(a/SIG).read_bytes(),self.pub)
+        m=verified_manifest((a/MANIFEST).read_bytes(),(a/SIG).read_bytes(),self.verify)
         if m["version"]!=v:raise ValueError("Slot version mismatch")
         verify_payload(a/PAYLOAD,m)
     def confirm(self,v,floor):
