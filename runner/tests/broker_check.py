@@ -1,4 +1,4 @@
-import sys,unittest,json,urllib.parse,hashlib,io,urllib.error,tempfile
+import sys,unittest,json,urllib.parse,hashlib,tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from broker_auth import AuthFlow,RECOMMENDED,LOOPBACK,exchange,verify_market_token
@@ -42,12 +42,27 @@ class BrokerAuthTest(unittest.TestCase):
   with patch('broker_auth.request_json',return_value={'s':'ok','code':200,'access_token':'fixture-token'}):
    self.assertEqual(exchange('digest','secret-code'),'fixture-token')
  def test_http_errors_do_not_echo_response(self):
-  from unittest.mock import patch
-  error=urllib.error.HTTPError('https://api-t1.fyers.in/api/v3/validate-authcode',400,'test',None,io.BytesIO(b'{"s":"error","code":-371,"message":"private fixture"}'))
-  with patch('broker_auth.urllib.request.build_opener') as op:
-   op.return_value.open.side_effect=error
+  from unittest.mock import patch,MagicMock
+  response=MagicMock();response.status_code=400;response.iter_content.return_value=[b'{"s":"error","code":-371,"message":"private fixture"}']
+  with patch('broker_auth.requests.request') as request:
+   request.return_value.__enter__.return_value=response
    with self.assertRaisesRegex(ValueError,'FYERS code -371, HTTP 400') as err:exchange('digest','secret-code')
    self.assertNotIn('private fixture',str(err.exception))
+   args,kwargs=request.call_args
+   self.assertEqual(args,('POST','https://api-t1.fyers.in/api/v3/validate-authcode'))
+   self.assertFalse(kwargs['allow_redirects'])
+   self.assertEqual(json.loads(kwargs['data']),{'grant_type':'authorization_code','appIdHash':'digest','code':'secret-code'})
+ def test_requests_transport_success_and_bare_403(self):
+  from unittest.mock import patch,MagicMock
+  response=MagicMock();response.status_code=200;response.iter_content.return_value=[b'{"s":"ok","code":200,"access_token":"fixture-token"}']
+  with patch('broker_auth.requests.request') as request:
+   request.return_value.__enter__.return_value=response
+   self.assertEqual(exchange('digest','secret-code'),'fixture-token')
+   self.assertEqual(request.call_count,1)
+   response.status_code=403;response.iter_content.return_value=[b'<html>private information</html>']
+   with self.assertRaisesRegex(ValueError,'HTTP 403') as err:exchange('digest','secret-code')
+   self.assertNotIn('private information',str(err.exception))
+   self.assertEqual(request.call_count,2)
 class VaultTest(unittest.TestCase):
  def test_encrypted_backend_contract_and_daily_expiry(self):
   from broker_vault import Vault,daily_expiry

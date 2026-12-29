@@ -1,5 +1,6 @@
 """FYERS individual-app OAuth. App secret is hashed on the private local runner."""
-import hashlib,hmac,json,re,secrets,time,urllib.parse,urllib.request,urllib.error
+import hashlib,hmac,json,re,secrets,time,urllib.parse,urllib.request
+import requests
 
 LOGIN='https://api-t1.fyers.in/api/v3/generate-authcode'
 TOKEN='https://api-t1.fyers.in/api/v3/validate-authcode'
@@ -10,8 +11,6 @@ APP=re.compile(r'^[A-Za-z0-9_-]{3,100}$')
 def safe_text(s,max_len):
     if not isinstance(s,str) or not 1<=len(s)<=max_len or any(x.isspace() for x in s):raise ValueError('Invalid credential input')
     return s
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,*args,**kwargs):raise ValueError('Unexpected FYERS response redirect')
 
 QUOTES='https://api-t1.fyers.in/data/quotes?'+urllib.parse.urlencode({'symbols':'NSE:SBIN-EQ'})
 def error_detail(d,status=None):
@@ -22,24 +21,26 @@ def error_detail(d,status=None):
     if isinstance(status,int) and 100<=status<=599:suffix.append(f'HTTP {status}')
     return ' ('+', '.join(suffix)+')' if suffix else ''
 def request_json(req,operation):
+    # FYERS documents that Python-urllib default HTTP requests can be rejected
+    # with a bare 403 at its API edge. Its official SDK uses requests.
+    # Keep redirects disabled; do not retry an authorization code automatically.
     try:
-        with urllib.request.build_opener(NoRedirect()).open(req,timeout=20) as response:
-            raw=response.read(65537)
-    except urllib.error.HTTPError as exc:
-        status=exc.code
-        try:
-            raw=exc.read(65537);d=json.loads(raw) if len(raw)<=65536 else {}
-        except Exception:d={}
-        finally:exc.close()
+        with requests.request(req.get_method(),req.full_url,headers=dict(req.header_items()),
+                              data=req.data,timeout=(5,20),allow_redirects=False,stream=True) as response:
+            status=response.status_code
+            raw=bytearray()
+            for chunk in response.iter_content(chunk_size=8192):
+                raw.extend(chunk)
+                if len(raw)>65536:break
+    except (requests.RequestException,OSError,ValueError):
+        raise ValueError(operation+' could not reach FYERS. Check internet connection and prepare a fresh login.') from None
+    try:
+        d=json.loads(raw) if len(raw)<=65536 else {}
+        if not isinstance(d,dict):d={}
+    except (ValueError,TypeError):d={}
+    if not 200<=status<300:
         raise ValueError(operation+' rejected'+error_detail(d,status)+'. Check the FYERS app permissions and fresh credentials.') from None
-    except (OSError,ValueError):
-        raise ValueError(operation+' could not reach FYERS. Check internet connection and retry once.') from None
-    try:
-        if len(raw)>65536:raise ValueError()
-        d=json.loads(raw)
-        if not isinstance(d,dict):raise ValueError()
-    except (ValueError,TypeError):
-        raise ValueError(operation+' returned an unexpected response. Retry only with a fresh login.') from None
+    if not d:raise ValueError(operation+' returned an unexpected response. Retry only with a fresh login.')
     return d
 
 def exchange(digest,code):
