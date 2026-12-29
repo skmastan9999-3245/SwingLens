@@ -1,0 +1,5 @@
+Start,End,SymbolsTested,Strategy,StopPct,TargetPct,MaxSessions,MinRelVolume,RoundTripCostPct,SlippageBpsPerSide,Trades,WinPct,Targets,MeanNetPct
+2026-01-01,2026-12-24,2901,Breakout retest,5,10,5,1.5,0.2,5,338,37.87,36,-0.66
+2026-01-01,2026-12-24,2901,Momentum breakout,5,10,5,1.5,0.2,5,4772,36.97,762,-0.67
+2026-01-01,2026-12-24,2901,Breakout retest,5,15,5,1.5,0.2,5,338,37.87,16,-0.55
+2026-01-01,2026-12-24,2901,Momentum breakout,5,15,5,1.5,0.2,5,4616,35.27,371,-0.73

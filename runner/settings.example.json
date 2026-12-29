@@ -1,0 +1,6 @@
+{
+  "mode": "replay",
+  "symbols": ["RELIANCE","TCS","INFY","SBIN","HDFCBANK"],
+  "eps_threshold": 15,
+  "speed": 60
+}

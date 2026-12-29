@@ -1,0 +1,20 @@
+SWINGLENS  /  PRIVATE MARKET RUNNER
+===================================
+Windows
+1. Install Python 3.11 or 3.12 and a JDK 17 or 21. Select Add to PATH.
+2. Extract this entire ZIP into a writable local folder.
+3. Double-click start-all.bat. First start downloads Python dependencies.
+4. Open http://127.0.0.1:8765 if the dashboard did not open.
+5. The initial replay is synthetic. No broker is required. Press Ctrl+C in the terminal to stop.
+
+To use your own feed, stop the runner, edit the symbol list in runner/settings.json and start choose-feed.bat.
+Enter a valid access token only in your own terminal. Keep it out of chat and files.
+Read runner/README.md for live setup, optional Docker, CSV formats, rule definitions and limitations.
+
+The private runner is separate from the hosted site. It includes a local version of the SwingLens screener and EPS CSV workflow. No real orders are placed.
+
+NEW: FYERS Smart Standard / Prime
+Stop old runner with Ctrl+C. Open choose-feed.bat.
+Option 5: free Smart Scanner, broad periodic snapshots and up to 100 continuous live symbols.
+Option 6: Prime full-live mode, up to 5,000 eligible NSE EQ symbols, paid broker entitlement required.
+Enter current app_id:access_token only in your local terminal. No new subscription is purchased by the app.

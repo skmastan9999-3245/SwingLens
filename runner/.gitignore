@@ -1,0 +1,8 @@
+build/
+data/
+__pycache__/
+.venv/
+settings.json
+*.log
+*.class
+.env

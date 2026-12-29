@@ -1,0 +1,13 @@
+**
+!app/
+!app/screen.html
+!public/
+!public/**
+!runner/
+!runner/*.py
+!runner/requirements*.txt
+!runner/java/
+!runner/java/*.java
+!runner/web/
+!runner/web/**
+!runner/settings.example.json

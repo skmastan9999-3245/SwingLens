@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SwingLens · Private terminal</title><link rel="stylesheet" href="/ui/style.css"></head>
+<body>
+<header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
+<nav><b>Market runner</b><a href="/desk">Screener ↗</a><a href="/desk#eps">EPS scanner ↗</a><a href="#research">Backtest</a></nav>
+<span id="source">Starting…</span></header>
+<main>
+<section class="box" id="desktopControl" hidden><div class="bar"><h2>Windows Runner · one-click</h2><span id="desktopVersion">Not connected</span></div>
+<p id="desktopStatus" role="status">Install the trusted runner once. Start it from this page; your FYERS data stays on this PC.</p>
+<div class="bar"><a class="run" href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe" target="_blank" rel="noopener noreferrer">Download Windows runner</a><a class="run" href="swinglens-hybrid://start">Start / pair runner</a><button type="button" id="desktopStop">Stop runner</button><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open private local dashboard</a></div>
+<p class="caption">First download requires a published approved signed release. Allow the browser to open SwingLens and access this local network only when prompted. If connection fails use the private dashboard.</p></section>
+<div class="info"><div><span class="dot" id="dot"></span><strong id="connection">Waiting for Java</strong> <span id="services"></span></div><span id="clock"></span></div>
+<div id="warning" hidden role="alert"></div>
+<div class="work">
+<section class="stocks"><div class="bar"><h2>Market watch <span id="size"></span></h2><label><input type="checkbox" id="only"> Signals</label></div>
+<input type="search" id="search" placeholder="Search symbols" aria-label="Search symbols">
+<div class="viewport"><table><thead><tr><th>Symbol</th><th>Price ₹</th><th title="From first observed price in this session">Δ session</th><th>RVOL</th></tr></thead><tbody id="stocks"></tbody></table><button id="more" hidden>Show 100 more</button></div>
+<div class="caption">Δ from first observed trade · RVOL vs prior 20 bars</div></section>
+<section class="chart"><div class="bar"><div><h1 id="symbol">Select a stock</h1><strong id="price"></strong> <span id="move"></span></div>
+<div class="pills"><button data-m="1">1m</button><button data-m="5" class="active">5m</button><button data-m="15">15m</button></div></div>
+<div class="chartTools"><span id="ohlc">Waiting for closed candles</span>
+<div><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="latest">Latest</button></div></div>
+<canvas id="plot" aria-label="Closed candlesticks with EMA 20 and volume"></canvas>
+<div class="caption"><span class="key"></span> EMA 20 &nbsp; · &nbsp; Volume &nbsp; · &nbsp; Drag to pan · Wheel to zoom · Faded bars are incomplete</div></section>
+</div>
+<section><div class="bar"><h2>Signal alerts (history) <span id="signalCount"></span></h2><span id="scans"></span></div>
+<div class="caption">5-minute close reference · 5% stop · 10% target · Indicative levels only. No orders.</div>
+<div class="log"><table><thead><tr><th>Bar start · IST</th><th>Stock</th><th>Setup</th><th>RVOL</th><th>EPS beat</th><th>Ref ₹</th><th>Stop ₹</th><th>Target ₹</th></tr></thead><tbody id="signals"></tbody></table></div></section>
+<section id="universe" hidden><div class="bar"><h2>Smart Universe Scanner</h2><span id="universeStatus"></span></div>
+<div class="caption" id="universeStats"></div>
+<div class="caption">REST quote snapshots are broad-market discovery, NOT continuous ticks. Only the live watchlist produces candle alerts. Rank is heuristic, not a buy recommendation.</div>
+<input id="universeSearch" type="search" placeholder="Search snapshot universe" aria-label="Search snapshot universe">
+<div class="log"><table><thead><tr><th>Symbol</th><th>Snapshot price ₹</th><th>Day change</th><th>Rank</th><th>EPS</th><th>Reason</th><th>Fetched · IST</th><th>Coverage</th></tr></thead><tbody id="universeRows"></tbody></table></div>
+<button id="universeMore" hidden>Show 100 more</button></section>
+<section id="research"><div class="bar"><h2>Strategy backtest</h2><div class="actions"><select aria-label="Backtest source" id="kind"><option value="recorded">Recorded 5m</option><option value="daily">Daily CSV</option></select><button class="run" id="run">Run backtest</button><a id="csv" href="/api/trades.csv" hidden>Export trades ↓</a></div></div>
+<div class="caption" id="note">Next open · 10 bars maximum · 0.30% round trip · Stop first on ambiguous bars. Daily CSV uses data/daily.csv.</div>
+<div class="log"><table><thead><tr><th>Setup</th><th>Stocks</th><th>Entries</th><th>Target</th><th>SL</th><th>Time</th><th>Win %</th><th>Avg net</th></tr></thead><tbody id="results"></tbody></table></div></section>
+<footer>Private workstation · Read-only market data · <span id="eps"></span> · <a href="/desk#eps">Manage EPS reports</a></footer>
+</main><script src="/ui/runner.js"></script></body></html>
