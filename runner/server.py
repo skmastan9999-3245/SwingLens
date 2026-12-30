@@ -7,9 +7,9 @@ from fastapi.responses import HTMLResponse,Response,JSONResponse,StreamingRespon
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
-from strategies import IST,evaluate,eps_for,earnings,plan,summary,backtest,date,SYMBOL,contiguous
+from market_common import IST
 from storage import Database
-from smart_universe import Universe
+from ema20 import Lens
 from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
 from broker_vault import Vault
 
@@ -34,7 +34,7 @@ class Hub:
         self.status='Starting Java';self.error='';self.redis=None;self.proc=None;self.db=None
         self.tests=[];self.scanned=0;self.eps_stamp=None;self.eps_status='No EPS file'
         self.testing=asyncio.Lock()
-        self.universe=Universe(CFG,MODE=="fyers-prime") if SMART else None
+        self.lens=Lens(MODE=="fyers-prime") if MODE in MODES else None
         self.active=set();self.connected=False
     def apply(self,line):
         f=line.split(',')
@@ -44,6 +44,7 @@ class Hub:
             _,s,t,p,v,op=f
             self.quotes[s]={'s':s,'t':int(t),'price':float(p),'volume':int(v),'change':100*(float(p)/float(op)-1)}
             self.last=time.time();self.count+=1
+            if self.lens and s in self.active:self.lens.tick(s,int(t),float(p))
             if MODE=='kite' and self.status.startswith('Kite connected'):self.status='Kite receiving ticks'
             return
         if f[0]!='B':return
@@ -54,37 +55,6 @@ class Hub:
         if history and history[-1]['t']>=b['t']:return
         history.append(b)
         self.pending.append(('bar',b))
-        if m!=5:return
-        if LIVE:self.signals.pop(s,None)
-        if b['partial']:return
-        recent=[x for x in history if not x['partial']][-21:]
-        if LIVE:
-            q=self.quotes.get(s,{})
-            # Bars may arrive ahead of the subsequent quote message; use the previous
-            # observed exchange timestamp and reject stale/retired instruments.
-            if MODE.startswith('fyers') and s not in self.active:return
-            if self.status.lower().find('disconnect')>=0 or self.status.lower().find('reconnect')>=0:return
-            if not 0<=time.time()-(b['t']+300)<=90 or q.get('t',0)<b['t']+240:return
-            if SMART and self.universe.joined.get(s,0)>b['t']:return
-            if SMART:
-                recent=[x for x in recent if x['t']>=self.universe.joined.get(s,0)]
-                if len(recent)<21 or not contiguous(recent):return
-        eps=eps_for(self.reports,s,b['t']) if MODE!='replay' else None
-        rules,rv=evaluate(recent,eps,THRESHOLD)
-        self.scanned+=1
-        self.signals[s]=dict(rv=rv,rules=rules,eps=eps,candle=b['t'])
-        if rules:
-            alert=dict(s=s,m=m,t=b['t'],rules=rules,rv=rv,eps=eps,**plan(b['c']))
-            self.alerts.appendleft(alert);self.pending.append(('alert',alert))
-    def reload(self):
-        p=DATA/'earnings.csv'
-        stamp=p.stat().st_mtime_ns if p.exists() else 0
-        if stamp!=self.eps_stamp:
-            try:
-                self.reports=earnings(p)
-                self.eps_status=str(sum(map(len,self.reports.values())))+' dated EPS pairs'
-                self.eps_stamp=stamp
-            except Exception:self.reports={};self.eps_status='Invalid earnings.csv'
     def feed_state(self,names,status):
         new=set(names)
         if new!=self.active or 'receiving ticks' not in status:
@@ -99,11 +69,9 @@ class Hub:
         return row
     def snapshot(self):
         now=time.time()
-        return dict(version=os.environ.get("SWING_VERSION","2.0.0"),embedded_desk=True,broker_ui=True,mode=MODE,status=self.status,error=self.error,eps=self.eps_status,scanned=self.scanned,
-            db='PostgreSQL' if self.db and self.db.pg else 'SQLite',bus='Redis' if self.redis else 'Local pipe',
-            quotes=[self.quote_view(s,x,now) for s,x in self.quotes.items()],
-            universe=self.universe.info() if self.universe else None,
-            alerts=list(self.alerts),batches=self.count,now=int(time.time()),last=self.last)
+        return dict(version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
+            mode=MODE,status=self.status,error=self.error,now=int(now),
+            lens=self.lens.snapshot(self) if self.lens else None)
 hub=Hub()
 
 async def feed_loop():
@@ -133,8 +101,8 @@ async def feed_loop():
         if MODE!='kite':
             if MODE.startswith('fyers'):
                 writer=asyncio.create_task(fyers(proc,CFG,
-                    selection=(lambda:hub.universe.selected) if SMART else None,
-                    on_state=hub.feed_state,limit=5000 if MODE=='fyers-prime' else 100))
+                    selection=lambda:hub.lens.selected,
+                    on_state=hub.feed_state,on_day=hub.lens.daily_tick,limit=5000 if MODE=='fyers-prime' else 100))
             else:writer=asyncio.create_task({'replay':demo,'csv':replay_file}[MODE](proc,*(() if MODE=='replay' else (CFG,))))
             finished,_=await asyncio.wait([reader,writer],return_when=asyncio.FIRST_COMPLETED)
             for f in finished:f.result()
@@ -158,7 +126,6 @@ async def redis_loop():
 async def persist():
     while True:
         await asyncio.sleep(1)
-        hub.reload()
         if hub.pending:
             batch,hub.pending=hub.pending,[]
             try:await dbcall(hub.db.save,batch)
@@ -179,10 +146,11 @@ transition_lock=asyncio.Lock()
 auth=AuthFlow()
 async def start_services():
     global tasks
-    hub.reload()
-    hub.db=await dbcall(Database,MODE)
     tasks=[]
-    if SMART:tasks.append(asyncio.create_task(guard('Universe',hub.universe.run(lambda:hub.reports))))
+    if not hub.lens:
+        hub.status='Connect FYERS';return
+    hub.db=await dbcall(Database,MODE)
+    tasks.append(asyncio.create_task(guard('Smallcap scan',hub.lens.run())))
     if os.getenv('REDIS_URL'):
         import redis.asyncio as redis
         hub.redis=redis.from_url(os.environ['REDIS_URL'],decode_responses=True)
@@ -225,11 +193,26 @@ async def switch_mode(mode,token=None):
                 else:os.environ.pop('FYERS_ACCESS_TOKEN',None)
                 hub=Hub();await start_services()
                 raise ValueError('Feed switch failed. Previous feed restored.') from None
+async def restore():
+    try:
+        async with broker_lock:
+            record=vault.read()
+            token=vault.active_token(record)
+            if token and MODE=='replay':
+                hub.status='Verifying saved FYERS session'
+                await asyncio.to_thread(verify_market_token,record['app_id'],token)
+                await switch_mode(record['mode'],record['app_id']+':'+token)
+    except Exception:
+        hub.status='Saved session unavailable. Connect FYERS.'
+
 @contextlib.asynccontextmanager
 async def life(app):
     await start_services()
+    saved=asyncio.create_task(restore())
     try:yield
     finally:
+        saved.cancel()
+        await asyncio.gather(saved,return_exceptions=True)
         auth.clear()
         await stop_services()
         os.environ.pop('FYERS_ACCESS_TOKEN',None)
@@ -237,10 +220,8 @@ async def life(app):
 app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
-BRIDGE_PATHS={'/api/runner','/api/universe','/api/alerts','/api/trades.csv',
-              '/api/research/recorded','/api/research/daily','/api/control/stop'}
 def bridge_path(path):
-    return path in BRIDGE_PATHS or path.startswith('/api/bars/')
+    return path in ('/api/runner','/api/control/stop')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -289,14 +270,8 @@ async def stop_runner():
 @app.get('/')
 def home():return FileResponse(ROOT/'web/index.html')
 @app.get('/desk')
-def desk(request:Request):
-    markup=(ROOT.parent/'app/screen.html').read_text(encoding='utf8')
-    markup=markup.replace('<button id="broker">Connect FYERS</button>','<button id="broker" hidden>Broker</button><a style="color:white" href="/">Private runner</a>')
-    markup=markup.replace('</html>','<script src="/ui/bridge.js?v=3.2"></script></html>')
-    if request.query_params.get("embed")=="1":markup=markup.replace("<html ",'<html data-embedded="true" ',1)
-    markup=markup.replace('Use an EODHD token','The local desk accepts CSV only. Use the hosted edition with an EODHD token')
-    markup=markup.replace('<option value="feed">Live feed</option>','<option value="feed" disabled>Hosted feed only</option>')
-    return HTMLResponse(markup)
+def old_desk():
+    return Response(status_code=303,headers={'Location':'/'})
 @app.get('/broker')
 async def broker_page():
     return FileResponse(ROOT/'web/broker.html')
@@ -394,92 +369,4 @@ async def broker_forget():
 @app.get('/api/runner')
 async def snapshot():
     return hub.snapshot()
-@app.get('/api/universe')
-async def universe():
-    if not hub.universe:return {'enabled':False,'rows':[]}
-    return {**hub.universe.info(),'rows':hub.universe.ranked}
-@app.get('/api/bars/{symbol}/{minutes}')
-async def bars(symbol:str,minutes:int):
-    return list(hub.bars.get((symbol,minutes),()))
-@app.get('/api/alerts')
-async def alerts():return list(hub.alerts)
-@app.post('/api/earnings')
-async def no_external_keys():return {'state':'offline'}
-@app.get('/api/sectors')
-@app.get('/api/smallcaps')
-async def fallback():return {}
-@app.get('/api/live')
-async def live(req:Request):
-    async def stream():
-        while not await req.is_disconnected():
-            yield 'data:'+json.dumps(hub.snapshot(),separators=(',',':'))+'\n\n'
-            await asyncio.sleep(1)
-    return StreamingResponse(stream(),media_type='text/event-stream')
-
-def daily():
-    data=collections.defaultdict(dict)
-    with (DATA/'daily.csv').open(encoding='utf-8-sig') as f:
-        for row in csv.DictReader(f):
-            r={k.lower().strip():v for k,v in row.items()}
-            s=r['symbol'].strip().upper()
-            t=int(datetime.strptime(r['date'],'%Y-%m-%d').replace(tzinfo=IST).timestamp())
-            o,h,l,c,v=[float(r[k]) for k in ('open','high','low','close','volume')]
-            if not SYMBOL.fullmatch(s) or not (0<l<=min(o,c)<=max(o,c)<=h and v>0 and math.isfinite(h+v)) or t in data[s]:raise ValueError()
-            data[s][t]=dict(t=t,o=o,h=h,l=l,c=c,v=v)
-    return {s:[a[t] for t in sorted(a)] for s,a in data.items()}
-
-@app.post('/api/research/{kind}')
-async def research(kind:str):
-    if kind not in ('daily','recorded'):return JSONResponse({'error':'Unknown source'},400)
-    async with transition_lock,hub.testing:
-        try:
-            if kind=='daily':data=await asyncio.to_thread(daily)
-            else:data=await dbcall(hub.db.history)
-            trades=await asyncio.to_thread(backtest,data,{} if kind=='recorded' and MODE=='replay' else hub.reports,THRESHOLD,require_contiguous=SMART and kind=='recorded')
-            hub.tests=trades
-            return {'summary':summary(trades),'n':len(trades),'symbols':len(data)}
-        except (KeyError,ValueError,FileNotFoundError,TypeError):
-            return JSONResponse({'error':'Check data/daily.csv using the sample header. Use unique dates and valid OHLCV.'},400)
-@app.get('/api/trades.csv')
-async def export():
-    f=io.StringIO()
-    if hub.tests:
-        w=csv.DictWriter(f,fieldnames=list(hub.tests[0]))
-        w.writeheader()
-        for t in hub.tests:
-            w.writerow({**t,**{k:datetime.fromtimestamp(t[k],IST).isoformat() for k in ('signal','start','end')}})
-    return Response(f.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=SwingLens-trades.csv'})
-
-@app.post('/api/pairs')
-async def import_pairs(request:Request):
-    path=DATA/'earnings.csv'
-    try:
-        incoming=await request.json()
-        if not isinstance(incoming,list) or not 1<=len(incoming)<=20000:raise ValueError()
-        records={}
-        if path.exists():
-            with path.open(encoding='utf-8-sig',newline='') as f:
-                reader=csv.DictReader(f)
-                if reader.fieldnames!=['Symbol','Reported','Estimate','Actual']:
-                    return JSONResponse({'error':'Existing file has other columns. Import manually.'},409)
-                for r in reader:records[r['Symbol'],r['Reported']]=(r['Estimate'],r['Actual'])
-        for r in incoming:
-            s,d=r['symbol'],r['reported']
-            if not SYMBOL.fullmatch(s) or datetime.strptime(d,'%Y-%m-%d').date()>datetime.now(IST).date():raise ValueError()
-            e,a=float(r['estimate']),float(r['actual'])
-            if not (math.isfinite(a) and math.isfinite(e) and e>0):raise ValueError()
-            if (s,d) in records and tuple(map(float,records[s,d]))!=(e,a):
-                return JSONResponse({'error':'Existing EPS differs. Review earnings.csv.'},409)
-            records[s,d]=e,a
-        tmp=path.with_suffix('.tmp')
-        with tmp.open('w',newline='') as f:
-            w=csv.writer(f);w.writerow(['Symbol','Reported','Estimate','Actual'])
-            for k,v in sorted(records.items()):w.writerow([*k,*v])
-        tmp.replace(path)
-        hub.reload()
-        return {'count':len(incoming)}
-    except (TypeError,ValueError,KeyError,OSError):
-        return JSONResponse({'error':'Invalid EPS data or file unavailable'},400)
-
 app.mount('/ui',StaticFiles(directory=ROOT/'web'))
-app.mount('/',StaticFiles(directory=PUBLIC))

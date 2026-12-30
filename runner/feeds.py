@@ -2,7 +2,7 @@ import math
 import asyncio,csv,io,os,random,threading,sys,time,json
 from datetime import datetime,timedelta
 from pathlib import Path
-from strategies import IST,SYMBOL
+from market_common import IST,SYMBOL
 
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('SWING_DATA_DIR',str(ROOT/'data'))).resolve()
@@ -82,6 +82,11 @@ def fyers_child(names):
         try:
             ts=int(m['last_traded_time']);v=int(m['vol_traded_today']);p=float(m['ltp'])
             if ts>10**12:ts//=1000
+            try:
+                prices=[float(m[k]) for k in ('open_price','high_price','low_price')]
+                if all(math.isfinite(x) and x>0 for x in prices):
+                    pipe.write('DAY,'+ids[m['symbol']]+','+str(ts)+','+','.join(map(str,prices))+','+str(p)+','+str(v)+'\n')
+            except (KeyError,ValueError,TypeError):pass
             pipe.write(f"{ids[m['symbol']]},{ts},{p},{v}\n")
         except (ValueError,TypeError,KeyError):return
     def connect():
@@ -118,7 +123,7 @@ def _fresh_trade(line, subscribed, now):
 def _retry_idle(elapsed, clock):
     return elapsed>=60 and clock.weekday()<5 and 555<=clock.hour*60+clock.minute<930
 
-async def fyers(proc,cfg,selection=None,on_state=None,limit=100):
+async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None):
     # One child and one active subscription set at a time. A rotation closes the prior
     # connection before starting another; no simultaneous subscriptions to exceed cap.
     backoff=3
@@ -147,6 +152,12 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100):
                 except asyncio.TimeoutError:
                     continue
                 if not line:break
+                if line.startswith(b'DAY,'):
+                    if on_day:
+                        _,symbol,t,o,h,l,c,v=line.decode().strip().split(',')
+                        if symbol in subscribed and 0<=time.time()-int(t)<=60:
+                            on_day(symbol,int(t),float(o),float(h),float(l),float(c),int(v))
+                    continue
                 if line.strip()==b'RESET':
                     receiving=False
                     if on_state:on_state(names,"FYERS reconnecting; awaiting fresh trades")

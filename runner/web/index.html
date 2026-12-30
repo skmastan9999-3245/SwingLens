@@ -1,50 +1,18 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SwingLens · Private terminal</title><link rel="stylesheet" href="/ui/style.css?v=3.2.0"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SwingLens · Small-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=ema1"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
-<nav id="topNav"><a class="nav-active" data-view="runner" href="#runner">Market runner</a><a data-view="screener" href="/desk">Screener</a><a data-view="breakouts" href="/desk?view=breakouts">Breakouts</a><a data-view="watchlist" href="/desk?view=watchlist">Watchlist</a><a data-view="eps" href="/desk#eps">EPS scanner</a><a data-view="backtest" href="#research">Backtest</a><a data-view="broker" href="/broker">FYERS</a><a data-view="alerts" href="/desk?view=alerts">Alerts</a></nav>
-<div id="runnerTools"><span id="source">Starting…</span><details id="runnerMenu"><summary id="menuStatus">Runner ▾</summary><div class="runner-menu"><a href="swinglens-hybrid://start" id="menuOpen">Start / pair runner</a><button id="menuStop" type="button" disabled>Stop runner</button><button id="menuForget" type="button" disabled>Forget this browser</button><a href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe" target="_blank" rel="noopener noreferrer">Download Windows runner</a></div></details></div></header>
-<div id="deskShell" hidden><div id="deskNotice" role="status" hidden>Starting private research desk…</div><iframe id="privateDesk" title="Private SwingLens research desk" sandbox="allow-scripts allow-same-origin allow-downloads allow-forms" allow="local-network-access" referrerpolicy="no-referrer"></iframe><div id="deskFallback" hidden>Private desk is not available in this browser. <a id="deskFallbackLink" href="http://127.0.0.1:8765/desk" target="_blank" rel="noopener noreferrer">Open local desk ↗</a></div></div>
-<main id="runnerMain">
-<div id="updateBanner" hidden role="status"></div>
-<section id="desktopControl" class="setup-card" hidden>
-  <div class="setup-top"><div><span class="eyebrow">SWINGLENS HYBRID · WINDOWS</span><h1>Market Runner</h1><p>Your private live trading research workstation.</p></div><span class="connection-pill" id="desktopVersion"><span>●</span> Not connected</span></div>
-  <div class="setup-status" role="status"><span class="status-symbol">ⓘ</span><span id="desktopStatus">Install the Windows runner once, then connect it here.</span></div>
-  <div class="setup-steps" id="setupSteps">
-    <article><span class="step-no">01</span><div><h3>Download</h3><p>Get the verified Windows installer.</p></div><a class="primary-btn" id="downloadRunner" href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe" target="_blank" rel="noopener noreferrer">Download Windows runner ↓</a><small id="releaseStatus">Verified GitHub release · Windows x64 · <a href="https://github.com/skmastan9999-3245/SwingLens/releases/tag/hybrid-v3.0.0" target="_blank" rel="noopener noreferrer">Release details ↗</a></small></article>
-    <article><span class="step-no">02</span><div><h3>Start &amp; pair</h3><p>Open the installed runner and choose FYERS or Kite.</p></div><a class="secondary-btn" id="desktopStart" href="swinglens-hybrid://start">Start runner ↗</a><small>Allow the app to open if prompted.</small></article>
-    <article><span class="step-no">03</span><div><h3>Analyze live</h3><p>Prices, candles, signals and backtests stay on this PC.</p></div><a class="text-btn" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open local dashboard ↗</a><small>Private fallback when the runner is active.</small></article>
-  </div>
-  <div id="connectedActions" class="connected-actions" hidden><a class="secondary-btn" href="swinglens-hybrid://start">Open runner</a><button class="stop-btn" type="button" id="desktopStop">Stop runner</button><a class="text-btn" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Private local dashboard ↗</a><button type="button" id="forgetPair" class="text-btn">Forget browser</button></div>
-  <div class="setup-note">🔒 Browser pairing is remembered for 12 hours in this browser profile. Broker credentials are entered only in the Windows app. No automatic orders or public redistribution of your market data.</div>
-</section>
-<div id="offlineFeatures" hidden class="feature-grid"><article><span class="feature-icon">↗</span><h3>Live Market Watch</h3><p>Real quotes, candles and volume from your own connected broker.</p></article><article><span class="feature-icon">◎</span><h3>Smart Universe</h3><p>Standard shortlist or Prime full-market mode, with API usage limits.</p></article><article><span class="feature-icon">✦</span><h3>Strategy Research</h3><p>EPS screening, signal history and historical backtesting.</p></article></div>
-<div class="info"><div><span class="dot" id="dot"></span><strong id="connection">Waiting for Java</strong> <span id="services"></span></div><span id="clock"></span></div>
-<div id="warning" hidden role="alert"></div>
-<div class="work">
-<section class="stocks"><div class="bar"><h2>Market watch <span id="size"></span></h2><label><input type="checkbox" id="only"> Signals</label></div>
-<input type="search" id="search" placeholder="Search symbols" aria-label="Search symbols">
-<div class="viewport"><table><thead><tr><th>Symbol</th><th>Price ₹</th><th title="From first observed price in this session">Δ session</th><th>RVOL</th></tr></thead><tbody id="stocks"></tbody></table><button id="more" hidden>Show 100 more</button></div>
-<div class="caption">Δ from first observed trade · RVOL vs prior 20 bars</div></section>
-<section class="chart"><div class="bar"><div><h1 id="symbol">Select a stock</h1><strong id="price"></strong> <span id="move"></span></div>
-<div class="pills"><button data-m="1">1m</button><button data-m="5" class="active">5m</button><button data-m="15">15m</button></div></div>
-<div class="chartTools"><span id="ohlc">Waiting for closed candles</span>
-<div><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="latest">Latest</button></div></div>
-<canvas id="plot" aria-label="Closed candlesticks with EMA 20 and volume"></canvas>
-<div class="caption"><span class="key"></span> EMA 20 &nbsp; · &nbsp; Volume &nbsp; · &nbsp; Drag to pan · Wheel to zoom · Faded bars are incomplete</div></section>
-</div>
-<section id="historyAlerts"><div class="bar"><h2>Signal alerts (history) <span id="signalCount"></span></h2><span id="scans"></span></div>
-<div class="caption">5-minute close reference · 5% stop · 10% target · Indicative levels only. No orders.</div>
-<div class="log"><table><thead><tr><th>Bar start · IST</th><th>Stock</th><th>Setup</th><th>RVOL</th><th>EPS beat</th><th>Ref ₹</th><th>Stop ₹</th><th>Target ₹</th></tr></thead><tbody id="signals"></tbody></table></div></section>
-<section id="universe" hidden><div class="bar"><h2>Smart Universe Scanner</h2><span id="universeStatus"></span></div>
-<div class="caption" id="universeStats"></div>
-<div class="caption">REST quote snapshots are broad-market discovery, NOT continuous ticks. Only the live watchlist produces candle alerts. Rank is heuristic, not a buy recommendation.</div>
-<input id="universeSearch" type="search" placeholder="Search snapshot universe" aria-label="Search snapshot universe">
-<div class="log"><table><thead><tr><th>Symbol</th><th>Snapshot price ₹</th><th>Day change</th><th>Rank</th><th>EPS</th><th>Reason</th><th>Fetched · IST</th><th>Coverage</th></tr></thead><tbody id="universeRows"></tbody></table></div>
-<button id="universeMore" hidden>Show 100 more</button></section>
-<section id="research"><div class="bar"><h2>Strategy backtest</h2><div class="actions"><select aria-label="Backtest source" id="kind"><option value="recorded">Recorded 5m</option><option value="daily">Daily CSV</option></select><button class="run" id="run">Run backtest</button><a id="csv" href="/api/trades.csv" hidden>Export trades ↓</a></div></div>
-<div class="caption" id="note">Next open · 10 bars maximum · 0.30% round trip · Stop first on ambiguous bars. Daily CSV uses data/daily.csv.</div>
-<div class="log"><table><thead><tr><th>Setup</th><th>Stocks</th><th>Entries</th><th>Target</th><th>SL</th><th>Time</th><th>Win %</th><th>Avg net</th></tr></thead><tbody id="results"></tbody></table></div></section>
-<footer>Private workstation · Read-only market data · <span id="eps"></span> · <a href="/desk#eps">Manage EPS reports</a></footer>
-</main><script src="/ui/pairing.js?v=3.2.0"></script><script src="/ui/runner.js?v=3.2.0"></script></body></html>
+<div class="right"><details id="menu"><summary id="runner">Runner ▾</summary><div><a href="swinglens-hybrid://start">Start / pair runner</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases" target="_blank" rel="noopener">Windows downloads ↗</a><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect">Connect FYERS</button></div></header>
+<main><section class="intro"><div><small>NIFTY SMALLCAP 250</small><h1>EMA20 pullback</h1></div><div class="rules"><span>Next open</span><span class="green">Target +14%</span><span class="red">Stop −7%</span><span>30 sessions</span></div></section>
+<div class="strip"><span id="state" role="status">Checking your runner…</span><span id="feed"></span></div>
+<section id="empty" class="card"><div class="icon"><svg viewBox="0 0 64 44" width="60" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 9v27m16-32v33m16-25v29m14-38v25"/><path fill="#e4f2ff" d="M6 16h8v13H6zm16-6h8v14h-8zm16 10h8v14h-8zM52 7h8v13h-8z"/></svg></div>
+<h2 id="title">Checking connection</h2><p id="hint"></p><div id="actions"><a class="primary" href="swinglens-hybrid://start">Start &amp; pair runner ↗</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe">Download Windows runner</a></div><button id="login" hidden>Connect FYERS</button></section>
+<section id="workspace" hidden>
+<article class="card"><h2>Matching stocks <b id="count"></b></h2><div class="scroll"><table><thead><tr><th>Stock</th><th>Live ₹</th><th>Entry ₹</th><th>Target ₹</th><th>SL ₹</th></tr></thead><tbody id="rows"></tbody></table></div></article>
+<article class="card chart"><div class="intro"><h2 id="symbol"></h2><div><button id="minus" aria-label="Zoom out">−</button> <button id="plus" aria-label="Zoom in">+</button></div></div>
+<p id="info"></p><div id="levels"></div><div id="plot"><canvas></canvas></div><div id="ohlc"></div></article></section>
+<details class="rulesInfo"><summary>How stocks qualify</summary><p>Growth industries only. Other small caps must average at least +5% over 20 sessions with more than half advancing. The stock needs a positive 20-session rally and rising EMA20, followed by five sessions within an 8% range and ±3% drift. The first daily close crossing below EMA20 qualifies. No sector boom or volume filter.</p><p>Entry uses the next session’s open, never the signal close. Plans leave the list at the stop, target or 30th session close. All matching plans are shown independently. No orders are placed.</p></details>
+<footer><span id="updated">Daily signals · IST</span><span>Read-only · Model levels, not fills</span></footer></main>
+<dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener">Open private FYERS setup ↗</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=ema1"></script></body></html>

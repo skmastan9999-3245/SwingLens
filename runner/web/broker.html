@@ -7,7 +7,7 @@
 <h2><span class="step">1</span> Connect your app</h2><div id="savedConnection" hidden><p id="savedSummary"></p><button id="resume" class="primary">Connect saved FYERS app</button><button id="change">Change app</button><button id="forget" class="danger">Forget saved connection</button></div><div id="newApp"><p>Use your FYERS non-trading app with Market Data permission.</p>
 <label>App ID<input id="appId" autocomplete="off" placeholder="Your FYERS App ID"></label>
 <label>App secret<input id="appSecret" type="password" aria-describedby="secretFeedback" autocomplete="off" placeholder="Enter securely on this PC"></label><p id="secretFeedback" class="field-feedback" role="status">Enter your FYERS API Secret Key. Your App Secret itself is never saved.</p>
-<label>Market data plan<select id="plan"><option value="fyers-smart">Standard · Smart shortlist (free)</option><option value="fyers-prime">Prime · Full live universe (paid)</option><option value="fyers">Standard · Manual live watchlist</option></select></label>
+<label>Market data plan<select id="plan"><option value="fyers-smart">Standard · Small-cap signals</option><option value="fyers-prime">Prime · Small-cap signals</option></select></label>
 <p class="small">Register this exact redirect URL in the FYERS API dashboard:</p><code class="redirect-url">https://trade.fyers.in/api-login/redirect-uri/index.html</code>
 <p class="small"><a href="https://fyers.in/web/api-dashboard/user-apps" target="_blank" rel="noopener noreferrer">Manage your FYERS app ↗</a></p>
 <label id="rememberRow" class="remember"><input id="remember" type="checkbox" checked> Remember this verified app and today’s access token on this Windows account</label><p class="small" id="vaultNote">Encrypted with Windows current-user protection. Your actual App Secret, password, PIN, and TOTP are not saved.</p><button id="begin" class="primary">Prepare login</button></div>
@@ -23,6 +23,6 @@
 <button id="complete" class="primary" disabled>Connect &amp; verify market data</button><p id="authFeedback" class="field-feedback" role="status">Prepare login first, then paste the full result URL.</p>
 <p class="small">That's it. SwingLens exchanges the code and checks a real market quote before starting the feed. Do not share the result URL or secret in chat.</p>
 <div class="divider"></div>
-<button id="disconnect" class="danger">Disconnect FYERS / return to replay</button>
+<button id="disconnect" class="danger">Disconnect FYERS</button>
 </section></div>
 </main><script src="/ui/broker.js"></script></body></html>

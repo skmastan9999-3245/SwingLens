@@ -56,7 +56,7 @@ by('begin').onclick=()=>act(async()=>{
 },'secretFeedback')
 by('resume').onclick=()=>act(()=>prepare({use_saved:true}))
 by('change').onclick=()=>{resetLogin();by('newApp').hidden=false;feedback('secretFeedback','Enter your FYERS API Secret Key.')}
-by('forget').onclick=()=>act(async()=>{await call('forget',{});resetLogin();await loadSaved();say('Saved connection removed from this PC. Synthetic replay is active.')})
+by('forget').onclick=()=>act(async()=>{await call('forget',{});resetLogin();await loadSaved();say('Saved connection removed from this PC.')})
 by('complete').onclick=()=>act(async()=>{
  if(!prepared)throw Error('Prepare a fresh FYERS login first.')
  const redirect_url=by('result').value.trim();let u
@@ -70,7 +70,7 @@ by('complete').onclick=()=>act(async()=>{
  await loadSaved();const message='✓ FYERS authorization and quote verified. '+(d.saved?'Connection saved securely on this PC. ':'')+(d.warning||'Waiting for live exchange ticks.')
  feedback('authFeedback',message,d.warning?'info':'success');say(message)
 },'authFeedback')
-by('disconnect').onclick=()=>act(async()=>{await call('disconnect',{});resetLogin();await loadSaved();say('Live feed disconnected. Synthetic replay is active.')})
+by('disconnect').onclick=()=>act(async()=>{await call('disconnect',{});resetLogin();await loadSaved();say('Live feed disconnected.')})
 async function status(){
  try{const d=await call('status');by('feedState').textContent=d.mode.toUpperCase()+' · '+(d.fresh_ticks?'fresh ticks':d.status)}
  catch{by('feedState').textContent='Runner unavailable'}

@@ -1,3 +1,5 @@
+> Current Vercel and Windows worker instructions are in [EMA20.md](EMA20.md). The following describes the earlier application.
+
 # SwingLens Hybrid V3
 
 [Windows runner, GitHub signed releases and Vercel deployment](DEPLOYMENT-VERCEL.md)

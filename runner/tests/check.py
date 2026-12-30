@@ -34,10 +34,10 @@ with tempfile.TemporaryDirectory() as temp:
             assert proc.poll() is None
             try:
                 d=json.loads(get('/api/runner'))
-                if len(d['quotes'])==24 and d['alerts']:break
+                if d['strategy']=='ema20-small-v1' and d['lens'] is None:break
             except OSError:pass
             time.sleep(.3)
-        else:raise RuntimeError('Replay did not produce alerts')
+        else:raise RuntimeError('EMA runner did not start')
         assert not d['error'] and d['mode']=='replay'
         key='a'*64
         (target/'data/bridge-key').write_text(key)
@@ -55,21 +55,8 @@ with tempfile.TemporaryDirectory() as temp:
         with open_url(pre,timeout=3) as response:assert response.headers['Access-Control-Allow-Private-Network']=='true'
         print('Paired hosted bridge and rejected origin/token/path tests passed')
 
-        print('Replay:',len(d['quotes']),d['scanned'],len(d['alerts']))
-        for minutes in [1,5,15]:
-            bars=json.loads(get('/api/bars/SIM01/'+str(minutes)))
-            assert len(bars)>=8 and all(b['l']<=b['c']<=b['h'] for b in bars)
-        with open_url(url+'/api/live',timeout=4) as stream:
-            assert stream.readline().startswith(b'data:')
-            stream.readline()
-            assert stream.readline().startswith(b'data:')
-        assert b'Private runner' in get('/desk')
-        with open_url(url+'/desk?embed=1') as r:
-            assert 'frame-ancestors https://swinglens-two.vercel.app' in r.headers['Content-Security-Policy']
-            assert not r.headers.get('X-Frame-Options')
-            assert b'data-embedded="true"' in r.read()
-        with open_url(url+'/desk') as r:
-            assert r.headers['X-Frame-Options']=='DENY'
+        assert b'EMA20' in get('/desk')
+        assert 'quotes' not in d and 'alerts' not in d
         with open_url(url+'/broker?embed=1') as r:
             assert 'frame-ancestors https://swinglens-two.vercel.app' in r.headers['Content-Security-Policy']
             assert b'App secret' in r.read()
@@ -87,19 +74,12 @@ with tempfile.TemporaryDirectory() as temp:
         except urllib.error.HTTPError as e:assert e.code==400 and b'fixture-secret' not in e.read()
         print('Embedded desk framing and private broker endpoint checks passed')
 
-        assert b'Market watch' in get('/')
-        assert post('/api/pairs',b'[{"symbol":"SIM","reported":"2025-01-01","estimate":100,"actual":120}]')['count']==1
-        try:open_url(urllib.request.Request(url+'/api/research/recorded',data=b'{}'))
-        except urllib.error.HTTPError as e:assert e.code==403
-        else:raise AssertionError('Cross origin check failed')
-        result=post('/api/research/recorded')
-        assert result['symbols']==24
-        with (target/'data/daily.csv').open('w') as f:
-            f.write('symbol,date,open,high,low,close,volume\n')
-            for i,b in enumerate(a):
-                f.write(f"SIM,{today+timedelta(days=i)},{b['o']},{b['h']},{b['l']},{b['c']},{b['v']}\n")
-        result=post('/api/research/daily')
-        assert result['n']>=1 and b'Target HIT' in get('/api/trades.csv')
-        print('Runner API, streaming, signal, EPS, daily and recorded research checks passed')
+        assert b'EMA20' in get('/') and b'Backtest' not in get('/')
+        for path in ['/api/research/daily','/api/universe','/api/alerts']:
+            try:get(path)
+            except urllib.error.HTTPError as e:assert e.code==404
+            else:raise AssertionError(path)
+        from ema_check import check
+        check()
     finally:
         proc.terminate();proc.wait(timeout=15)

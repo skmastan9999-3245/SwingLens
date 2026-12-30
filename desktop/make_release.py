@@ -8,9 +8,10 @@ out=root/"desktop"/"dist"/"bootstrap";out.mkdir(parents=True,exist_ok=True)
 v=sys.argv[1];version(v)
 p=out/PAYLOAD
 with ZipFile(p,"w",ZIP_DEFLATED) as z:
-    for directory in ["runner","public","app"]:
+    for directory in ["runner"]:
         for f in sorted((root/directory).rglob("*")):
             rel=f.relative_to(root)
+            if f.name in {'strategies.py','smart_universe.py','bridge.js'} or 'tests' in rel.parts:continue
             if not f.is_file() or any(q in {"__pycache__","data","build",".venv"} for q in rel.parts) or f.name=="settings.json":continue
             z.write(f,rel.as_posix())
 with p.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()

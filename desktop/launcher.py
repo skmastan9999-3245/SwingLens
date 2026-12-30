@@ -49,19 +49,8 @@ style=ttk.Style();style.theme_use("clam");style.configure("Title.TLabel",font=("
 wrap=ttk.Frame(ROOT,padding=22);wrap.pack(fill="both",expand=True)
 ttk.Label(wrap,text="SwingLens Hybrid",style="Title.TLabel").pack(anchor="w")
 ttk.Label(wrap,text="Private market streaming · automatic verified updates").pack(anchor="w",pady=(0,15))
-mode=tk.StringVar(value="replay")
-choices={"Simulated replay":"replay","FYERS Standard Smart (free)":"fyers-smart","FYERS Prime (subscription required)":"fyers-prime","FYERS Manual (100)":"fyers","Kite Connect":"kite","CSV replay":"csv"}
 cfg=DATA/"settings.json"
-try:
-    last=json.loads(cfg.read_text()).get("mode","replay")
-except (OSError,ValueError):last="replay"
-name=tk.StringVar(value=next((k for k,v in choices.items() if v==last),"Simulated replay"))
-ttk.Label(wrap,text="Market feed").pack(anchor="w")
-selector=ttk.Combobox(wrap,values=list(choices),textvariable=name,state="readonly");selector.pack(fill="x")
-ttk.Label(wrap,text="FYERS app_id:access_token or Kite access token (local only)").pack(anchor="w",pady=(10,0))
-token=ttk.Entry(wrap,show="•");token.pack(fill="x")
-ttk.Label(wrap,text="Kite API key (only for Kite)").pack(anchor="w",pady=(10,0))
-keyinput=ttk.Entry(wrap,show="•");keyinput.pack(fill="x")
+ttk.Label(wrap,text="Small-cap EMA20 · Sign in to FYERS in your paired browser.").pack(anchor="w")
 status=tk.StringVar(value="Ready. Updates are checked before each start.")
 ttk.Label(wrap,textvariable=status,wraplength=515).pack(anchor="w",pady=14)
 bar=ttk.Frame(wrap);bar.pack(fill="x")
@@ -154,10 +143,7 @@ def start():
     global starting
     if starting:return
     if proc is not None and proc.poll() is None:open_ui();return
-    selected=choices[name.get()];secret=token.get().strip();kite=keyinput.get().strip()
-    if (selected.startswith("fyers") and ":" not in secret) or (selected=="kite" and (not secret or not kite)):
-        status.set("Enter the current broker credentials locally, then Run.");return
-    token.delete(0,"end");keyinput.delete(0,"end")
+    selected,secret,kite="replay","",""
     starting=True;runbtn.state(["disabled"])
     threading.Thread(target=launch,args=(selected,secret,kite),daemon=True).start()
 def stop():
@@ -188,5 +174,5 @@ def tick():
     ROOT.after(200,tick)
 ROOT.protocol("WM_DELETE_WINDOW",close);ROOT.after(200,tick)
 if key_status():ROOT.after(100,open_ui)
-elif len(sys.argv)==2 and sys.argv[1]=="swinglens-hybrid://start" and choices[name.get()] in ("replay","csv"):ROOT.after(250,start)
+elif len(sys.argv)==2 and sys.argv[1]=="swinglens-hybrid://start":ROOT.after(250,start)
 ROOT.mainloop()
