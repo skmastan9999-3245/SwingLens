@@ -1,3 +1,4 @@
+import math
 import asyncio,csv,io,os,random,threading,sys,time,json
 from datetime import datetime,timedelta
 from pathlib import Path
@@ -104,6 +105,19 @@ def fyers_child(names):
     client.connect()
     threading.Event().wait()
 
+def _fresh_trade(line, subscribed, now):
+    # Only real, recently traded NSE quotes prove feed liveness.
+    try:
+        s,ts,price,vol=line.decode("ascii").strip().split(",")
+        p=float(price)
+        return (s in subscribed and -2 <= now-int(ts) <= 60
+                and math.isfinite(p) and p>0 and int(vol)>=0)
+    except (ValueError,OverflowError):
+        return False
+
+def _retry_idle(elapsed, clock):
+    return elapsed>=60 and clock.weekday()<5 and 555<=clock.hour*60+clock.minute<930
+
 async def fyers(proc,cfg,selection=None,on_state=None,limit=100):
     # One child and one active subscription set at a time. A rotation closes the prior
     # connection before starting another; no simultaneous subscriptions to exceed cap.
@@ -120,23 +134,31 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100):
         child=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'feeds.py'),'--list',str(path),
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,cwd=DATA)
         last=time.monotonic();rotation=False;receiving=False
+        subscribed=set(names);previous={}
         try:
             while True:
                 if selection and set(selection())!=set(names):
                     rotation=True;break
+                # RESET frames and duplicate quotes must not indefinitely postpone a restart.
+                if _retry_idle(time.monotonic()-last,datetime.now(IST)):
+                    if on_state:on_state(names,"FYERS reconnecting after 60s without fresh trades")
+                    break
                 try:line=await asyncio.wait_for(child.stdout.readline(),timeout=3)
                 except asyncio.TimeoutError:
-                    if time.monotonic()-last>=180 and 555<=datetime.now(IST).hour*60+datetime.now(IST).minute<930:break
                     continue
                 if not line:break
-                last=time.monotonic()
                 if line.strip()==b'RESET':
                     receiving=False
                     if on_state:on_state(names,"FYERS reconnecting; awaiting fresh trades")
-                elif on_state and not receiving:
-                    receiving=True;on_state(names,"FYERS receiving ticks")
+                elif _fresh_trade(line,subscribed,time.time()):
+                    symbol=line.split(b',',1)[0]
+                    if previous.get(symbol)!=line:
+                        previous[symbol]=line
+                        last=time.monotonic()
+                        backoff=3
+                        if not receiving and on_state:on_state(names,"FYERS receiving ticks")
+                        receiving=True
                 proc.stdin.write(line);await proc.stdin.drain()
-                backoff=3
         finally:
             if child.returncode is None:
                 try:
