@@ -24,6 +24,7 @@ if(hosted){
 }
 function requestedView(){const hash=location.hash.slice(1);return hash==='research'?'backtest':deskViews.has(hash)?hash:'runner'}
 function showRunner(){
+ leaveLive()
  document.body.classList.remove('desk-view')
  $('deskShell').hidden=true
  $('runnerMain').hidden=false
@@ -33,6 +34,7 @@ function sendDeskView(view){
  if(deskReady)$('privateDesk').contentWindow?.postMessage({type:'swinglens-desk-view',view},loopback)
 }
 function showDesk(view){
+ leaveLive()
  if(!hosted||!deskViews.has(view)){showRunner();return}
  if(!document.body.classList.contains('connected')){
   showRunner();txt('desktopStatus','Start or pair the runner first to open this tool.');return
@@ -56,7 +58,8 @@ function navigateView(view,historyUpdate=true){
  if(!hosted)return
  $('runnerMenu').open=false
  if(historyUpdate){history.pushState(null,'','#'+view);window.scrollTo(0,0)}
- if(view==='runner'){deskView='runner';showRunner()}
+ if(['screener','breakouts'].includes(view)&&data?.mode?.startsWith('fyers')&&document.body.classList.contains('connected'))return openLive(view)
+ if(view==='runner'){deskView='runner';showRunner();paint();draw()}
  else showDesk(view)
 }
 if(hosted){
@@ -101,20 +104,83 @@ function row(parent,values,s,color=[]) {
  values.forEach((v,i)=>{const c=tr.insertCell();c.textContent=v;if(color.includes(i))c.className=String(v).startsWith('-')?'neg':'pos'})
  return tr
 }
+
+let liveView='',savedSearch='',savedOnly=false
+const liveTools=document.createElement('section'), liveTitle=document.createElement('strong'), liveStats=document.createElement('span'), archive=document.createElement('button'), backLive=document.createElement('button')
+liveTools.className='bar'
+liveTools.id='liveTools'
+liveTools.style.cssText='padding:12px 16px;margin-bottom:12px;flex-wrap:wrap;gap:10px'
+liveStats.style.cssText='flex:1;min-width:220px;font-size:14px'
+liveTools.append(liveTitle,liveStats,archive)
+$('warning').after(liveTools)
+$('deskShell').before(backLive)
+backLive.textContent='← Return to FYERS live'
+backLive.onclick=()=>navigateView(requestedView(),false)
+archive.onclick=()=>{showDesk(liveView);backLive.hidden=false}
+const styleLive=document.createElement('style')
+styleLive.textContent='body.live-view #runnerMain > :not(.work):not(.info):not(#liveTools):not(#warning){display:none!important} #liveTools[hidden]{display:none!important} #liveTools strong{color:#006750}'
+document.head.append(styleLive)
+function leaveLive(){
+ liveTools.hidden=backLive.hidden=true
+ if(!liveView)return
+ liveView=''
+ document.body.classList.remove('live-view')
+ $('only').parentElement.hidden=false
+ $('only').checked=savedOnly
+ $('search').value=savedSearch
+}
+leaveLive()
+function openLive(view){
+ showRunner()
+ savedSearch=$('search').value;savedOnly=$('only').checked
+ $('only').checked=false;$('search').value='';pageSize=100
+ liveView=view;deskView='runner'
+ document.body.classList.add('live-view')
+ for(const a of document.querySelectorAll('nav a[data-view]'))a.classList.toggle('nav-active',a.dataset.view===view)
+ const breakout=view==='breakouts'
+ $('only').parentElement.hidden=breakout
+ liveTitle.textContent=breakout?'FYERS · 5m volume breakouts':'FYERS · Live screener'
+ archive.textContent=breakout?'NSE daily strategies':'NSE daily archive'
+ liveTools.hidden=false
+ paint();draw();chart()
+}
+function liveRows(feed,breakout){
+ const fresh=feed.mode.startsWith('fyers')&&!feed.error&&feed.last&&feed.now-feed.last<=15?feed.quotes.filter(x=>x.fresh===true&&x.price>0&&feed.now>=x.t&&feed.now-x.t<=60):[]
+ const ready=fresh.filter(x=>Number.isFinite(x.candle)&&feed.now-x.candle>=300&&feed.now-x.candle<=630)
+ const hits=ready.filter(x=>x.rules?.includes('Volume breakout'))
+ return {fresh,ready,hits,rows:breakout?hits:fresh}
+}
 function paint(){
  if(!data)return
  const q=$('search').value.toUpperCase()
- const a=data.quotes.filter(x=>x.s.includes(q)&&(!$('only').checked||x.rules?.length)).sort((a,b)=>a.s.localeCompare(b.s))
- if(!selected&&a.length)selected=a[0].s
+ let source=data.quotes
+ if(liveView){
+  const breakout=liveView==='breakouts'
+  const {fresh,ready,hits,rows}=liveRows(data,breakout)
+  source=rows
+  liveStats.textContent=fresh.length+' fresh · '+stamp(data.now)+' IST · '+(breakout?ready.length+' evaluated · '+(fresh.length-ready.length)+' awaiting valid bars · '+hits.length+' matches · 5m close > previous 20-bar high, RVOL ≥ 1.5×':'Subscribed ticks only · Signals use completed 5m bars')
+ }
+ const a=source.filter(x=>x.s.includes(q)&&(!$('only').checked||x.rules?.length)).sort((a,b)=>a.s.localeCompare(b.s))
+ if(liveView&&!a.some(x=>x.s===selected)){
+  selected=a[0]?.s||'';seq++;offset=0;bars=[];hover=-1;draw()
+  if(!selected){txt('symbol','No matching stocks');for(const k of ['price','move','clock','ohlc'])txt(k,'')}
+ }else if(!selected&&a.length)selected=a[0].s
  const host=$('stocks');host.replaceChildren();txt('size',a.length)
+ if(liveView&&!a.length)row(host,[q?'No search results':liveView==='breakouts'?'No confirmed 5m breakouts':'Waiting for matching FYERS ticks']).cells[0].colSpan=4
  for(const x of a.slice(0,pageSize)){
   const r=row(host,[x.s,fmt(x.price),pc(x.change),x.rv?x.rv.toFixed(2)+'×':'—'],x.s,[2])
   if(!['csv','replay'].includes(data.mode)&&!x.fresh){r.cells[0].textContent+=' · stale';r.title=stamp(x.t)}
+  if(liveView){
+   const time=document.createElement('small')
+   time.style.cssText='display:block;color:#335675'
+   time.textContent=liveView==='breakouts'?'Close '+stamp(x.candle+300).slice(-5):stamp(x.t).slice(-5)+' IST'
+   r.cells[0].append(time)
+  }
   if(x.s===selected)r.classList.add('chosen')
   if(x.rules?.length)r.classList.add('hit')
  }
  $('more').hidden=pageSize>=a.length
- const x=data.quotes.find(x=>x.s===selected)
+ const x=source.find(x=>x.s===selected)
  if(x){txt('symbol',x.s);txt('price','₹'+fmt(x.price));txt('move',pc(x.change));$('move').className=x.change>=0?'pos':'neg';txt('clock',(x.fresh===false?'Retained last trade · ':'Last trade · ')+stamp(x.t)+' IST')}
 }
 async function chart(){
@@ -136,7 +202,8 @@ $('search').oninput=$('only').onchange=()=>{pageSize=100;paint()}
 for(const b of document.querySelectorAll('[data-m]'))b.onclick=()=>{minutes=+b.dataset.m;document.querySelector('.active').classList.remove('active');b.classList.add('active');pick(selected)}
 const onStreamError=()=>{fyLive.clear();txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){updatePairState(false);showRunner();if(!pairing?.get()&&deskLoaded){$('privateDesk').removeAttribute('src');deskReady=false;deskLoaded=false;deskKind=''}txt('desktopStatus',pairing?.get()?'Runner is offline. Start it again, then allow local network access.':'Start or pair the installed Windows runner. You do not need to reinstall it.');txt('desktopVersion','● Not connected');txt('source','RUNNER OFFLINE')}}
 function updateRunner(e){
- data=JSON.parse(e.data);if(hosted){const was=document.body.classList.contains('connected');updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode);if(!was&&requestedView()!=='runner')navigateView(requestedView(),false)};const demo=['replay','csv'].includes(data.mode)
+ const oldMode=data?.mode
+ data=JSON.parse(e.data);if(hosted){const was=document.body.classList.contains('connected');updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode);if((!was||oldMode!==data.mode)&&requestedView()!=='runner')navigateView(requestedView(),false)};const demo=['replay','csv'].includes(data.mode)
  const stale=!demo&&(!data.last||data.now-data.last>15)
  txt('source',data.mode==='replay'?'SYNTHETIC REPLAY':data.mode==='csv'?'CSV REPLAY':data.mode.toUpperCase()+' · PRIVATE')
  txt('services',' · '+data.bus+' / '+data.db)
@@ -172,7 +239,7 @@ function draw(){
  const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1
  canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d)
  ctx.font='12px Segoe UI, sans-serif'
- if(!bars.length){txt('ohlc','Waiting for first completed bar');return}
+ if(!bars.length){txt('ohlc',liveView&&!selected?'':'Waiting for first completed bar');return}
  offset=Math.max(0,Math.min(offset,Math.max(0,bars.length-width)))
  const last=bars.length-offset,first=Math.max(0,last-width),a=bars.slice(first,last)
  let ema=bars[0].c
