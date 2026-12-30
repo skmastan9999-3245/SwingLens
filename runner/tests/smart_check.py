@@ -82,15 +82,21 @@ class SmartTests(unittest.TestCase):
             now=int(time.time())
             h.feed_state(["ST1"],"FYERS receiving ticks")
             h.apply(f"Q,ST1,{now},100,500,99")
-            h.signals["ST1"]={"rules":["Volume breakout"],"candle":now-300}
-            self.assertTrue(h.snapshot()["quotes"][0]["fresh"])
-            self.assertEqual(h.snapshot()["quotes"][0]["rules"],["Volume breakout"])
+            h.lens.update([dict(s="ST1",signal="2025-01-01",entry=None)])
+            h.apply(f"Q,ST2,{now},800,500,99")
+            def row():
+                matches=h.snapshot()["lens"]["rows"]
+                self.assertEqual([r["s"] for r in matches],["ST1"])
+                return matches[0]
+            self.assertTrue(row()["live"])
+            self.assertEqual(row()["price"],100)
             h.feed_state([],"FYERS rotating shortlist")
-            self.assertFalse(h.snapshot()["quotes"][0]["fresh"])
-            self.assertEqual(h.snapshot()["quotes"][0]["rules"],[])
+            self.assertFalse(row()["live"])
+            self.assertIsNone(row()["price"])
             h.feed_state(["ST1"],"FYERS receiving ticks")
             h.apply(f"Q,ST1,{now-61},100,500,99")
-            self.assertFalse(h.snapshot()["quotes"][0]["fresh"])
+            self.assertFalse(row()["live"])
+            self.assertIsNone(row()["price"])
     def test_prime_universe(self):
         async def check():
             u=Universe({"symbols":["ST0000"]},True)
