@@ -134,14 +134,14 @@ let pageSize=100
 $('more').onclick=()=>{pageSize+=100;paint()}
 $('search').oninput=$('only').onchange=()=>{pageSize=100;paint()}
 for(const b of document.querySelectorAll('[data-m]'))b.onclick=()=>{minutes=+b.dataset.m;document.querySelector('.active').classList.remove('active');b.classList.add('active');pick(selected)}
-const onStreamError=()=>{txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){updatePairState(false);showRunner();if(!pairing?.get()&&deskLoaded){$('privateDesk').removeAttribute('src');deskReady=false;deskLoaded=false;deskKind=''}txt('desktopStatus',pairing?.get()?'Runner is offline. Start it again, then allow local network access.':'Start or pair the installed Windows runner. You do not need to reinstall it.');txt('desktopVersion','● Not connected');txt('source','RUNNER OFFLINE')}}
+const onStreamError=()=>{fyLive.clear();txt('connection','Disconnected · reconnecting');$('dot').className='dot';$('warning').hidden=false;txt('warning','Retained values are stale.');if(hosted){updatePairState(false);showRunner();if(!pairing?.get()&&deskLoaded){$('privateDesk').removeAttribute('src');deskReady=false;deskLoaded=false;deskKind=''}txt('desktopStatus',pairing?.get()?'Runner is offline. Start it again, then allow local network access.':'Start or pair the installed Windows runner. You do not need to reinstall it.');txt('desktopVersion','● Not connected');txt('source','RUNNER OFFLINE')}}
 function updateRunner(e){
  data=JSON.parse(e.data);if(hosted){const was=document.body.classList.contains('connected');updatePairState(true);txt('desktopVersion','● Runner '+(data.version||'local'));txt('desktopStatus','Paired on this PC · '+data.mode);if(!was&&requestedView()!=='runner')navigateView(requestedView(),false)};const demo=['replay','csv'].includes(data.mode)
  const stale=!demo&&(!data.last||data.now-data.last>15)
  txt('source',data.mode==='replay'?'SYNTHETIC REPLAY':data.mode==='csv'?'CSV REPLAY':data.mode.toUpperCase()+' · PRIVATE')
  txt('services',' · '+data.bus+' / '+data.db)
  txt('connection',stale?'Waiting for fresh market ticks · '+data.status:data.status);$('dot').className='dot'+(!stale&&!data.error?' ok':'')
- txt('warning',data.error||(stale?'No fresh ticks in 15 seconds. Check feed and market hours.':data.mode==='replay'?'Simulated prices · one trading minute per second · no broker connected.':''))
+ txt('warning',data.error||(stale?'No fresh trades in 15 seconds. Check FYERS setup and market hours. Snapshot prices are delayed.':data.mode==='replay'?'Simulated prices · one trading minute per second · no broker connected.':''))
  $('warning').hidden=!$('warning').textContent
  txt('eps',data.eps);txt('scans',data.scanned.toLocaleString()+' five-minute bars processed')
  txt('signalCount',data.alerts.length)
@@ -151,7 +151,7 @@ function updateRunner(e){
   for(const t of data.alerts)row($('signals'),[stamp(t.t),t.s,t.rules.join(' · '),t.rv.toFixed(2)+'×',pc(t.eps),fmt(t.entry),fmt(t.sl),fmt(t.target)],t.s)
   if(!latest)row($('signals'),['No alerts yet'])
  }
- paint();chart()
+ paint();chart();fyLive.update(data)
 }
 if(hosted){
  let busy=false
@@ -240,7 +240,105 @@ async function readUniverse(){
 }
 setInterval(readUniverse,10000)
 
+
 if(hosted)$('csv').onclick=async e=>{
  e.preventDefault()
  try{const r=await apiFetch('/api/trades.csv');if(!r.ok)throw Error();const u=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=u;a.download='SwingLens-trades.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch{txt('note','Unable to export. Check local runner.')}
 }
+
+// Read-only local FYERS stream. Daily setups never change on an intraday tick.
+const fyLive=(()=>{
+ const make=(tag,content='')=>{const n=document.createElement(tag);n.textContent=content;return n}
+ const bar=make('div'), status=make('strong'),ticker=make('span'),action=make('button','FYERS setup'),panel=make('details')
+ bar.style.cssText='display:flex;align-items:center;gap:14px;padding:8px 16px;background:#eef6ff;color:#123665;flex-wrap:wrap;border-bottom:1px solid #cbdff8;font-size:14px'
+ ticker.style.cssText='flex:1;min-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'
+ action.onclick=()=>hosted?navigateView('broker'):location.assign('/broker')
+ bar.append(status,ticker,action)
+ $('deskShell').before(bar)
+ panel.style.cssText='margin:8px 0 12px;padding:10px 14px;background:white;border:1px solid #cbdff8;border-radius:10px'
+ const heading=make('summary','EMA20 stock filter · FYERS watch'),input=make('input'),mode=make('select'),info=make('div'),scroll=make('div'),table=make('table')
+ heading.style.cssText='cursor:pointer;font-weight:700;color:#164d9c'
+ input.type='file';input.accept='.html,.csv';input.setAttribute('aria-label','Local SwingLens filter HTML or signals CSV')
+ for(const [key,title] of [['broad','Strength + market breadth'],['selection','Strength + two checks'],['sector_only','Strong sector'],['base','All daily dips']])mode.add(new Option(title,key))
+ mode.setAttribute('aria-label','EMA20 rule')
+ const date=make('select');date.setAttribute('aria-label','Signal date')
+ const controls=make('div');controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0'
+ controls.append(input,mode,date)
+ scroll.style.cssText='overflow:auto;max-height:265px'
+ const head=table.createTHead().insertRow()
+ for(const title of ['Symbol','Daily close','EMA20','RS rank','Checks','FYERS price','Quote status'])head.append(make('th',title))
+ const body=table.createTBody()
+ scroll.append(table)
+ panel.append(heading,make('p','Load SwingLens-Stock-Filter.html or signals.csv on this device. Archived daily signals stay separate from FYERS prices. No file upload.'),controls,info,scroll)
+ $('warning').after(panel)
+ let archive=[],feed=null,received=0,snapshots=[],lastSweep=0
+ function decode(text){
+  const prefix='const MODEL=',pos=text.indexOf(prefix)
+  let keys,rows
+  if(pos>=0){
+   const end=text.indexOf(';\n',pos)
+   if(end<0)throw Error()
+   const model=JSON.parse(text.slice(pos+prefix.length,end))
+   keys=model.keys;rows=model.events
+  }else{
+   const lines=text.trim().split(/\r?\n/)
+   keys=lines.shift().replace(/^\uFEFF/,'').split(',')
+   rows=lines.map(x=>x.split(','))
+  }
+  const cols=['signal','symbol','small','close','ema20','rs','score','broad','selection','sector_only','base']
+  const ids=cols.map(k=>keys.indexOf(k))
+  if(ids.includes(-1)||rows.length>100000)throw Error()
+  const yes=x=>x===true||x==='True'
+  return rows.filter(r=>yes(r[ids[2]])).map(r=>{
+   const a=Object.fromEntries(cols.map((k,i)=>[k,r[ids[i]]]))
+   if(!/^\d{4}-\d\d-\d\d$/.test(a.signal)||!/^[-A-Z0-9&.]{1,36}$/.test(a.symbol)||!(+a.close>0&&+a.ema20>0))throw Error()
+   for(const k of cols.slice(7))a[k]=yes(a[k])
+   return a
+  })
+ }
+ input.onchange=async()=>{
+  const file=input.files[0];if(!file)return
+  archive=[];date.replaceChildren();body.replaceChildren()
+  try{
+   if(file.size>12000000)throw Error()
+   archive=decode(await file.text())
+   if(!archive.length)throw Error()
+   for(const d of [...new Set(archive.map(a=>a.signal))].sort().reverse())date.add(new Option(d,d))
+   paintLive()
+  }catch{archive=[];info.textContent='Use the original filter HTML or signals.csv with Smallcap daily rows.'}
+ }
+ mode.onchange=date.onchange=()=>paintLive()
+ function paintLive(){
+  const online=feed&&Date.now()-received<6000&&feed.mode.startsWith('fyers')
+  const now=online?feed.now+(Date.now()-received)/1000:0
+  const fresh=online&&!feed.error&&now-feed.last<=15?feed.quotes.filter(q=>q.fresh===true&&now-q.t>=0&&now-q.t<=60&&q.price>0):[]
+  const live=new Map(fresh.map(q=>[q.s,q]))
+  const recent=online?snapshots.filter(x=>x.price>0&&now-x.asof>=0&&now-x.asof<=900):[]
+  const snap=new Map(recent.map(x=>[x.s,x]))
+  const chosen=fresh.length?fresh:recent
+  bar.style.display=online?'flex':'none'
+  status.textContent=fresh.length?'FYERS · '+fresh.length+' fresh':'FYERS · no fresh trades'
+  status.style.color=fresh.length?'#006750':'#994300'
+  ticker.textContent=chosen.length?(fresh.length?'':'Snapshots only · ')+chosen.slice(0,6).map(x=>x.s+' ₹'+fmt(x.price)).join('    ·    '):'Subscriptions: '+(feed?.universe?.selected?.length??'—')+' · '+(feed?.status||'Waiting')
+  if(!archive.length)return
+  const hits=archive.filter(a=>a.signal===date.value&&a[mode.value])
+  info.textContent=hits.length+' daily matches · '+hits.filter(a=>live.has(a.symbol)).length+' fresh FYERS prices · '+date.value
+  body.replaceChildren()
+  for(const a of hits){
+   const tick=live.get(a.symbol),quote=tick||snap.get(a.symbol)
+   const r=row(body,[a.symbol,fmt(+a.close),fmt(+a.ema20),a.rs?fmt(+a.rs):'—',a.score+'/4',quote?fmt(quote.price):'—',tick?'Fresh · '+stamp(tick.t):quote?'Snapshot · '+stamp(quote.asof):'Awaiting tick'],tick?a.symbol:null)
+   if(tick)r.onclick=()=>pick(a.symbol)
+  }
+ }
+ bar.style.display='none'
+ setInterval(()=>{if(feed&&Date.now()-received>6000){feed=null;snapshots=[];universeData=null;paintLive()}},2000)
+ return {update(f){
+  if(feed?.mode!==f.mode)snapshots=[]
+  feed=f;received=Date.now()
+  if(f.mode.startsWith('fyers')&&f.universe){
+   if(universeData?.rows)snapshots=universeData.rows
+   else if(received-lastSweep>9000){lastSweep=received;readUniverse().then(()=>{if(feed?.mode===f.mode&&universeData?.rows){snapshots=universeData.rows;paintLive()}}).catch(()=>{})}
+  }
+  paintLive()
+ },clear(){feed=null;snapshots=[];universeData=null;paintLive()}}
+})()
