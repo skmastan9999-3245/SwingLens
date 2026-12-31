@@ -19,6 +19,8 @@ from broker_vault import Vault,read_preferences,save_preferences,daily_expiry
 
 DATA.mkdir(exist_ok=True)
 channel=open_channel()
+from stream_bridge import Link
+stream_link=Link() if channel is not None else None
 notifications=Notifications(DATA)
 BUILD=int((ROOT/'build-utc.txt').read_text()) if (ROOT/'build-utc.txt').exists() else None
 vault=Vault(DATA/'fyers-connection.dpapi')
@@ -53,8 +55,12 @@ def update_offer():
         pass
     return None
 
+def market_guard():
+    now=datetime.now(IST)
+    return MODE in MODES and now.weekday()<5 and 540<=now.hour*60+now.minute<950
+
 def maintenance_busy():
-    return bool(notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
+    return bool(market_guard() or notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
                 or broker_lock.locked() or transition_lock.locked())
 
 updates=Policy(DATA,update_offer,maintenance_busy)
@@ -111,7 +117,7 @@ class Hub:
             dashboardActive=bool(self.listeners) or (last_dashboard is not None and time.monotonic()-last_dashboard<4),
             updateOffer=update_offer(),releaseCheck=release_check(),
             fyersNotify=bool(notifications.url),
-            maintenanceBusy=maintenance_busy(),autoUpdates=updates.active,
+            marketGuard=market_guard(),maintenanceBusy=maintenance_busy(),autoUpdates=updates.active,
             lens=self.lens.snapshot(self) if self.lens else None)
 hub=Hub()
 
@@ -142,7 +148,7 @@ async def feed_loop():
         if MODE!='kite':
             if MODE.startswith('fyers'):
                 writer=asyncio.create_task(fyers(proc,CFG,
-                    selection=lambda:hub.lens.selected,
+                    link=stream_link,selection=lambda:stream_link.info["names"] if stream_link and stream_link.info and not hub.lens.names else hub.lens.selected,
                     on_state=hub.feed_state,on_day=hub.lens.daily_tick,limit=5000 if MODE=='fyers-prime' else 100))
             else:writer=asyncio.create_task({'replay':demo,'csv':replay_file}[MODE](proc,*(() if MODE=='replay' else (CFG,))))
             finished,_=await asyncio.wait([reader,writer],return_when=asyncio.FIRST_COMPLETED)
@@ -190,6 +196,8 @@ async def start_services():
     tasks=[]
     if not hub.lens:
         hub.status='Connect FYERS';return
+    if stream_link and stream_link.info:
+        hub.lens.selected=list(stream_link.info['names'])[:hub.lens.limit]
     hub.db=await dbcall(Database,MODE)
     tasks.append(asyncio.create_task(guard('Index scan',recover_service('History',hub.lens.run))))
     tasks.append(asyncio.create_task(geetha.monitor(hub.lens)))
@@ -207,13 +215,15 @@ async def stop_services():
     for task in tasks:task.cancel()
     await asyncio.gather(*tasks,return_exceptions=True)
     tasks=[]
+    if stream_link and stream_link.info and not stream_link.hold:
+        await asyncio.to_thread(stream_link.close)
     if hub.redis:
         await hub.redis.delete(hub.channel)
         await hub.redis.aclose();hub.redis=None
     if hub.db:
         await dbcall(hub.db.save,hub.pending)
         await dbcall(hub.db.close);hub.db=None
-async def switch_mode(mode,token=None):
+async def switch_mode(mode,token=None,retained=None):
     global hub,MODE,LIVE,SMART
     if mode not in MODES and mode!='replay':raise ValueError('Unsupported feed mode')
     if mode in MODES and (not token or not importlib.util.find_spec('fyers_apiv3')):
@@ -228,6 +238,7 @@ async def switch_mode(mode,token=None):
             try:
                 if token:os.environ['FYERS_ACCESS_TOKEN']=token
                 else:os.environ.pop('FYERS_ACCESS_TOKEN',None)
+                if stream_link and retained:stream_link.info=retained
                 MODE=mode;LIVE=mode!='replay';SMART=mode in ('fyers-smart','fyers-prime')
                 hub=Hub();await start_services()
             except Exception:
@@ -254,7 +265,7 @@ async def restore():
             async with broker_lock:
                 try:
                     if MODE=='replay' and not auth.pending and time.time()<handoff['expiry']:
-                        await switch_mode(handoff['mode'],token)
+                        await switch_mode(handoff['mode'],token,handoff.get('stream'))
                         hub.expires=handoff['expiry']
                 except ValueError:hub.status='Session could not be restored. Reconnect FYERS.'
             return
@@ -340,8 +351,12 @@ async def life(app):
     try:yield
     finally:
         try:
+            upgrading=channel is not None and channel[0]==1
             export_session(channel, MODE, os.getenv('FYERS_ACCESS_TOKEN'),hub.expires,
-                           notifications.url if not notifications.saved else '')
+                           notifications.url if not notifications.saved else '',
+                           stream=stream_link.info if stream_link else None)
+            if upgrading and stream_link and channel[0]==2 and hub.expires>time.time():
+                stream_link.hold=True
         except Exception:
             pass  # Saved Windows sessions can still use normal recovery.
         if warm:

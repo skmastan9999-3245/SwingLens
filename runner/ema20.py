@@ -5,6 +5,7 @@ from datetime import datetime,timedelta
 from statistics import mean
 from feeds import DATA, ROOT
 import nse_daily
+from scan_cache import ScanCache,signature
 exchange=nse_daily.Exchange(DATA)
 from market_common import IST,SYMBOL
 
@@ -303,6 +304,8 @@ class Lens:
         self.selected=[];self.rows=[];self.names=[];self.done=0;self.last=None
         self.status='Loading Smallcap 250 + Midcap 150';self.error='';self.ready=False
         self.cache=DATA/'ema20-dual.json'
+        self.scans=ScanCache(DATA/'strategy-cache.sqlite3')
+        self.geetha_generation=0;self.closed_key=None;self.restored=0
         self.exited=set();self.hist={};self.events={}
         self.watch_path=DATA/'ema20-watch.json'
         from broker_vault import read_preferences
@@ -361,11 +364,19 @@ class Lens:
         self.names=[names[i] for i in range(max(map(len,groups.values()))) for names in groups.values() if i<len(names)]
         self.snap={};self.update([])
     def evaluate(self,cutoff,today):
-        rows=[];self.sessions={};self.unavailable=[]
+        rows=[];self.sessions={};self.unavailable=[];self.restored=0
         for cap,names in self.groups.items():
             history={s:self.hist[s] for s in names if self.hist.get(s)}
             events=[]
-            matches,last=scan(history,GROWTH,cutoff,len(names),events)
+            # Breadth depends on peers, so invalidate a whole cap together.
+            key=signature('ema20-v1',cap,names,cutoff,GROWTH,history)
+            saved=self.scans.read('ema:'+cap,key)
+            if saved is not None:
+                matches,last,events=saved
+                self.restored+=len(history)
+            else:
+                matches,last=scan(history,GROWTH,cutoff,len(names),events)
+                if last:self.scans.write('ema:'+cap,key,[matches,last,events])
             if not last or (today-datetime.fromisoformat(last).date()).days>5:
                 self.unavailable.append(cap);continue
             for e in events:self.events.setdefault((e['s'],e['signal']),e)
@@ -373,6 +384,9 @@ class Lens:
             rows.extend(dict(r,cap=cap) for r in matches)
         self.last=max(self.sessions.values(),default=None)
         self.ready=bool(self.sessions)
+        closed_key=signature(self.caps,{s:[b for b in rows_ if b[0]<=cutoff] for s,rows_ in self.hist.items()})
+        if closed_key!=self.closed_key:
+            self.closed_key=closed_key;self.geetha_generation+=1
         self.update(sorted(rows,key=lambda x:x['signal'],reverse=True))
 
     def daily_tick(self,s,t,o,h,l,c,v):
@@ -478,7 +492,7 @@ class Lens:
             audit={cap:{'state':'Feed error' if self.error or getattr(hub,'error','') else 'Loading history'} for cap in self.groups}
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     directoryDate=self.directory_date,tracked=len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
@@ -625,13 +639,19 @@ class Lens:
                 if phase!=key:
                     self.ready=False;self.done=0;self.error='';self.status='Checking both indices'
                     self.sessions={};self.last=None;self.unavailable=[];self.checked=0
-                    self.groups={};self.caps={};self.names=[];self.hist={};self.update([])
+                    # Keep the existing subscription set until replacement names are ready.
                     try:cached=json.loads(self.cache.read_text())
                     except (OSError,ValueError):cached={}
                     if cached.get('date')==str(day):groups=cached['groups']
                     else:groups={cap:await asyncio.to_thread(constituents,cap) for cap in LISTS}
                     self.universe(groups)
                     prior=cached.get('hist',{})
+                    self.hist={}
+                    if cached.get('cutoff')==cutoff and cached.get('date')==str(day):
+                        self.hist={s:list(b) for s,b in prior.items() if s in self.caps and b and b[-1][0]<=cutoff}
+                        if len(self.hist)==len(self.names):
+                            self.evaluate(cutoff,day)
+                            self.done=len(self.hist)
                     self.historySource='Checking NSE';self.exchangeDate=None
                     self.status='Updating completed daily history'
                     def progress(i,total):self.status=f'NSE daily reports {i} / {total}'
@@ -645,6 +665,7 @@ class Lens:
                     nse=nse_daily.merge(prior,reports,self.names,day) if reports else {}
                     recent=self.exchangeDate and self.exchangeDate>=str(expected)
                     same=cached.get('cutoff')==cutoff
+                    arriving={s:b[-1] for s,b in self.hist.items() if b and b[-1][0]>cutoff}
                     self.hist={s:b for s,b in prior.items() if same and s in self.caps and b
                                and b[-1][0]>=str(expected) and not recent}
                     if recent:
@@ -653,6 +674,8 @@ class Lens:
                         if len(nse)<len(self.names):self.historySource+=' + FYERS checks'
                     else:
                         self.historySource='FYERS fallback · NSE pending'
+                    for s,bar in arriving.items():
+                        if s in self.hist and self.hist[s][-1][0]<bar[0]:self.hist[s]=self.hist[s]+[bar]
                     # Retain validated overlapping history for incremental broker requests.
                     # Failed NSE continuity needs a clean broker window.
                     if recent:prior={s:b for s,b in prior.items() if s in nse}

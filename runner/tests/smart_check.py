@@ -11,6 +11,71 @@ class SmartTests(unittest.TestCase):
         self.names=[f"ST{i:04}" for i in range(5000)]
     def fixture(self, names):
         return {"s":"ok","d":[{"n":f"NSE:{s}-EQ","s":"ok","v":{"lp":110+i/100,"high_price":113,"low_price":100,"prev_close_price":100,"volume":10000+i}} for i,s in enumerate(names)]}
+    def test_independent_feed_retains_buffer(self):
+        from stream_bridge import Link
+        with tempfile.TemporaryDirectory() as tmp:
+            fake=Path(tmp)/'fixture.py'
+            fake.write_text("import sys,time,os\nsys.path.insert(0,"+repr(str(Path(__file__).resolve().parents[1]))+")\nfrom stream_bridge import run\ndef emit(names,pipe):\n i=0\n while True:\n  pipe.write(f'{os.getpid()},{i}\\n');i+=1;time.sleep(.01)\nrun(emit)\n")
+            old=Link()
+            self.assertFalse(old.attach(fake,Path.cwd(),['TEST']))
+            first=old.batch().splitlines()
+            self.assertTrue(first)
+            pid,seq=first[-1].split(b',')
+            info=old.info
+            old.hold=True;old.close()
+            time.sleep(.15)
+            new=Link();new.info=info
+            try:
+                self.assertTrue(new.attach(fake,Path.cwd(),['TEST']))
+                buffered=new.batch().splitlines()
+                self.assertGreater(len(buffered),1)
+                for i,frame in enumerate(buffered,1):
+                    self.assertEqual(frame,pid+b','+str(int(seq)+i).encode())
+            finally:new.close()
+    def test_scan_cache(self):
+        from scan_cache import ScanCache,signature
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'scan.sqlite3'
+            key=signature('v1',[1,2])
+            cache=ScanCache(path)
+            cache.write('x',key,[{'price':10}])
+            cache.read('x',key)[0]['price']=20
+            self.assertEqual(cache.read('x',key)[0]['price'],10)
+            self.assertEqual(ScanCache(path).read('x',key)[0]['price'],10)
+            self.assertIsNone(ScanCache(path).read('x',signature('v1',[1,3])))
+            path.write_bytes(b'invalid')
+            self.assertIsNone(ScanCache(path).read('x',key))
+    def test_same_session_cache_with_peer_changes(self):
+        from ema20 import Lens
+        from scan_cache import ScanCache
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'cache.db'
+            def lens():
+                l=Lens(True)
+                l.scans=ScanCache(path)
+                l.universe({'Mid':['A','B'],'Small':['C']})
+                l.hist={s:[['2026-12-31',1,2,1,2,100]] for s in l.names}
+                return l
+            now=datetime(2026,12,31).date()
+            with patch('ema20.scan',return_value=([],str(now))) as scan:
+                lens().evaluate(str(now),now)
+                self.assertEqual(scan.call_count,2)
+                restart=lens()
+                restart.evaluate(str(now),now)
+                self.assertEqual(scan.call_count,2)
+                self.assertEqual(restart.restored,3)
+                restart.hist['B'][0][4]=1
+                restart.evaluate(str(now),now)
+                self.assertEqual(scan.call_count,3)
+                self.assertEqual(restart.restored,1)
+
+    def test_market_guard(self):
+        import server
+        with patch.object(server,'MODE','fyers-prime'),patch.object(server,'datetime') as clock:
+            for hour,minute,expected in [(9,0,True),(12,1,True),(15,49,True),(15,50,False),(8,59,False)]:
+                clock.now.return_value=datetime(2026,12,31,hour,minute,tzinfo=IST)
+                self.assertEqual(server.market_guard(),expected)
+
     def test_master_exact(self):
         raw={f"NSE:{s}-EQ":{"tradeStatus":1} for s in self.names}
         raw.update({"NSE:DEAD-EQ":{"tradeStatus":0},"NSE:NIFTY-INDEX":{"tradeStatus":1}})
@@ -138,7 +203,9 @@ class SmartTests(unittest.TestCase):
             self.assertEqual(lens.request.await_count,3)
             self.assertEqual(lens.geetha_market[lens.last],120.5)
             lens.request=AsyncMock(side_effect=Pause('Daily data budget reached.'))
-            self.assertIn('cached',run()['benchmark'])
+            restored=run()
+            self.assertIn('cached',restored['benchmark'])
+            self.assertEqual(restored['reused'],1)
             lens.request.assert_not_awaited()
             lens.last='2027-01-01'
             denied=run()

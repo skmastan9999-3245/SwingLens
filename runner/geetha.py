@@ -1,5 +1,6 @@
 """VWAP - Geetha. Daily VCP model, isolated from EMA20 and order routing."""
 import asyncio
+from scan_cache import ScanCache,signature
 import math
 import time
 from datetime import date, datetime, timedelta
@@ -237,24 +238,36 @@ async def run(lens,state):
         lens.geetha_market=market
         state['status']='Scanning contractions'
         sessions=list(market)[-64:]
+        cache=getattr(lens,'scans',None) or ScanCache(lens.cache.with_name('strategy-cache.sqlite3'))
+        context=signature('geetha-v1',through,market)
+        state['reused']=0
         for s,cap in list(lens.caps.items()):
             if lens.last!=through:return
             try:
                 b=[r for r in lens.hist.get(s,[]) if r[0]<=through]
                 if len(b)<160 or [x[0] for x in b[-64:]]!=sessions:
                     state['missing']+=1;continue
-                if not forming(b) and not any(base(b[:i]) for i in range(len(b),len(b)-WINDOW-1,-1)
-                           if i==len(b) or b[i][5]>=1.4*mean(x[5] for x in b[i-50:i])):continue
-                extended=b
-                since=str(end-timedelta(days=364))
-                if b[0][0]>since or len(b)<220+WINDOW:
-                    page=await lens.chart_history(s,b,'D',b[0][0])
-                    if page['historyNote']:
+                key=signature(context,s,cap,b)
+                slot='geetha:'+s
+                saved=await asyncio.to_thread(cache.read,slot,key)
+                if saved is not None:
+                    plan,watch,events=saved
+                    state['reused']+=1
+                else:
+                    if not forming(b) and not any(base(b[:i]) for i in range(len(b),len(b)-WINDOW-1,-1)
+                               if i==len(b) or b[i][5]>=1.4*mean(x[5] for x in b[i-50:i])):
+                        await asyncio.to_thread(cache.write,slot,key,[None,None,[]]);continue
+                    extended=b
+                    since=str(end-timedelta(days=364))
+                    if b[0][0]>since or len(b)<220+WINDOW:
+                        page=await lens.chart_history(s,b,'D',b[0][0])
+                        if page['historyNote']:
+                            state['missing']+=1;continue
+                        extended=[r[:6] for r in page['bars']]
+                    if len(extended)<220 or extended[0][0]>since:
                         state['missing']+=1;continue
-                    extended=[r[:6] for r in page['bars']]
-                if len(extended)<220 or extended[0][0]>since:
-                    state['missing']+=1;continue
-                plan,watch,events=scan(s,cap,extended,market)
+                    plan,watch,events=scan(s,cap,extended,market)
+                    await asyncio.to_thread(cache.write,slot,key,[plan,watch,events])
                 if plan:
                     state['rows'].append(plan)
                     latest=lens.hist.get(s,[])
@@ -307,10 +320,11 @@ def update_day(lens,s,bar):
 def snapshot(lens):
     if not lens or not lens.ready or not lens.last or not lens.api:return {'status':'Waiting for daily history'}
     state=getattr(lens,'geetha',{})
-    if state.get('asof')!=lens.last or state.get('retry',float('inf'))<=time.monotonic():
+    generation=getattr(lens,'geetha_generation',0)
+    if state.get('generation')!=generation or state.get('asof')!=lens.last or state.get('retry',float('inf'))<=time.monotonic():
         old=getattr(lens,'geetha_task',None)
         if old:old.cancel()
-        state=lens.geetha=dict(status='Checking Nifty 50',asof=lens.last,done=0,total=len(lens.caps),
+        state=lens.geetha=dict(generation=generation,status='Checking Nifty 50',asof=lens.last,done=0,total=len(lens.caps),
             missing=0,complete=False,busy=True,rows=[],watching=[],exits=[])
         lens.geetha_task=asyncio.create_task(run(lens,state))
     if "retry" in state:state["retryIn"]=max(0,math.ceil(state["retry"]-time.monotonic()))

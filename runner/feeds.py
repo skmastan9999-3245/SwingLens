@@ -68,9 +68,10 @@ async def replay_file(proc,cfg):
             last=t
     await send(proc,[f'FLUSH,{last}'])
 
-def fyers_child(names):
+def fyers_child(names,pipe=None):
     # Official SDK writes diagnostics to stdout. Reserve a separate pipe handle for ticks.
-    pipe=os.fdopen(os.dup(1),'w',buffering=1)
+    direct=pipe is None
+    if direct:pipe=os.fdopen(os.dup(1),'w',buffering=1)
     os.dup2(os.open(os.devnull,os.O_WRONLY),1)
     from fyers_apiv3.FyersWebsocket import data_ws
     ids={'NSE:'+s+'-EQ':s for s in names}
@@ -106,7 +107,7 @@ def fyers_child(names):
                 except Exception:pass
                 # Exit only this isolated socket process after acknowledgement or timeout.
                 os._exit(0)
-    threading.Thread(target=control,daemon=True).start()
+    if direct:threading.Thread(target=control,daemon=True).start()
     client.connect()
     threading.Event().wait()
 
@@ -123,7 +124,7 @@ def _fresh_trade(line, subscribed, now):
 def _retry_idle(elapsed, clock):
     return elapsed>=60 and clock.weekday()<5 and 555<=clock.hour*60+clock.minute<930
 
-async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None):
+async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link=None):
     # One child and one active subscription set at a time. A rotation closes the prior
     # connection before starting another; no simultaneous subscriptions to exceed cap.
     backoff=3
@@ -136,7 +137,15 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None):
         path=DATA/'fyers-subscriptions.json'
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(names));tmp.replace(path)
         if on_state:on_state(names,"FYERS connecting; waiting for trades")
-        child=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'feeds.py'),'--list',str(path),
+        if link:
+            task=asyncio.create_task(asyncio.to_thread(link.attach,ROOT/'feeds.py',DATA,names))
+            try:resumed=await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                await asyncio.to_thread(link.close)
+                raise
+            if resumed and on_state:on_state(names,'FYERS stream retained · waiting for fresh trades')
+        else:child=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'feeds.py'),'--list',str(path),
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,cwd=DATA)
         last=time.monotonic();rotation=False;receiving=False
         subscribed=set(names);previous={}
@@ -148,10 +157,11 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None):
                 if _retry_idle(time.monotonic()-last,datetime.now(IST)):
                     if on_state:on_state(names,"FYERS reconnecting after 60s without fresh trades")
                     break
-                try:line=await asyncio.wait_for(child.stdout.readline(),timeout=3)
+                try:line=await link.readline() if link else await asyncio.wait_for(child.stdout.readline(),timeout=3)
                 except asyncio.TimeoutError:
                     continue
                 if not line:break
+                if line==b'IDLE\n':continue
                 if line.startswith(b'DAY,'):
                     if on_day:
                         _,symbol,t,o,h,l,c,v=line.decode().strip().split(',')
@@ -173,20 +183,24 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None):
                         receiving=True
                 proc.stdin.write(line);await proc.stdin.drain()
         finally:
-            if child.returncode is None:
+            if link:await asyncio.to_thread(link.close)
+            elif child.returncode is None:
                 try:
                     child.stdin.write(b'STOP\n');await child.stdin.drain()
                     await asyncio.wait_for(child.wait(),timeout=6)
                 except (OSError,asyncio.TimeoutError):
                     if child.returncode is None:child.kill()
-            await child.wait()
+            if not link:await child.wait()
             if on_state:on_state([], "FYERS rotating shortlist" if rotation else "FYERS reconnecting")
             await send(proc,['RESET'])
         await asyncio.sleep(3 if rotation else backoff)
         if not rotation:backoff=min(60,backoff*2)
 
 if __name__=='__main__':
-    if len(sys.argv)==3 and sys.argv[1]=='--list':
+    if sys.argv[1:]==['--relay']:
+        from stream_bridge import run
+        run(fyers_child)
+    elif len(sys.argv)==3 and sys.argv[1]=='--list':
         fyers_child(json.loads(Path(sys.argv[2]).read_text()))
     else:
         fyers_child(sys.argv[1:])

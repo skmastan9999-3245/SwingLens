@@ -15,11 +15,11 @@ def open_channel():
     return None
 
 
-def export_session(channel, mode, token, expiry, webhook, now=None):
+def export_session(channel, mode, token, expiry, webhook, now=None, stream=None):
     if channel is None or channel[0]!=1:
         return
     now=time.time() if now is None else now
-    data={'deadline':now+180,'mode':mode,'expiry':expiry,
+    data={'stream':stream,'deadline':now+180,'mode':mode,'expiry':expiry,
           'token':token if expiry>now else None,'webhook':webhook}
     sealed=dpapi(json.dumps(data).encode(), True)
     if len(sealed)>len(channel)-5:

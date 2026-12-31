@@ -84,16 +84,20 @@ function renderUpdate(){
  const target=targetVersion(), waiting=sending?.phase==='waiting'
  const offered=!!target&&target===update?.version
  const automaticInstall=offered&&latestReport?.autoUpdates&&!update.later
+ const guarded=latestReport?.marketGuard&&target
  const applying=sending&&['posting','installing'].includes(sending.phase)
  $('upgrade').hidden=!sending&&!updateError&&(!target||offered&&update.later)
  $('checkRelease').disabled=!connected||!!sending||!!automaticInstall||(!target&&!!latestReport?.releaseCheck?.pending)
- text('checkRelease',sending?'Updating…':automaticInstall?'Auto-updating…':target?'Update':connected?'Check for updates':'Update')
+ text('checkRelease',guarded?'After 15:50 IST':sending?'Updating…':automaticInstall?'Auto-updating…':target?'Update':connected?'Check for updates':'Update')
  $('approve').hidden=!target||!!sending||!!automaticInstall
  $('later').hidden=sending?!waiting:(!offered||!!automaticInstall||!!update.later)
  text('later',waiting?'Cancel':'Later')
  $('automatic').disabled=!connected||savingPolicy||!!sending
  $('stop').disabled=!connected||!!applying
- if(applying)text('offer','Updating to '+sending.version+' · Verifying and reconnecting in this tab…')
+ if(guarded&&!applying){
+  $('checkRelease').disabled=true;$('approve').hidden=true
+  text('offer','Runner '+target+' · Market hours protected · '+(automaticInstall?'Automatic update after 15:50 IST':'Update available after 15:50 IST'))
+ }else if(applying)text('offer','Updating to '+sending.version+' · Verifying and reconnecting in this tab…')
  else if(waiting)text('offer',updateBlocked()?'Update queued · Finish FYERS setup or save your drawing.':
     'Waiting for this PC to verify '+sending.version+' · Keep this tab open'+(latestReport?.releaseCheck?'':' (up to 15 min)'))
  else if(sending)text('offer','Postponing update…')
@@ -857,7 +861,7 @@ function geethaLens(l){
  void loadGeetha()
  const g=scanG||{},plans=g.rows||[],watching=g.watching||[]
  const setups=new Map([...plans,...watching].map(p=>[p.s,p]))
- const summary=[g.status||'Starting scan',g.total?g.done+'/'+g.total+' checked':'',g.asof,g.missing?g.missing+' incomplete':'',g.retryIn?'Retry in ~'+Math.ceil(g.retryIn/60)+' min':''].filter(Boolean).join(' · ')
+ const summary=[g.status||'Starting scan',g.total?g.done+'/'+g.total+' checked':'',g.reused?g.reused+' reused':'',g.asof,g.missing?g.missing+' incomplete':'',g.retryIn?'Retry in ~'+Math.ceil(g.retryIn/60)+' min':''].filter(Boolean).join(' · ')
  $('scanG').dataset.state=geethaComplete(g)?'ok':g.busy?'busy':'waiting'
  text('scanG',summary)
  const coverage=l.coverage.map(q=>{
@@ -923,7 +927,7 @@ function display(d){
  const error=d.error||l.error||l.watchError
  rows=l.rows;scanReady=l.ready;track(l,d.now)
  status(error?'Check FYERS':l.limit>100?'FYERS · Prime mode':'FYERS · Standard',!error)
- text('state',error||(geetha?l.done+'/'+l.total+' stock histories · '+(scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||400)+' histories'))
+ text('state',error||(geetha?l.done+'/'+l.total+' stock histories · '+(scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||400)+' histories'+(l.reused?' · '+l.reused+' reused':'')))
  text('feed',[feedLabel(d),l.quoteError,l.logError].filter(Boolean).join(' · '))
  text('updated',(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
  $('workspace').hidden=false;$('empty').hidden=true
