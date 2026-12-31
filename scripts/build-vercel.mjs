@@ -3,16 +3,17 @@ await rm('dist-vercel',{recursive:true,force:true})
 await mkdir('dist-vercel/ui',{recursive:true})
 // Only the hosted dashboard shows the Runner menu. Pin a published installer
 // so a pending Windows build never leaves the download pointing to a missing file.
-const installer='https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.19/SwingLensHybridSetup.exe'
+const published='3.0.21'
+const installer=`https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v${published}/SwingLensHybridSetup.exe`
 const page=await readFile('runner/web/index.html','utf8')
 const firstItem='<button id="review"'
-const download=`<a id="downloadRunner" href="${installer}" download="SwingLensHybridSetup.exe" rel="noreferrer" title="Windows x64 · v3.0.19"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download Windows runner</a>`
+const download=`<a id="downloadRunner" href="${installer}" download="SwingLensHybridSetup.exe" rel="noreferrer" title="Windows x64 · v${published}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download Windows runner</a>`
 if(page.split(firstItem).length!==2)throw Error('Expected one Runner menu insertion point')
 const localLink='<a id="openLocal" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open local dashboard ↗</a>'
 const hosted=page.replace(firstItem,download+firstItem)
  .replace('<div id="repair" hidden>', '<div id="repair" hidden>'+localLink)
  .replace('href="https://github.com/skmastan9999-3245/SwingLens/releases"', 'href="'+installer+'"')
- .replace('Windows installer ↗','Windows installer · 3.0.19 ↓')
+ .replace('Windows installer ↗',`Windows installer · ${published} ↓`)
  .replace('If the runner is installed, open SwingLens Hybrid from Start.', 'If Windows opens a different browser, use Open local dashboard on the PC running SwingLens.')
 if(hosted.split(installer).length!==3 || !hosted.includes('id="openLocal"'))throw Error('Missing runner recovery controls')
 await writeFile('dist-vercel/index.html',hosted)
