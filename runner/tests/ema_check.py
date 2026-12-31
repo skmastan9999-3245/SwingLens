@@ -29,6 +29,17 @@ def check():
     events=[]
     scan(extended,{'TEST':'Power'},'1136',11,events)
     assert events[0]['reason']=='Time exit' and events[0]['day']=='1136'
+    long={s:b+[bar(i,b[-1][4]) for i in range(137,175)] for s,b in extended.items()}
+    replay=[]
+    scan(long,{'TEST':'Power'},'1174',11,replay,replay=True)
+    assert replay[0]['opened']=='1107' and replay[0]['day']=='1136' and replay[0]['entry']==150
+    short=[]
+    scan(long,{'TEST':'Power'},'1174',11,short)
+    assert not short
+    gap={**long,'TEST':[x for x in long['TEST'] if x[0]!='1111']}
+    gap_events=[]
+    scan(gap,{'TEST':'Power'},'1174',11,gap_events,replay=True)
+    assert not gap_events
     row=run(1106)[0]
     assert row['entry']==150 and row['target']==171 and row['stop']==139.5
     feed=Lens(False);feed.update([row]);assert feed.selected==['TEST']

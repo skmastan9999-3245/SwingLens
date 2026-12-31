@@ -83,7 +83,7 @@ def merge_history(old,new,date):
     prior.update(updated)
     return [prior[d] for d in sorted(prior)]
 
-def scan(hist,eligible,cutoff,total,events=None):
+def scan(hist,eligible,cutoff,total,events=None,*,replay=False):
     # Use common trading dates and exclude today's unfinished candle.
     counts=Counter(x[0] for b in hist.values() for x in b if x[0]<=cutoff)
     dates=sorted(d for d,n in counts.items() if n>total*.8)
@@ -92,7 +92,15 @@ def scan(hist,eligible,cutoff,total,events=None):
     if any(d>last and n>10 for d,n in counts.items()):return [],None
     close={s:{x[0]:x[4] for x in b} for s,b in hist.items()}
     returns={}
-    for i in range(max(20,len(dates)-31),len(dates)):
+    if replay:
+        possible=set()
+        for symbol in eligible:
+            b=hist.get(symbol,[])
+            ema=[]
+            for x in b:ema.append(x[4] if not ema else ema[-1]+2/21*(x[4]-ema[-1]))
+            possible.update(b[j][0] for j in range(99,len(b)) if setup(b,ema,j))
+    for i in range(20 if replay else max(20,len(dates)-31),len(dates)):
+        if replay and dates[i] not in possible:continue
         ds=dates[i-20:i+1]
         returns[ds[-1]]={s:m[ds[-1]]/m[ds[0]]-1 for s,m in close.items()
             if all(d in m for d in ds) and all(abs(m[d]/m[p]-1)<=.35 for p,d in zip(ds,ds[1:]))}
@@ -102,7 +110,7 @@ def scan(hist,eligible,cutoff,total,events=None):
         if not b or last not in close[s]:continue
         ema=[]
         for x in b:ema.append(x[4] if not ema else ema[-1]+2/21*(x[4]-ema[-1]))
-        for i in range(max(99,len(b)-32),len(b)):
+        for i in range(99 if replay else max(99,len(b)-32),len(b)):
             day=b[i][0]
             if day not in returns or not setup(b,ema,i):continue
             ix=dates.index(day)
@@ -110,6 +118,7 @@ def scan(hist,eligible,cutoff,total,events=None):
             peers=[r for k,r in returns[day].items() if k!=s]
             if len(peers)<.8*total or mean(peers)<.05 or sum(v>0 for v in peers)<=len(peers)/2:continue
             after=b[i+1:]
+            if replay and [x[0] for x in after[:30]]!=dates[ix+1:ix+31]:continue
             if day!=last and (not after or after[0][0]!=dates[ix+1]):continue
             entry=after[0][1] if after else None
             if entry and (abs(entry/b[i][4]-1)>.35 or (after[0][0]<=cutoff and after[0][2]==after[0][3])):continue
@@ -132,6 +141,22 @@ def scan(hist,eligible,cutoff,total,events=None):
                 bars=[[*x,ema[j]] for j,x in enumerate(b) if j>=len(b)-75]))
             break
     return sorted(rows,key=lambda r:(r['signal'],r['s']),reverse=True),last
+
+def entry_history(lens,symbol,cutoff):
+    # Reconstruct older exits separately. Never inject them into the live alert queue.
+    cap=lens.caps[symbol]
+    members=lens.groups[cap]
+    last=lens.sessions.get(cap)
+    if not last:return {'status':'Waiting for daily close checks','exits':[]}
+    if symbol not in GROWTH:return {'status':'Outside the growth list','exits':[]}
+    through=min(last,cutoff)
+    history={s:[x for x in lens.hist.get(s,[]) if x[0]<=through] for s in members}
+    events=[]
+    _,end=scan(history,{symbol:GROWTH[symbol]},through,len(members),events,replay=True)
+    bars=history[symbol]
+    if not end or len(bars)<100 or bars[-1][0]!=end:
+        return {'status':'Insufficient aligned daily history','exits':[]}
+    return {'status':'Model replay through '+end+' · Current index and growth lists','exits':events}
 
 def analysis(lens,symbol):
     cap=lens.caps[symbol];last=lens.sessions.get(cap)

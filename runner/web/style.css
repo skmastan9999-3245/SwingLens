@@ -120,3 +120,11 @@ body:has(#tracking:not([hidden])) main{height:calc(100dvh - 50px)}
 #levels .stage{font-weight:650}
 #liveNotice{background:#e9f8f4;border-color:#d2eee6;color:#006950}
 @media(max-width:740px){#empty{padding:14px}.connectCard{grid-template-columns:1fr}.pipeline{gap:18px}.connectCopy,.pipeline{padding:24px}body:has(#tracking:not([hidden])) header,body:has(#tracking:not([hidden])) main{height:auto}}
+#entryDialog{width:min(1040px,96vw)}
+#entryDialog .prices{overflow:auto;max-height:52vh}
+#entryRows td{white-space:nowrap}
+#entryRows button,#entries{color:#165bb3;font-weight:600;background:#edf5ff;border-color:#d7e6fa}
+#entryRows tr{cursor:pointer}
+#entryRows tr:hover{background:#f1f7ff}
+#entryScope,#entryEmpty{font-size:13px;color:#47596f}
+@media(max-width:540px){.controls{flex-wrap:wrap}}

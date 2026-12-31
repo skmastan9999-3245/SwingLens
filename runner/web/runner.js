@@ -62,7 +62,7 @@ function message(title,hint,action=''){
  $('brokerStep').className=paired?'attention':''
  text('runnerHint',paired?'Paired on this PC':hosted&&!pair.get()?'Pairing required':'Connection unavailable')
  text('brokerHint',login?'Ready to sign in':paired?'Checking session':'Waiting for runner')
- $('liveLog').close();$('liveNotice').hidden=true;selectedExit=null
+ $('entryDialog').close();$('liveLog').close();$('liveNotice').hidden=true;selectedExit=null
  $('workspace').hidden=true;$('empty').hidden=false
  $('login').hidden=action!=='login'
  text('title',title);text('hint',hint);previous='';rows=[];current=null
@@ -121,7 +121,7 @@ function stamp(r){
 }
 function choose(s,exit=null){
  if(book?.failed&&!confirm('This chart has unsaved drawings. Leave it anyway?'))return
- selectedExit=exit;try{local?.setItem('desk-symbol',s)}catch{}
+ focusDay='';selectedExit=exit;try{local?.setItem('desk-symbol',s)}catch{}
  if(chosen!==s){
   chosen=s;resetView()
  }
@@ -269,14 +269,75 @@ $('hideHelp').onclick=()=>$('help').close()
 $('showReports').onclick=()=>{$('reports').showModal();renderExits(events)}
 $('hideReports').onclick=()=>$('reports').close()
 $('expand').onclick=()=>{$('tracking').classList.toggle('wide');draw()}
-$('latest').onclick=()=>{offset=0;scale=1;hover=-1;draw()}
+$('latest').onclick=()=>{selectedExit=null;focusDay='';offset=0;scale=1;hover=-1;paint()}
+let focusDay='',entryRequest=0
+function patterns(bars,through){
+ const result=[]
+ for(let i=99;i<bars.length;i++){
+  const k=i-6,b=bars[i],prev=bars[i-1],base=bars[k],range=bars.slice(k+1,i)
+  if(b[0]>through||base[4]<=bars[k-20][4]||base[6]<=bars[k-5][6]||
+    Math.max(...range.map(x=>x[2]))/Math.min(...range.map(x=>x[3]))>1.08||
+    Math.abs(prev[4]/base[4]-1)>.03||prev[4]<=prev[6]||b[4]>=b[6])continue
+  if(bars.slice(i-53,i+1).some((x,j)=>Math.abs(x[4]/bars[i-54+j][4]-1)>.35))continue
+  result.push({signal:b[0],pattern:true})
+ }
+ return result
+}
+function historyRows(s,bars,through,replay,plans,exits){
+ const trades=new Map(patterns(bars,through).map(p=>[p.signal,{...p,s}]))
+ for(const item of [...(replay?.exits||[]),...exits,...plans]){
+  if(item.s===s)trades.set(item.signal,item)
+ }
+ return [...trades.values()].sort((a,b)=>b.signal.localeCompare(a.signal))
+}
+function focusTrade(t,bars){
+ if(book?.failed){text('notice','Save the current drawing before replay.');return}
+ $('tf').value='D';$('marks').checked=true;resetView()
+ if(chosen!==t.s)choose(t.s)
+ if(bars?.length){chartData=bars;fetched=Date.now()}
+ selectedExit=t.day||t.pattern?t:null
+ width=64;focusDay=t.opened||t.signal;manual=true;paint()
+}
+$('entryClose').onclick=()=>$('entryDialog').close()
+$('entries').onclick=async()=>{
+ if(!chosen||!latestReport?.lens)return
+ const id=++entryRequest,s=chosen,l=latestReport.lens
+ const q=l.coverage.find(r=>r.s===s)
+ const outside=!q||q.cap==='NSE'
+ text('entryTitle',s+' · Entry history');text('entryScope','Checking daily candles…')
+ $('entryRows').replaceChildren();text('entryEmpty','');$('entryDialog').showModal()
+ try{
+  const data=await api('/api/chart?symbol='+encodeURIComponent(s)+'&interval=D&entries=true')
+  if(id!==entryRequest||!$('entryDialog').open)return
+  if(chosen!==s){$('entryDialog').close();return}
+  const bars=data.bars
+  if(!bars?.length)throw Error()
+  const ist=new Date((latestReport.now+19800)*1000)
+  if(ist.getUTCHours()*60+ist.getUTCMinutes()<950)ist.setUTCDate(ist.getUTCDate()-1)
+  const through=ist.toISOString().slice(0,10)
+  const records=historyRows(s,bars,through,data.replay,rows,events)
+  const scope=outside?'Watch only · Outside the EMA20 universe':data.replay?.status||'Recent plans and exits only · Update runner for older model exits'
+  text('entryScope',bars[0][0]+' – '+bars.at(-1)[0]+' · '+scope+'. Pattern only = price setup without a verified model entry. Select a signal date to view it.')
+  text('entryEmpty',records.length?'':bars.length<100?'At least 100 daily candles are required.':'No matching signals in the available history.')
+  for(const t of records){
+   const row=$('entryRows').insertRow(),btn=document.createElement('button')
+   btn.textContent=t.signal;row.insertCell().append(btn)
+   row.onclick=()=>{$('entryDialog').close();focusTrade(t,bars)}
+   const mark=t.day?t.price:q?.price
+   const result=t.pattern?'Pattern only':t.reason||(t.entry?'Open':'Awaiting open')
+   const move=t.entry&&mark?change({prev:t.entry,price:mark}):'—'
+   for(const v of [t.opened||'—',fmt(t.entry),fmt(t.entry?t.entry*1.14:null),fmt(t.entry?t.entry*.93:null),t.day||'—',result,fmt(t.day?t.price:null),move])row.insertCell().textContent=v
+   row.lastChild.className=move.startsWith('+')?'green':move.startsWith('-')?'red':''
+  }
+ }catch{if(id===entryRequest)text('entryScope','Daily history unavailable. Check the runner and try again.')}
+}
 function renderExits(events){
  text('exitTitle','Recent model exits · '+events.length)
  if(!$('reports').open)return
  $('exitRows').replaceChildren(...events.map(e=>{
   const tr=document.createElement('tr')
-  tr.onclick=()=>{$('reports').close();$('tf').value='D';resetView();choose(e.s,e)}
-  for(const v of [e.s,e.signal,fmt(e.entry),e.day,e.reason,fmt(e.price)])tr.insertCell().textContent=v
+  tr.onclick=()=>{$('reports').close();focusTrade(e)}
+  for(const v of [e.s,e.signal,e.opened||'—',fmt(e.entry),e.day,e.reason,fmt(e.price)])tr.insertCell().textContent=v
   return tr
  }))
 }
@@ -350,7 +411,7 @@ function liveAlerts(l){
    }else if(td.textContent!==v)td.textContent=v
    td.className=j===5?'green':j===6?'red':''
   })
-  tr.onclick=()=>{$('liveLog').close();choose(s,exit)}
+  tr.onclick=()=>{$('liveLog').close();if(exit)focusTrade(exit);else choose(s)}
  })
  while(root.rows.length>data.length)root.deleteRow(-1)
 }
@@ -499,6 +560,18 @@ async function decide(accept){
 }
 $('approve').onclick=()=>decide(true)
 $('later').onclick=()=>decide(false)
+function feedLabel(d){
+ const raw=d.status||''
+ if(d.error||!d.lens||!raw.startsWith('FYERS'))return raw
+ const clock=new Date((d.now+19800)*1000),mins=clock.getUTCHours()*60+clock.getUTCMinutes()
+ const session=clock.getUTCDay()%6!==0&&mins>=555&&mins<930
+ if(d.lens.coverage.some(q=>q.live))return raw
+ const legacy=raw==='FYERS reconnecting; awaiting fresh trades'
+ if(!session&&(legacy||raw.includes('socket open')||raw.includes('receiving ticks')))
+  return 'Outside regular hours · No fresh ticks'
+ if(legacy||raw.includes('receiving ticks'))return 'FYERS · No recent trades'
+ return raw
+}
 function display(d){
  if(installedVersion && installedVersion!==d.version && !book?.writing && !book?.failed && !$('setup').open){
   installedVersion=d.version
@@ -531,7 +604,7 @@ function display(d){
  rows=l.rows;scanReady=l.ready;track(l,d.now)
  status(error?'Check FYERS':l.limit>100?'FYERS · Prime mode':'FYERS · Standard',!error)
  text('state',error||l.status+' · '+l.done+' / '+(l.total||400)+' histories')
- text('feed',[d.status,l.quoteError,l.logError].filter(Boolean).join(' · '))
+ text('feed',[feedLabel(d),l.quoteError,l.logError].filter(Boolean).join(' · '))
  text('updated',(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
  $('workspace').hidden=false;$('empty').hidden=true
  if(!manual||(!universe.some(x=>x.s===chosen)&&!directory.has(chosen))){
@@ -580,7 +653,7 @@ async function listen(version){
     const frame=JSON.parse(buf.slice(0,end));buf=buf.slice(end+1)
     arm()
     if(frame.ticks)updateTicks(frame.ticks)
-    else{display(frame);text('transport','Runner stream connected')}
+    else{display(frame);text('transport','Browser ↔ Runner connected')}
    }
   }
  }finally{clearTimeout(timer);ctl.abort()}
@@ -625,7 +698,7 @@ function paint(){
  text('symbol',r.s+'   '+(r.price==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(r.price)+'   '+change(r)))
  const external=r.cap==='NSE'
  const label=directory.get(r.s)?.name
- text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+' · '+stamp(r)+(plan?' · Signal '+r.signal:''))
+ text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+' · '+stamp(r)+(selectedExit?.s===r.s?' · Reviewing '+selectedExit.signal:plan?' · Signal '+r.signal:''))
  $('symbol').className=change(r).startsWith('+')?'green':change(r).startsWith('-')?'red':''
  $('star').textContent=watch.includes(r.s)?'★':'☆'
  $('star').className=watch.includes(r.s)?'gold':''
@@ -633,15 +706,17 @@ function paint(){
  text('why',external?'Outside the two strategy indices. Chart and watchlist only.':plan?`${r.s} · ${r.industry} · Close ₹${fmt(r.close)} below EMA20 ₹${fmt(r.ema)} · Prior rally +${fmt(r.rally)}% · Five-day range ${fmt(r.spread)}% · Peers +${fmt(r.peer)}% · ${fmt(r.breadth)}% advanced`:r.s+' · '+(scanReady?'No active plan':'Checking daily history'))
  const past=selectedExit?.s===r.s?selectedExit:null
  const v=tradeLevels(r,plan,past)
- if(v){
-  const state=past?past.reason+' ₹'+fmt(past.price)+' · '+past.day:v.estimate?
-   (plan?'Confirmed · Next open':'Preview · Unconfirmed'):'Open · '+r.age+'/30'
+ if(past?.pattern)text('levels','Pattern only · '+past.signal+' · No verified entry')
+ else if(v){
+  const state=past?'Replay · '+past.opened+' → '+past.day+' · '+past.reason+' ₹'+fmt(past.price):v.estimate?
+   (plan?'Confirmed · Next open':'Preview · Unconfirmed'):'Open · '+r.opened+' · '+r.age+'/30'
   const fields=[state,(v.estimate?'Ref':'Entry')+' ₹'+fmt(v.ref),(v.estimate?'Est target':'Target')+' ₹'+fmt(v.target),
     (v.estimate?'Est SL':'SL')+' ₹'+fmt(v.stop)]
+  if(plan?.entry&&!past&&!r.live&&r.price&&r.source==='Daily bar')fields.push('Bar '+change({price:r.price,prev:plan.entry}))
   if(v.move!=='—')fields.push((past?'Exit ':'Live ')+v.move)
   $('levels').replaceChildren(...fields.map((value,i)=>{
    const a=document.createElement('span')
-   a.className=['stage','','green','red',v.move.startsWith('-')?'red':'green'][i]
+   a.className=['stage','','green','red',value.includes('-')?'red':'green'][i]
    a.textContent=value;return a
   }))
  }else text('levels',external?(watch.includes(r.s)?'Watch only · Outside EMA20 universe':'☆ Add to watchlist to request live ticks'):scanReady?'No active signal':'Checking history…')
@@ -707,7 +782,7 @@ function edit(items,action='new'){
 $('undo').onclick=()=>{if(book?.undo.length&&!book.busy&&!book.failed)edit(book.undo.pop(),'undo')}
 $('redo').onclick=()=>{if(book?.redo.length&&!book.busy&&!book.failed)edit(book.redo.pop(),'redo')}
 $('clear').onclick=()=>{if(book?.items.length&&confirm('Clear all drawings on this symbol and timeframe?'))edit([])}
-$('tf').onchange=()=>{resetView();paint()}
+$('tf').onchange=()=>{selectedExit=null;focusDay='';resetView();paint()}
 for(const id of ['kind','ema','vol','marks'])$(id).onchange=draw
 function liveBar(r){
  const bars=r.bars
@@ -744,17 +819,23 @@ function draw(){
  const r=current,all=r.bars
  liveBar(r)
  const n=Math.min(width,all.length)
+ if(focusDay&&$('tf').value==='D'&&chartData.length){
+  const at=all.findIndex(b=>b[0]===focusDay)
+  if(at>=0)offset=all.length-at-Math.floor(n*.68)
+  else text('notice','Entry candle is outside the available history.')
+  focusDay=''
+ }
  offset=Math.max(0,Math.min(all.length-n,Math.round(offset)))
  const first=all.length-n-offset,a=all.slice(first,first+n)
  const end=w-76,bottom=h-22,base=bottom*($('vol').checked?.81:1)
  const step=(end-12)/n,x=i=>6+(i+.5)*step
  const ex=selectedExit?.s===r.s?selectedExit:null
- const v=tradeLevels(r,r.signal?r:null,ex)
+ const v=ex?.pattern?null:tradeLevels(r,r.signal?r:null,ex)
  const levels=$('marks').checked&&v?[[v.estimate?'Ref':'Entry',v.ref,'#245cb0'],[v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
  if(ex&&levels.length)levels.push(['Exit',ex.price,'#7848b7'])
  const vals=a.flatMap(b=>[b[2],b[3]])
  if($('ema').checked)vals.push(...a.map(b=>b[6]))
- if(scale===1&&offset===0)vals.push(...levels.map(l=>l[1]))
+ if(scale===1&&(offset===0||ex||a.some(b=>b[0]===r.opened)))vals.push(...levels.map(l=>l[1]))
  const high=Math.max(...vals),low=Math.min(...vals),mid=(high+low)/2,span=Math.max(high-low,mid*.005,.01)*1.16*scale
  const y=v=>base*(.5-(v-mid)/span),price=py=>mid+(.5-py/base)*span
  const index=px=>Math.max(0,Math.min(n-1,Math.floor((px-6)/step)))
@@ -813,6 +894,16 @@ function draw(){
  a.forEach(([t],i)=>{
   if(i%Math.ceil(95/step)===0){ctx.fillStyle='#758093';ctx.fillText(t.length>10?t.slice(5):t.slice(2),Math.max(2,x(i)-18),h-6)}
  })
+ if($('marks').checked&&$('tf').value==='D'){
+  const trade=ex||r
+  for(const [day,caption,color] of [[trade.signal,trade.pattern?'Pattern':'Signal','#7860b6'],[trade.opened,'Entry','#245cb0'],[ex?.day,'Exit','#7848b7']]){
+   const j=a.findIndex(b=>b[0]===day)
+   if(j<0)continue
+   const py=caption==='Entry'?base-13:caption==='Exit'?35:12
+   line(x(j),0,x(j),base,color,[2,5])
+   label(caption+' '+day.slice(5),x(j)-33,py,color)
+  }
+ }
  const used=[]
  for(const [title,value,color] of levels){
   const py=y(value)

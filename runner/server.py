@@ -11,7 +11,7 @@ from market_common import IST
 from fyers_alerts import Notifications
 from resume import open_channel, export_session, resume_session
 from storage import Database
-from ema20 import Lens,chart_bars,Pause,analysis,exchange as nse_history
+from ema20 import entry_history,Lens,chart_bars,Pause,analysis,exchange as nse_history
 from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
 from broker_vault import Vault,read_preferences,save_preferences,daily_expiry
 
@@ -610,7 +610,7 @@ async def catalog():
     return {'date':lens.directory_date,'symbols':lens.directory} if lens else {'date':'','symbols':{}}
 
 @app.get('/api/chart')
-async def daily_chart(symbol:str,interval:str='D'):
+async def daily_chart(symbol:str,interval:str='D',entries:bool=False):
     lens=hub.lens
     if not lens or not lens.known(symbol):return {'bars':[]}
     if symbol not in lens.caps and interval in ('D','W','M'):
@@ -625,6 +625,9 @@ async def daily_chart(symbol:str,interval:str='D'):
                 return {'bars':chart_bars(lens.extra_history[symbol][1],interval)}
         except Pause as e:return {'bars':[],'error':str(e)}
         except Exception:return {'bars':[],'error':'Could not retrieve daily history'}
+    if entries and interval=='D':
+        return {'bars':chart_bars(lens.hist.get(symbol,[]),'D'),
+                'replay':entry_history(lens,symbol,nse_history.cutoff(datetime.now(IST)))}
     if interval in ('D','W','M'):return {'bars':chart_bars(lens.hist.get(symbol,[]),interval)}
     if interval not in ('1','3','5','10','15','30','60') or not lens.api:return {'bars':[]}
     now=datetime.now(IST)

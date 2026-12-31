@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk9"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk10"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><button id="review" hidden>Review update</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -18,7 +18,7 @@
 </aside>
 <section id="workspace">
 <div class="intro heading"><div><h2 id="symbol">Market watch</h2><span id="info"></span></div>
-<div class="controls"><button id="star" title="Toggle watchlist">☆</button><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="latest">Latest</button><button id="expand" aria-label="Expand chart">⛶</button></div></div>
+<div class="controls"><button id="entries">Entry history</button><button id="star" title="Toggle watchlist">☆</button><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="latest">Latest</button><button id="expand" aria-label="Expand chart">⛶</button></div></div>
 <div class="toolbar">
 <select id="tf" aria-label="Timeframe"><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="D" selected>Daily</option><option value="W">Weekly</option><option value="M">Monthly</option></select>
 <select id="kind" aria-label="Chart type"><option>Candles</option><option>Line</option><option>OHLC</option></select>
@@ -63,8 +63,14 @@
 <p>Preview can reverse. Confirmed plans wait for the next open. Estimated levels use the reference price. Model only, no orders.</p>
 <div class="intro"><select id="logFilter" aria-label="Alert type"><option value="">All alerts</option><option value="plan">Confirmed &amp; open</option><option value="preview">Today's previews</option><option value="exit">Recent exits</option></select><span id="logCount"></span></div><p id="logEmpty">No matching alerts yet.</p>
 <div class="prices"><table><thead><tr><th>Stock</th><th>Stage</th><th>When · IST</th><th>Live ₹</th><th>Ref / Entry ₹</th><th>Target ₹</th><th>SL ₹</th><th>Exit ₹</th><th>Move</th></tr></thead><tbody id="liveRows"></tbody></table></div></dialog>
+<dialog id="entryDialog"><div class="intro"><h2 id="entryTitle">Entry history</h2><button id="entryClose">Close ×</button></div>
+<p id="entryScope"></p>
+<div class="prices"><table><thead><tr><th>Signal</th><th>Entry day</th><th>Entry ₹</th><th>Target ₹</th><th>SL ₹</th><th>Exit day</th><th>Result</th><th>Exit ₹</th><th>Move</th></tr></thead><tbody id="entryRows"></tbody></table></div>
+<p id="entryEmpty"></p>
+<p>Daily model · Entry at next open · 30 sessions maximum · Stop first if both levels touch. Gross moves exclude costs. Replay uses available history and current membership. These are simulated trades.</p>
+</dialog>
 <dialog id="reports"><div class="intro"><h2 id="exitTitle">Model exits</h2><button id="hideReports">Close ×</button></div>
-<div class="prices"><table><thead><tr><th>Stock</th><th>Signal</th><th>Entry ₹</th><th>Exit day</th><th>Reason</th><th>Model exit ₹</th></tr></thead><tbody id="exitRows"></tbody></table></div><p>Up to 50 recent exits from qualifying setups. Daily bars assume the stop first when both levels were hit. Desktop alerts require the paired page. These prices are estimates.</p>
+<div class="prices"><table><thead><tr><th>Stock</th><th>Signal</th><th>Entry day</th><th>Entry ₹</th><th>Exit day</th><th>Reason</th><th>Model exit ₹</th></tr></thead><tbody id="exitRows"></tbody></table></div><p>Up to 50 recent exits from qualifying setups. Daily bars assume the stop first when both levels were hit. Desktop alerts require the paired page. These prices are estimates.</p>
 </dialog>
 <dialog id="help"><div class="intro"><h2>EMA20 pullback</h2><button id="hideHelp">Close ×</button></div>
 <div id="quality"></div><p id="gate"></p>
@@ -78,4 +84,4 @@
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk9"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk10"></script></body></html>

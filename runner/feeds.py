@@ -90,7 +90,7 @@ def fyers_child(names):
             pipe.write(f"{ids[m['symbol']]},{ts},{p},{v}\n")
         except (ValueError,TypeError,KeyError):return
     def connect():
-        pipe.write('RESET\n')
+        pipe.write('CONNECTED\n')
         client.subscribe(symbols=list(ids),data_type='SymbolUpdate')
         client.keep_running()
     def reset(*args):pipe.write('RESET\n')
@@ -158,9 +158,11 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None):
                         if symbol in subscribed and 0<=time.time()-int(t)<=60:
                             on_day(symbol,int(t),float(o),float(h),float(l),float(c),int(v))
                     continue
-                if line.strip()==b'RESET':
+                if line.strip() in (b'RESET',b'CONNECTED'):
                     receiving=False
-                    if on_state:on_state(names,"FYERS reconnecting; awaiting fresh trades")
+                    if on_state:
+                        on_state(names,"FYERS socket open · waiting for first trade" if line.strip()==b'CONNECTED' else "FYERS connection interrupted · reconnecting")
+                    line=b'RESET\n'
                 elif _fresh_trade(line,subscribed,time.time()):
                     symbol=line.split(b',',1)[0]
                     if previous.get(symbol)!=line:

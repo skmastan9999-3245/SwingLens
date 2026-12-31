@@ -83,3 +83,25 @@ vm.runInNewContext(src,ctx)
  assert.equal(find('abc')[0],tracked[1])
  assert.equal(find('NO_SUCH_COMPANY').length,0)
 }
+{
+ const desk=fs.readFileSync('runner/web/runner.js','utf8')
+ const ctx={}
+ for(const [start,end] of [['function patterns(', 'function focusTrade('],['function feedLabel(', 'function display(d)']]){
+  vm.runInNewContext(desk.slice(desk.indexOf(start),desk.indexOf(end)),ctx)
+ }
+ const bars=Array.from({length:107},(_,j)=>{
+  const p=j===106?147:100+Math.min(100,j)*.5
+  return [String(j+1000),p,p+1,p-1,p,100]
+ })
+ let ema=100
+ for(const b of bars){ema+=(b[4]-ema)*2/21;b.push(ema)}
+ assert.equal(ctx.patterns(bars,'1105').length,0)
+ assert.equal(ctx.patterns(bars,'1106').length,1)
+ const trade={s:'TEST',signal:'1106',opened:'1107',entry:150}
+ assert.equal(ctx.historyRows('TEST',bars,'1106',null,[],[])[0].pattern,true)
+ assert.equal(ctx.historyRows('TEST',bars,'1106',null,[trade],[])[0],trade)
+ const data={status:'FYERS reconnecting; awaiting fresh trades',now:Date.parse('2026-12-31T15:37:00+05:30')/1000,lens:{coverage:[]}}
+ assert.match(ctx.feedLabel(data),/Outside regular hours/)
+ assert.match(ctx.feedLabel({...data,now:data.now-3600}),/No recent trades/)
+ assert.match(ctx.feedLabel({...data,status:'FYERS connection interrupted · reconnecting'}),/interrupted/)
+}
