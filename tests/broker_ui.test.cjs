@@ -123,3 +123,25 @@ vm.runInNewContext(src,ctx)
   assert(Math.abs(scale.price(scale.y(233))-233)<1e-8)
  }
 }
+{
+ const src=fs.readFileSync('runner/web/runner.js','utf8'),app={}
+ for(const [a,b] of [['function nextSlot(', 'let manualRange='],['function tileSymbols(', 'function drawTile('],['function compareVersion(', '// The hosted version']]){
+  vm.runInNewContext(src.slice(src.indexOf(a),src.indexOf(b)),app)
+ }
+ assert(app.compareVersion('3.0.23','3.0.9')>0)
+ const bars=Array.from({length:60},(_,i)=>['',i,i,i,i,10])
+ const studies=app.seriesValues(bars,false,9,'SMA')
+ assert.equal(studies[8].ma,4)
+ assert.equal(studies[24].macd,null)
+ assert.equal(studies[32].signal,null)
+ assert.equal(studies[59].hist,studies[59].macd-studies[59].signal)
+ assert.equal(app.nextSlot('2026-12-31','W'),'2027-01-04')
+ assert.deepEqual([...app.tileSymbols([{s:'A'},{s:'B'},{s:'C'}],'A',['B'],['C','OLD'],4)],['C','A','B'])
+ const menu={open:true,contains:t=>t==='inside',querySelector:()=>({contains:t=>t==='summary'})}
+ const listeners={},target={document:{addEventListener:(n,f)=>listeners[n]=f},window:{addEventListener:(n,f)=>listeners[n]=f},runnerMenu:menu}
+ vm.runInNewContext(src.slice(src.indexOf("document.addEventListener('pointerdown'"),src.indexOf("let published=")),target)
+ listeners.pointerdown({target:'outside'});assert(!menu.open)
+ menu.open=true;listeners.click({target:'inside'});assert(!menu.open)
+ menu.open=true;listeners.blur();assert(!menu.open)
+ console.log('Projection, MACD, custom moving averages, saved comparison layout and menu dismissal passed')
+}

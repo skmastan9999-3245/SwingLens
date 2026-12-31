@@ -161,3 +161,17 @@ body.chartMax #workspace .heading,body.chartMax #workspace .plan{padding:6px 14p
 #releaseStatus{font-size:12px;padding:4px 6px;color:#445c79;line-height:1.65}
 #versionNote:empty{display:none}
 #installerAction{flex-shrink:0}
+#menu div{max-height:calc(100dvh - 90px);overflow-y:auto}
+#automatic[aria-pressed=true]{background:#e1f7f0;color:#087059}
+#maPeriod{width:62px}
+#compareDesk{width:min(96vw,1600px);height:91dvh;padding:15px}
+.compareTools{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12px;margin:10px auto;color:#47617e}
+#tileGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;height:calc(100% - 95px);grid-auto-rows:minmax(145px,1fr)}
+#tileGrid[data-count="6"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+#tileGrid[data-count="8"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+#tileGrid section{border:1px solid #dce4ef;border-radius:8px;display:grid;grid-template-columns:1fr auto;grid-template-rows:34px 1fr;align-items:center;padding:6px;gap:5px;font-size:12px}
+#tileGrid select{width:100%;min-width:0;font-weight:600}
+#tileGrid button{position:relative;grid-column:1/-1;align-self:stretch;border:0;padding:0}
+#tileGrid canvas{inset:0;cursor:pointer;touch-action:auto}
+@media(max-width:1050px){#tileGrid[data-count]{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){#tileGrid[data-count]{grid-template-columns:1fr;grid-auto-rows:220px}}

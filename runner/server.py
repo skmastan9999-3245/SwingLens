@@ -9,6 +9,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
 from market_common import IST
 from fyers_alerts import Notifications
+from worker_updates import Policy,valid_pair
 from resume import open_channel, export_session, resume_session
 from storage import Database
 from ema20 import entry_history,Lens,chart_bars,Pause,analysis,exchange as nse_history
@@ -45,11 +46,17 @@ def update_offer():
         d=json.loads((DATA/"worker-offer.json").read_text())
         if (isinstance(d,dict) and d.get("current")==os.getenv("SWING_VERSION")
                 and isinstance(d.get("id"),str) and len(d["id"])==32
-                and isinstance(d.get("version"),str) and len(d["version"])<=20):
+                and valid_pair(d.get("current"),d.get("version")) and type(d.get("later")) is bool):
             return {key:d[key] for key in ("id","version","later")}
     except (OSError,ValueError,KeyError):
         pass
     return None
+
+def maintenance_busy():
+    return bool(notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
+                or broker_lock.locked() or transition_lock.locked())
+
+updates=Policy(DATA,update_offer,maintenance_busy)
 
 class Hub:
     def __init__(self):
@@ -103,8 +110,7 @@ class Hub:
             dashboardActive=bool(self.listeners) or (last_dashboard is not None and time.monotonic()-last_dashboard<4),
             updateOffer=update_offer(),releaseCheck=release_check(),
             fyersNotify=bool(notifications.url),
-            maintenanceBusy=bool(notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
-                or broker_lock.locked() or transition_lock.locked()),
+            maintenanceBusy=maintenance_busy(),autoUpdates=updates.active,
             lens=self.lens.snapshot(self) if self.lens else None)
 hub=Hub()
 
@@ -324,6 +330,7 @@ async def life(app):
             except (OSError,ValueError):hub.status='Check chart storage permissions'
     await start_services()
     warm=asyncio.create_task(nse_history.warm(DATA/'ema20-dual.json')) if os.getenv('SWING_VERSION') else None
+    watcher=asyncio.create_task(updates.watch())
     notifier=asyncio.create_task(notification_loop())
     saved=asyncio.create_task(restore());expiry=asyncio.create_task(monitor_session())
     try:yield
@@ -336,8 +343,8 @@ async def life(app):
         if warm:
             warm.cancel()
             await asyncio.gather(warm,return_exceptions=True)
-        saved.cancel();expiry.cancel();notifier.cancel()
-        await asyncio.gather(saved,expiry,notifier,return_exceptions=True)
+        saved.cancel();expiry.cancel();notifier.cancel();watcher.cancel()
+        await asyncio.gather(saved,expiry,notifier,watcher,return_exceptions=True)
         auth.clear()
         await stop_services()
         os.environ.pop('FYERS_ACCESS_TOKEN',None)
@@ -346,7 +353,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop','/api/control/update','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
+    return path in ('/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -385,6 +392,17 @@ async def local(req:Request,call_next):
     if not embedded:res.headers['X-Frame-Options']='DENY'
     return res
 
+@app.post('/api/control/automatic')
+async def update_preferences(req:Request):
+    if req.headers.get('origin')!=HOSTED_ORIGIN or not os.getenv('SWING_VERSION'):
+        return Response(status_code=403)
+    try:
+        body=await req.json()
+        if not isinstance(body,dict) or set(body)!={'enabled'}:return Response(status_code=400)
+        updates.configure(body['enabled'])
+        return dict(enabled=updates.active)
+    except (ValueError,OSError):return Response(status_code=400)
+
 @app.post('/api/control/check')
 async def request_check():
     if os.getenv('SWING_MANAGED_CHECK')!='1':return Response(status_code=409)
@@ -399,12 +417,12 @@ async def decide_update(req:Request):
         if (not offer or not isinstance(data,dict) or data.get("id")!=offer["id"]
                 or data.get("version")!=offer["version"] or type(data.get("accept")) is not bool):
             return Response(status_code=409)
-        if data["accept"] and hub.snapshot()["maintenanceBusy"]:
-            return JSONResponse({"busy":True})
-        path=DATA/"worker-response.json"
-        tmp=path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dict(id=offer["id"],version=offer["version"],accept=data["accept"])))
-        tmp.replace(path)
+        if data["accept"]:
+            if maintenance_busy():return JSONResponse({"busy":True})
+            await updates.prepare(offer)
+            if offer!=update_offer() or maintenance_busy():return JSONResponse({"busy":True})
+            if updates.sent==offer['id']:return {"ok":True}
+        updates.respond(offer,data['accept'])
         return {"ok":True}
     except (ValueError,OSError):
         return Response(status_code=400)

@@ -39,6 +39,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&runnerMenu.open){runnerMenu.open=false;$('runner').focus()}
 })
+document.addEventListener('focusin',e=>{if(!runnerMenu.contains(e.target))runnerMenu.open=false})
+window.addEventListener('blur',()=>{runnerMenu.open=false})
 let published=runnerMenu.dataset.published||''
 function compareVersion(a,b){
  const parse=s=>s.split('.').map(Number)
@@ -46,47 +48,80 @@ function compareVersion(a,b){
  for(let i=0;i<3;i++)if(left[i]!==right[i])return left[i]-right[i]
  return 0
 }
+// The hosted version is informational. Only the installed launcher may
+// select a worker and verify its release before execution.
+const optKey='swinglens-auto-next'
+let staged=false, savingPolicy=false, attempted='', retryPolicy=0
+try{staged=Number(session?.getItem(optKey))>Date.now()}catch{}
+function automatic(){
+ return typeof latestReport?.autoUpdates==='boolean'?latestReport.autoUpdates:staged
+}
+async function setAutomatic(value){
+ if(savingPolicy||!connected)return
+ savingPolicy=true
+ try{
+  if(typeof latestReport?.autoUpdates==='boolean'){
+   const result=await api('/api/control/automatic','POST',{enabled:value})
+   if(result.enabled!==value)throw Error()
+   if(latestReport)latestReport.autoUpdates=value
+   staged=false
+  }else staged=value
+  try{if(staged)session?.setItem(optKey,String(Date.now()+3600000));else session?.removeItem(optKey)}catch{}
+  text('versionNote',staged?'Auto-updates requested · Keep this tab open for the first update':value?'Auto-updates on · This PC':'Ask before updating')
+ }catch{retryPolicy=Date.now()+60000;text('versionNote','Could not save auto-updates. Check pairing and retry.')}
+ finally{savingPolicy=false;versions()}
+}
+$('automatic').onclick=()=>setAutomatic(!automatic())
 function versions(){
  if(!hosted)return
  const check=latestReport?.releaseCheck,link=document.getElementById('downloadRunner')
- const newer=!!(published&&installedVersion&&compareVersion(published,installedVersion)>0)
- const status=check?.pending?'Checking…':check?.result==='failed'?'Check failed':check?.checked?'Checked '+time(check.checked)+' IST':''
- text('releaseStatus',[installedVersion?'Installed '+installedVersion:'Runner offline',published?'Published '+published:'',status].filter(Boolean).join(' · '))
+ const newest=[published,update?.version,installedVersion].filter(Boolean).sort(compareVersion).at(-1)
+ const newer=connected&&newest&&compareVersion(newest,installedVersion)>0
+ const status=check?.pending?'Checking…':check?.result==='failed'?'Check failed':check?.checked?'Checked '+time(check.checked)+' IST':connected?'Launcher checks periodically':''
+ text('releaseStatus',[connected?'Installed '+installedVersion:'Runner offline',newest?'Latest known '+newest:'',status].filter(Boolean).join(' · '))
  if(link&&published){
   link.href='https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v'+published+'/SwingLensHybridSetup.exe'
-  const label=(newer?'Download update ':'Windows installer ')+published
-  if(link.textContent!==label)link.textContent=label
-  link.title=label
+  link.title='Windows installer '+published
  }
- $('checkRelease').disabled=!!check?.pending
- if(newer&&connected&&!update&&!sending&&link){
+ $('automatic').disabled=!connected||savingPolicy
+ text('automatic','Auto-updates · '+(automatic()?'On':'Off'))
+ $('automatic').setAttribute('aria-pressed',String(!!automatic()))
+ text('checkRelease',update?'Update runner · '+update.version:'Update runner')
+ $('checkRelease').disabled=!!check?.pending&&!update
+ if(newer&&!update&&!sending){
   $('upgrade').hidden=false
-  text('offer','Runner '+published+' available · Installed '+installedVersion+'. Use the installer or wait for the automatic update offer.')
-  $('approve').hidden=$('later').hidden=true
-  $('installerAction').hidden=false
-  $('installerAction').href=link.href
- }else{
-  $('approve').hidden=$('later').hidden=false
-  $('installerAction').hidden=true
+  text('offer','Runner '+newest+' published. Waiting for the signed update offer from this PC.')
+ }
+ $('approve').hidden=$('later').hidden=!update||!!latestReport?.autoUpdates&&!update.later
+ if(!connected)return
+ if(staged&&typeof latestReport?.autoUpdates==='boolean'&&!savingPolicy&&Date.now()>retryPolicy){
+  void setAutomatic(true)
+ }else if(staged&&typeof latestReport?.autoUpdates!=='boolean'&&update&&!update.later&&!sending&&
+          !latestReport?.maintenanceBusy&&!book?.writing&&!book?.failed&&!draft&&!$('setup').open&&attempted!==update.id){
+  attempted=update.id
+  void decide(true)
  }
 }
 async function checkVersion(){
  try{
   const res=await fetch('/runner-version.json',{cache:'no-store',signal:AbortSignal.timeout(5000)})
   const v=(await res.json()).version
-  if(/^3[.]\d+[.]\d+$/.test(v))published=v
+  if(/^3[.]\d+[.]\d+$/.test(v)&&(!published||compareVersion(v,published)>=0))published=v
   versions()
  }catch{text('releaseStatus','Version check unavailable · Retry')}
 }
 $('checkRelease').onclick=async()=>{
+ if(update){reviewing=true;displayOffer(update);versions();return}
  if(latestReport?.releaseCheck){
-  try{await api('/api/control/check','POST',{})}catch{text('releaseStatus','Check failed')}
+  try{await api('/api/control/check','POST',{})}catch{text('versionNote','Check failed. Please retry.');return}
  }
  await checkVersion()
- if(update){reviewing=true;displayOffer(update)}
- else if(!published||!installedVersion||compareVersion(published,installedVersion)<=0)text('versionNote',published?'Published runner '+published+' · '+(installedVersion?'Installed '+installedVersion:'Offline'):'Could not check for updates')
+ text('versionNote',!connected?'Published runner '+published:latestReport?.releaseCheck?'Checking for a verified update…':'Installed '+installedVersion+' · Waiting for launcher check (up to 15 min)')
 }
-if(hosted)setInterval(checkVersion,300000)
+if(hosted){
+ setInterval(checkVersion,60000)
+ runnerMenu.addEventListener('toggle',()=>{if(runnerMenu.open)checkVersion()})
+}
 let connected=false,rows=[],chosen='',width=75,hover=-1,previous='',current,epoch=0
 function openSetup(event){
  const mobile=event?.currentTarget===$('mobile')
@@ -126,11 +161,11 @@ function message(title,hint,action=''){
  universe=[];events=[];watch=[];chosen='';chartData=[];manual=false;renderCoverage();text('notice','');$('reports').close();$('help').close()
 }
 function offline(reason){
- $('mobile').hidden=true
+ $('mobile').hidden=true;$('compareDesk').close()
  latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
  text('transport','')
  $('tracking').hidden=true
- connected=false;$('connect').hidden=true;$('upgrade').hidden=$('review').hidden=true;text('runner','Runner offline ▾');$('stop').disabled=true
+ connected=false;update=null;versions();$('connect').hidden=true;$('upgrade').hidden=$('review').hidden=true;text('runner','Runner offline ▾');$('stop').disabled=true
  text('state','Runner offline');text('feed','');text('updated','Daily signals · IST')
  const unpaired=hosted&&(!pair.get()||reason.includes('valid pairing'))
  message(unpaired?'Pair this browser':'Reconnect your runner',unpaired?
@@ -147,11 +182,11 @@ async function api(path,method='GET',payload){
   headers['Content-Type']='application/json'
   if(!hosted)headers['X-SwingLens']='1'
  }
- const r=await fetch(base+path,{method,headers,keepalive:!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(path.startsWith('/api/chart')?20000:4000)})
+ const r=await fetch(base+path,{method,headers,keepalive:!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(path==='/api/control/update'?180000:path.startsWith('/api/chart')?20000:4000)})
  if(!r.ok)throw Object.assign(Error('Waiting for a valid pairing from this PC.'),{status:r.status})
  return r.json()
 }
-$('forget').onclick=()=>{epoch++;stream?.abort();pair.forget();$('menu').open=false;$('setup').close();offline('This browser has been unpaired.')}
+$('forget').onclick=()=>{epoch++;stream?.abort();pair.forget();staged=false;try{session?.removeItem(optKey)}catch{};$('menu').open=false;$('setup').close();offline('This browser has been unpaired.')}
 $('stop').onclick=async()=>{
  $('menu').open=false
  try{await api('/api/control/stop','POST');epoch++;stream?.abort();offline('Runner stopped.')}catch{ text('state','Could not stop the runner. Check the connection.') }
@@ -595,15 +630,20 @@ let installedVersion='', update=null, reviewing=false, sending=false
 function displayOffer(next){
  if(next?.id!==update?.id){reviewing=false;sending=false}
  update=next
- $('review').hidden=!next
+ $('review').hidden=!next?.later
  $('upgrade').hidden=!next||(next.later&&!reviewing)
  if(!next)return
- if(!sending)text('offer','SwingLens '+next.version+' is available. Prices may pause briefly while the dashboard reconnects.')
+ if(latestReport?.autoUpdates&&!next.later){
+  text('offer',(latestReport.maintenanceBusy?'Waiting for FYERS to finish · ':'Preparing verified update · ')+next.version)
+ }else if(!sending)text('offer','SwingLens '+next.version+' is available. Prices may pause briefly while the dashboard reconnects.')
  $('approve').disabled=$('later').disabled=sending
 }
 $('review').onclick=()=>{$('menu').open=false;reviewing=true;displayOffer(update)}
 async function decide(accept){
  if(!update||sending)return
+ if(accept&&(book?.failed||book?.writing||draft)){
+  text('versionNote','Save drawings before updating.');return
+ }
  const pending=update
  sending=true;displayOffer(update)
  try{
@@ -633,6 +673,8 @@ function feedLabel(d){
  return raw
 }
 function display(d){
+ if(d.releaseCheck?.checked&&!d.releaseCheck.pending&&$('versionNote').textContent.startsWith('Checking for a verified'))
+  text('versionNote',d.releaseCheck.result==='failed'?'Release check failed':d.updateOffer?'Update ready':'Installed '+d.version+' · Last checked '+time(d.releaseCheck.checked))
  if(installedVersion && installedVersion!==d.version && !book?.writing && !book?.failed && !$('setup').open){
   installedVersion=d.version
   try{if(!hosted||local?.getItem('swinglens-browser-pair-v1')){location.reload();return}}catch{}
@@ -784,7 +826,7 @@ function paint(){
  if(!r.bars.length)text('loading',chartError||(!fetched||loading?'Loading candles…':'History unavailable · Retrying'))
  draw()
 }
-const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d')
+const canvas=$('plot').querySelector('canvas'),ctx=canvas.getContext('2d')
 let selectedExit=null,chartError='',geometry,drag=null,draft=null,mouseY=0,book=null
 const intraday=()=>/^\d+$/.test($('tf').value)
 function resetView(){
@@ -864,7 +906,8 @@ function chartWindow(count,width,pct,pan){
  const first=Math.max(0,count-n-offset)
  return {first,slots,offset,empty:Math.max(0,first+slots-count)}
 }
-function seriesValues(rows,minute){
+function seriesValues(rows,minute,period=9,mode='EMA'){
+ let fast,slow,signal,ma,rolling=0
  let avg,ha,gain=0,loss=0,total=0,volume=0,sum=0,sq=0,longSum=0
  return rows.map(([t,o,h,l,c,v],i)=>{
   const close=(o+h+l+c)/4,open=ha?(ha[0]+ha[3])/2:(o+c)/2
@@ -885,7 +928,14 @@ function seriesValues(rows,minute){
    gain=(i<=14?gain:gain*13/14)+Math.max(delta,0)/14
    loss=(i<=14?loss:loss*13/14)+Math.max(-delta,0)/14
   }
-  return {ha,ema50:i>=49?avg:null,sma200:i>=199?longSum/200:null,
+  fast=i?fast+(c-fast)*2/13:c
+  slow=i?slow+(c-slow)*2/27:c
+  const macd=fast-slow
+  if(i>=25)signal=i===25?macd:signal+(macd-signal)*.2
+  rolling+=c-(i>=period?rows[i-period][4]:0)
+  ma=i?ma+(c-ma)*2/(period+1):c
+  return {ma:i+1<period?null:mode==='SMA'?rolling/period:ma,
+   macd:i>=25?macd:null,signal:i>=33?signal:null,hist:i>=33?macd-signal:null,ha,ema50:i>=49?avg:null,sma200:i>=199?longSum/200:null,
    upper:i>=19?mean+dev:null,lower:i>=19?mean-dev:null,average:i>=19?mean:null,
    vwap:volume>0&&(minute||i>=19)?total/volume:null,rsi:i<14?null:gain+loss?100*gain/(gain+loss):50}
  })
@@ -898,10 +948,10 @@ function priceTransform(low,high,log,base,scale,limits){
  return {y:v=>base*(hi-map(v))/(hi-lo),price:py=>inverse(hi-(hi-lo)*py/base)}
 }
 let manualRange=null,editing=null,full=false
-const switches=['ema','ema50','sma200','bands','rsi','vol','marks','vwap','magnet','lockInk','showInk','grid']
+const switches=['macd','customMA','ema','ema50','sma200','bands','rsi','vol','marks','vwap','magnet','lockInk','showInk','grid']
 function rememberChart(){
  try{
-  const prefs={future:$('future').value,kind:$('kind').value,scaleMode:$('scaleMode').value}
+  const prefs={maPeriod:$('maPeriod').value,maType:$('maType').value,future:$('future').value,kind:$('kind').value,scaleMode:$('scaleMode').value}
   for(const k of switches)prefs[k]=$(k).checked
   local?.setItem('chart-preferences-v1',JSON.stringify(prefs))
  }catch{}
@@ -909,10 +959,15 @@ function rememberChart(){
 try{
  const prefs=JSON.parse(local?.getItem('chart-preferences-v1')||'{}')
  for(const id of switches)if(typeof prefs[id]==='boolean')$(id).checked=prefs[id]
- for(const id of ['future','kind','scaleMode'])if(prefs[id]&&[...$(id).options].some(o=>o.value===prefs[id]))$(id).value=prefs[id]
+ if(Number(prefs.maPeriod)>=2&&Number(prefs.maPeriod)<=500)$('maPeriod').value=prefs.maPeriod
+ for(const id of ['maType','future','kind','scaleMode'])if(prefs[id]&&[...$(id).options].some(o=>o.value===prefs[id]))$(id).value=prefs[id]
 }catch{}
 function fitPrice(){manualRange=null;scale=1}
-for(const id of [...switches,'future','kind','scaleMode'])$(id).onchange=()=>{
+for(const id of [...switches,'maPeriod','maType','future','kind','scaleMode'])$(id).onchange=()=>{
+ if(id==='maPeriod'||id==='maType'){
+  $('maPeriod').value=Math.min(500,Math.max(2,Math.round(Number($('maPeriod').value)||9)))
+  $('customMA').checked=true
+ }
  if(id==='future')offset=0
  if(id==='scaleMode')fitPrice()
  if(id==='lockInk'||id==='showInk')cancelDrawing()
@@ -955,16 +1010,28 @@ $('autoScale').onclick=()=>{fitPrice();draw()}
 $('goDate').onclick=()=>{
  if(!current?.bars.length)return
  const b=current.bars
- text('jumpHint','Loaded '+b[0][0]+' to '+b.at(-1)[0]+'. Uses the next available candle.')
- $('jumpDate').min=b[0][0].slice(0,10);$('jumpDate').max=b.at(-1)[0].slice(0,10)
+ text('jumpHint','Loaded '+b[0][0]+' to '+b.at(-1)[0]+'. Later dates are estimated weekdays without prices.')
+ $('jumpDate').min=b[0][0].slice(0,10);let end=b.at(-1)[0]
+ for(let j=1;j<Math.floor(Math.min(width,b.length)*.66);j++)end=nextSlot(end,$('tf').value)
+ $('jumpDate').max=end.slice(0,10)
  $('jumpDialog').showModal()
 }
 $('jumpForm').onsubmit=e=>{
  e.preventDefault()
  const bars=current?.bars||[],i=bars.findIndex(b=>b[0].slice(0,10)>=$('jumpDate').value)
- if(i<0)return
- offset=bars.length-i-Math.round(Math.min(bars.length,width)*.5)
+ if(!bars.length)return
+ const view=chartWindow(bars.length,width,Number($('future').value),0)
+ let target=i
+ if(i<0){
+  let day=bars.at(-1)[0];target=bars.length-1
+  while(day.slice(0,10)<$('jumpDate').value&&target<bars.length+view.slots){
+   day=nextSlot(day,$('tf').value);target++
+  }
+ }
+ offset=bars.length-Math.min(bars.length,width)-target+Math.round(view.slots*.5)
  hover=-1;fitPrice();$('jumpDialog').close();draw()
+ if(geometry)hover=6+(target-chartWindow(bars.length,width,Number($('future').value),offset).first+.5)*geometry.step
+ draw()
 }
 $('ranges').onclick=e=>{
  if(e.target.dataset.count==null)return
@@ -1030,7 +1097,7 @@ function draw(){
  if(w<110||h<95)return
  if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)}
  ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h)
- if(!current?.bars.length){text('ohlc','');return}
+ if(!current?.bars.length){text('ohlc','');text('rightSpace','');return}
  const r=current,all=r.bars
  liveBar(r)
  const n=Math.min(width,all.length)
@@ -1045,7 +1112,9 @@ function draw(){
  const {first,slots,empty}=view,tf=$('tf').value
  const a=all.slice(first,first+slots),dates=a.map(b=>b[0])
  const end=w-76,bottom=h-24,rs=$('rsi').checked,vol=$('vol').checked
- const volumeEnd=bottom*(rs?.78:1),base=volumeEnd*(vol?.82:1)
+ const mc=$('macd').checked,panes=Number(rs)+Number(mc)
+ const paneHeight=panes===2?bottom*.185:bottom*.225
+ const volumeEnd=bottom-paneHeight*panes,base=volumeEnd*(vol?.82:1)
  const step=(end-12)/slots,x=i=>6+(i+.5)*step
  const pos=new Map(all.map((b,i)=>[b[0],i-first]))
  let future=all.at(-1)[0]
@@ -1055,7 +1124,9 @@ function draw(){
  const ha=$('kind').value==='Heikin Ashi',area=$('kind').value==='Area'
  const overlays=[['ema50','#a252a0','EMA50'],['sma200','#65758b','SMA200'],['vwap','#db831e','VWAP']].filter(([key])=>$(key).checked)
  if($('bands').checked)overlays.push(['upper','#38a7b0','BB+'],['lower','#38a7b0','BB−'],['average','#477482','Basis'])
- const studies=(ha||rs||overlays.length)?seriesValues(all,intraday()).slice(first,first+a.length):[]
+ const period=Math.min(500,Math.max(2,Math.round(Number($('maPeriod').value)||9)))
+ if($('customMA').checked)overlays.push(['ma','#0b849a',$('maType').value+period])
+ const studies=(ha||rs||mc||overlays.length)?seriesValues(all,intraday(),period,$('maType').value).slice(first,first+a.length):[]
  const ex=selectedExit?.s===r.s?selectedExit:null
  const v=ex?.pattern?null:tradeLevels(r,r.signal?r:null,ex)
  const levels=$('marks').checked&&v?[[v.estimate?'Ref':'Entry',v.ref,'#245cb0'],[v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
@@ -1159,10 +1230,27 @@ function draw(){
   ctx.fillStyle=b[4]>=b[1]?'#06997b55':'#e1525155';ctx.fillRect(x(i)-size/2,volumeEnd-vh,size,vh)
  })
  if(rs){
-  const ry=v=>bottom-(bottom-volumeEnd)*v/100
+  const ry=v=>volumeEnd+paneHeight*(1-v/100)
   for(const v of [30,70]){line(0,ry(v),end,ry(v),'#cfc9e2',[3,4]);ctx.fillStyle='#6c4da8';ctx.fillText(String(v),end+6,ry(v)+4)}
   for(let i=1;i<studies.length;i++)if(studies[i-1].rsi!=null)line(x(i-1),ry(studies[i-1].rsi),x(i),ry(studies[i].rsi),'#794ac0')
   ctx.fillStyle='#654299';ctx.fillText('RSI 14',6,volumeEnd+10)
+ }
+ if(mc){
+  const vals=studies.flatMap(s=>[s.macd,s.signal,s.hist]).filter(Number.isFinite)
+  const lo=Math.min(0,...vals),hi=Math.max(0,...vals)
+  const my=n=>bottom-4-(paneHeight-12)*(n-lo)/(hi-lo||1)
+  line(0,bottom-paneHeight,end,bottom-paneHeight,'#dce4ef')
+  line(0,my(0),end,my(0),'#98aabd',[3,3])
+  studies.forEach((s,i)=>{
+   if(s.hist!=null){
+    ctx.fillStyle=s.hist>=0?'#2aaa8988':'#df5e7088'
+    ctx.fillRect(x(i)-step*.32,my(0),Math.max(1,step*.64),my(s.hist)-my(0))
+   }
+   for(const [k,c] of [['macd','#2168c9'],['signal','#de7d25']])
+    if(i&&studies[i-1][k]!=null&&s[k]!=null)line(x(i-1),my(studies[i-1][k]),x(i),my(s[k]),c)
+  })
+  ctx.fillStyle='#315f96';ctx.fillText('MACD 12,26,9',6,bottom-paneHeight+12)
+  ctx.fillText('0',end+6,my(0))
  }
  let edge=-100
  dates.forEach((t,i)=>{
@@ -1206,6 +1294,7 @@ function draw(){
  }
  if(!b){text('ohlc',dates[i]+' · Projected time only · No market data');return}
  const extras=overlays.map(([key,,name])=>name+' '+fmt(studies[i][key]))
+ if(mc)extras.push('MACD '+fmt(studies[i].macd)+' / '+fmt(studies[i].signal)+' / '+fmt(studies[i].hist))
  if(rs)extras.push('RSI '+fmt(studies[i].rsi))
  text('ohlc',b[0]+'   O '+fmt(b[1])+'   H '+fmt(b[2])+'   L '+fmt(b[3])+'   C '+fmt(b[4])+($('vol').checked?'   Vol '+b[5].toLocaleString('en-IN'):'')+($('ema').checked?'   EMA20 '+fmt(b[6]):'')+(b[7]?' · Partial':'')+(ha?' · Raw OHLC':'')+'   '+extras.join('   '))
 }
@@ -1312,3 +1401,74 @@ window.addEventListener('beforeunload',e=>{
 })
 new ResizeObserver(draw).observe($('plot'))
 poll()
+
+// Daily comparison is a view of private history, independent of strategy evaluation.
+const tileGrid=$('tileGrid')
+let savedTiles=[]
+try{
+ const layout=JSON.parse(local?.getItem('comparison-v1')||'{}')
+ if(Array.isArray(layout.symbols))savedTiles=layout.symbols.slice(0,8)
+ for(const id of ['tiles','tileBars'])if([...$(id).options].some(o=>o.value===layout[id]))$(id).value=layout[id]
+}catch{}
+function tileSymbols(universe,chosen,watch,previous,count){
+ const items=new Set(universe.map(r=>r.s))
+ return [...new Set([...previous,chosen,...watch,...items].filter(s=>items.has(s)))].slice(0,count)
+}
+function drawTile(canvas,rows){
+ const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1
+ if(!w||!h||!rows.length)return
+ canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)
+ const g=canvas.getContext('2d');g.scale(d,d)
+ const lo=Math.min(...rows.map(b=>b[3])),hi=Math.max(...rows.map(b=>b[2]))
+ const step=(w-12)/rows.length,y=v=>8+(h-38)*(hi-v)/(hi-lo||1)
+ g.fillStyle='#61768e';g.font='11px sans-serif'
+ g.fillText(rows[0][0],5,h-5);g.fillText(rows.at(-1)[0],w-70,h-5)
+ rows.forEach(([,o,high,low,c],i)=>{
+  const x=6+(i+.5)*step
+  g.fillStyle=c>=o?'#008b72':'#dc5059'
+  g.fillRect(x-.5,y(high),1,Math.max(1,y(low)-y(high)))
+  g.fillRect(x-step*.32,Math.min(y(o),y(c)),Math.max(1,step*.64),Math.max(1,Math.abs(y(o)-y(c))))
+ })
+}
+function saveTiles(){
+ try{local?.setItem('comparison-v1',JSON.stringify({tiles:$('tiles').value,tileBars:$('tileBars').value,symbols:savedTiles}))}catch{}
+}
+function compareCharts(){
+ const names=tileSymbols(universe,chosen,watch,savedTiles,Number($('tiles').value))
+ savedTiles=names.slice();saveTiles()
+ tileGrid.replaceChildren();tileGrid.dataset.count=String(names.length)
+ if(!names.length){tileGrid.textContent='Waiting for daily histories.';return}
+ const symbols=universe.map(r=>r.s).sort()
+ for(const [i,name] of names.entries()){
+  const cell=document.createElement('section'),select=document.createElement('select')
+  select.setAttribute('aria-label','Chart '+(i+1))
+  for(const symbol of symbols)select.add(new Option(symbol,symbol))
+  select.value=name
+  const note=document.createElement('span'),button=document.createElement('button')
+  const graph=document.createElement('canvas')
+  button.append(graph);cell.append(select,note,button);tileGrid.append(cell)
+  button.onclick=()=>{$('compareDesk').close();choose(select.value)}
+  let request=0
+  select.onchange=async()=>{
+   const symbol=select.value,version=++request
+   savedTiles[i]=symbol;saveTiles()
+   button.title='Open '+symbol;button.setAttribute('aria-label',button.title)
+   graph.width=1;note.textContent='Loading…'
+   try{
+    const data=await api('/api/chart?symbol='+encodeURIComponent(symbol)+'&interval=D')
+    if(!cell.isConnected||request!==version)return
+    const bars=data.bars.slice(-Number($('tileBars').value))
+    if(!bars.length)throw Error()
+    const close=bars.at(-1)[4],start=bars[0][4]
+    note.textContent='₹'+fmt(close)+' · '+change({prev:start,price:close})
+    note.className=close>=start?'green':'red'
+    graph.bars=bars;drawTile(graph,bars)
+   }catch{if(request===version)note.textContent='History unavailable'}
+  }
+  select.onchange()
+ }
+}
+$('compare').onclick=()=>{$('compareDesk').showModal();compareCharts()}
+$('tiles').onchange=$('tileBars').onchange=compareCharts
+$('compareDesk').onclose=()=>tileGrid.replaceChildren()
+new ResizeObserver(()=>{for(const g of tileGrid.querySelectorAll('canvas'))if(g.bars)drawTile(g,g.bars)}).observe(tileGrid)

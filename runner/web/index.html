@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk11"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk12"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
-<div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease">Check for updates</button><button id="review" hidden>Review update</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
+<div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease">Update runner</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="review" hidden>Review update</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
 
 <main>
-<div id="upgrade" hidden role="status"><span id="offer"></span><a id="installerAction" class="primary" rel="noreferrer" hidden>Download update</a><button id="approve" class="primary">OK, update</button><button id="later">Later</button></div>
+<div id="upgrade" hidden role="status"><span id="offer"></span><button id="approve" class="primary">OK, update</button><button id="later">Later</button></div>
 <section id="tracking" hidden>
 <aside>
 <div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search NSE symbol or company  /" autocomplete="off"><select id="group" aria-label="Index"><option value="">All groups</option><option value="Small">Small cap</option><option value="Mid">Mid cap</option></select></div>
@@ -25,7 +25,7 @@
 <select id="tool" aria-label="Drawing tool"><option value="pan">✥  Pan</option><option value="edit">Edit points</option><option value="erase">Erase drawing</option><option value="line">Trend line</option><option value="ray">Ray</option><option value="level">Horizontal</option><option value="date">Vertical</option><option value="box">Rectangle</option><option value="fib">Fibonacci</option><option value="measure">Measure</option><option value="pen">Freehand</option><option value="note">Text</option></select>
 <input type="color" id="ink" value="#316bd5" title="Drawing colour" aria-label="Drawing colour">
 <button id="undo" title="Undo drawing">↶</button><button id="redo" title="Redo drawing">↷</button><button id="clear">Clear</button>
-<button id="studies">ƒx Indicators</button><button id="options">Chart settings</button><label><input type="checkbox" id="marks" checked>Levels</label>
+<button id="compare" title="Compare daily charts">▦ Compare</button><button id="studies">ƒx Indicators</button><button id="options">Chart settings</button><label><input type="checkbox" id="marks" checked>Levels</label>
 </div>
 <div class="legend"><span id="savedState"></span><span id="ohlc"></span></div>
 <div id="plot"><canvas></canvas><span id="loading">Waiting for prices…</span></div>
@@ -64,6 +64,12 @@
 
 <footer><span id="build"></span><span id="versionNote" role="status"></span><span id="state" role="status">Checking runner…</span><span id="feed"></span><span id="transport"></span><span id="updated"></span></footer>
 </main>
+<dialog id="compareDesk">
+<div class="intro"><strong>Compare · Daily candles</strong><form method="dialog"><button>Close ×</button></form></div>
+<div class="compareTools"><label>Layout <select id="tiles"><option>2</option><option selected>4</option><option>6</option><option>8</option></select></label>
+<label>Bars <select id="tileBars"><option>20</option><option selected>50</option><option>100</option><option>200</option></select></label>
+<span>Choose a symbol above each chart. Click a chart to open it.</span></div>
+<div id="tileGrid"></div></dialog>
 <dialog id="chartOptions" class="chartPanel">
 <div class="intro"><h2>Chart settings</h2><form method="dialog"><button>Close ×</button></form></div>
 <label>Future space <select id="future"><option value="0">Off</option><option value="10">10%</option><option value="20" selected>20%</option><option value="35">35%</option><option value="50">50%</option></select></label>
@@ -85,6 +91,8 @@
 <label><input type="checkbox" id="vwap"> VWAP · Session intraday / rolling 20 otherwise</label>
 <label><input type="checkbox" id="vol" checked> Volume</label>
 <label><input type="checkbox" id="rsi"> RSI 14</label>
+<label><input type="checkbox" id="macd"> MACD · 12, 26, 9</label>
+<label><input type="checkbox" id="customMA"> Moving average <select id="maType" aria-label="Average type"><option>EMA</option><option>SMA</option></select><input id="maPeriod" aria-label="Average period" value="9" min="2" max="500" type="number"></label>
 <p>Studies use available original candles. Chart settings do not change EMA20 alerts.</p>
 </dialog>
 <dialog id="jumpDialog" class="chartPanel"><div class="intro"><h2>Go to date</h2><form method="dialog"><button>Close ×</button></form></div>
@@ -114,4 +122,4 @@
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk11"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk12"></script></body></html>

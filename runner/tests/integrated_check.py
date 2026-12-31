@@ -29,6 +29,38 @@ def report(stamp=day):
     return buf.getvalue()
 
 class Cases(unittest.IsolatedAsyncioTestCase):
+ async def test_verified_update_policy(self):
+    from worker_updates import Policy,valid_pair
+    self.assertFalse(valid_pair("3.0.23","3.0.22"))
+    self.assertFalse(valid_pair("3.0.23","../escape"))
+    self.assertTrue(valid_pair("3.0.23","3.0.100"))
+    with tempfile.TemporaryDirectory() as tmp, patch("worker_updates.cache_legacy") as cached:
+        data=Path(tmp)
+        offer=dict(id='a'*32,version='3.0.24',later=False)
+        busy=False
+        policy=Policy(data,lambda:offer,lambda:busy)
+        reply=data/'worker-response.json'
+        await policy.process()
+        self.assertFalse(reply.exists())
+        with self.assertRaises(ValueError):policy.configure(1)
+        policy.configure(True)
+        self.assertTrue(Policy(data,lambda:None,lambda:False).active)
+        busy=True
+        await policy.process()
+        self.assertFalse(reply.exists())
+        busy=False
+        await policy.process()
+        self.assertEqual(json.loads(reply.read_text()),dict(id='a'*32,version='3.0.24',accept=True))
+        cached.assert_called_once()
+        reply.unlink()
+        await policy.process()
+        self.assertFalse(reply.exists())
+        offer.update(id='b'*32,later=True)
+        await policy.process()
+        self.assertFalse(reply.exists())
+        policy.configure(False)
+        self.assertFalse(Policy(data,lambda:None,lambda:False).active)
+
  def test_date_and_merge(self):
     self.assertEqual(cutoff(now.replace(hour=15,minute=49)),'2026-12-30')
     self.assertEqual(cutoff(now.replace(hour=15,minute=50)),day)

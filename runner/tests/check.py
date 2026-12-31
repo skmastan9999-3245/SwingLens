@@ -59,6 +59,17 @@ with tempfile.TemporaryDirectory() as temp:
         with remote('/api/runner?desk=1') as response:
             assert json.load(response)['dashboardActive']
         assert json.loads(get('/api/runner'))["dashboardActive"]
+        def change_policy(value,token):
+            req=urllib.request.Request(url+'/api/control/automatic',data=json.dumps(dict(enabled=value)).encode(),
+                headers={'Origin':hosted,'X-SwingLens-Bridge':token,'Content-Type':'application/json'})
+            with open_url(req,timeout=3) as r:return json.load(r)
+        for value,token,expected in [(True,'wrong',403),(1,key,400)]:
+            try:change_policy(value,token)
+            except urllib.error.HTTPError as e:assert e.code==expected
+            else:raise AssertionError('Invalid auto-update preference accepted')
+        for value in [True,False]:
+            assert change_policy(value,key)['enabled'] is value
+            assert json.loads(get('/api/runner'))['autoUpdates'] is value
         offer=dict(current='3.0.15',version='3.0.16',id='b'*32,later=False)
         (target/'data'/'worker-offer.json').write_text(json.dumps(offer))
         with remote('/api/runner') as response:
