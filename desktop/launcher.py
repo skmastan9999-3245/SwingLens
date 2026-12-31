@@ -1,10 +1,9 @@
-"""Windows GUI front end; runs only a signature-verified Hybrid worker."""
+"""Windows background supervisor; runs only a signature-verified Hybrid worker."""
 from pathlib import Path
-import mmap,hashlib,json,os,queue,secrets,shutil,socket,subprocess,sys,threading,time,tkinter as tk
-from tkinter import ttk,messagebox
+import mmap,hashlib,json,os,secrets,shutil,subprocess,sys,time
 import urllib.request,webbrowser
-from update import Updater
-from maintenance import progress_window,approved_update
+from update import Updater,atomic_json
+from maintenance import progress_window,approved_update,connect_dashboard,release_status
 HOSTED="https://swinglens-two.vercel.app"
 LOCAL="http://127.0.0.1:8765"
 STATE=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"SwingLensHybrid"
@@ -18,7 +17,15 @@ if not KEY.exists():
     except FileExistsError:pass
 pair=KEY.read_text().strip()
 if len(pair)!=64 or any(c not in '0123456789abcdef' for c in pair):raise RuntimeError("Local pairing key is invalid")
-def open_ui():webbrowser.open(HOSTED+"/#runner="+pair)
+def open_ui():
+    # Shared, short-lived lock across simultaneous launcher invocations.
+    guard=STATE/"opening-dashboard"
+    try:
+        if guard.exists() and time.time()-guard.stat().st_mtime<12:return
+        guard.unlink(missing_ok=True)
+        with guard.open("x"):pass
+    except FileExistsError:return
+    webbrowser.open(HOSTED+"/#runner="+pair)
 def local_status():
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(LOCAL+"/api/runner",timeout=1) as r:return json.load(r)
@@ -41,30 +48,27 @@ if os.name=="nt":
     lock.seek(0);lock.write(b"0");lock.flush();lock.seek(0)
     try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
     except OSError:
-        if key_status():open_ui()
-        else:messagebox.showinfo("SwingLens","Launcher is already open. Switch to its window.")
+        # Re-opening a shortcut must never start another worker or browser
+        # while the first launch is still booting.
+        if key_status():
+            # Concurrent shortcut clicks coalesce into the original startup.
+            if not (STATE/"updates.log").exists() or "[DONE]" in (STATE/"updates.log").read_text(encoding="utf8"):
+                connect_dashboard(key_status,open_ui)
         sys.exit(0)
 
-ROOT=tk.Tk();ROOT.title("SwingLens Hybrid Runner");ROOT.geometry("610x350");ROOT.resizable(False,False)
-style=ttk.Style();style.theme_use("clam");style.configure("Title.TLabel",font=("Segoe UI",20,"bold"),foreground="#183b75")
-wrap=ttk.Frame(ROOT,padding=22);wrap.pack(fill="both",expand=True)
-ttk.Label(wrap,text="SwingLens Hybrid",style="Title.TLabel").pack(anchor="w")
-ttk.Label(wrap,text="Private market streaming · verified updates with your approval").pack(anchor="w",pady=(0,15))
 cfg=DATA/"settings.json"
-ttk.Label(wrap,text="Small + mid cap EMA20 · Live prices and FYERS alerts").pack(anchor="w")
-status=tk.StringVar(value="Click Run once. Updates are checked every 15 minutes.")
-ttk.Label(wrap,textvariable=status,wraplength=515).pack(anchor="w",pady=14)
-bar=ttk.Frame(wrap);bar.pack(fill="x")
-events=queue.Queue();proc=None;running_path=None;starting=False;closing=False
+proc=None
+running_path=None
+offer_file=DATA/"worker-offer.json"
+reply_file=DATA/"worker-response.json"
 progress=STATE/"updates.log"
 def show(s):
-    events.put(("status",s))
     try:
         with progress.open("a",encoding="utf8") as log:print(s,file=log)
     except OSError:pass
-def finish_progress():
+def finish_progress(error=False):
     try:
-        with progress.open("a",encoding="utf8") as log:print("[DONE]",file=log)
+        with progress.open("a",encoding="utf8") as log:print("[ERROR]" if error else "[DONE]",file=log)
     except OSError:pass
 def platform_flags():return subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0
 def find_python():
@@ -135,70 +139,37 @@ def stop_worker():
     proc=None
     if running_path:shutil.rmtree(running_path,ignore_errors=True)
     running_path=None
-check_at=0
-declined=None
 updater=Updater(STATE,APP/"bootstrap")
 
+def begin_progress():
+    progress.write_text('',encoding='utf8')
+    try:progress_window(progress)
+    except OSError:pass
+
 def launch():
-    try:
-        progress.write_text('',encoding='utf8')
-        try:progress_window(progress)
-        except OSError:pass
-        existing=key_status()
-        if existing:
-            show("Runner already paired on this PC.");open_ui();return
-        if local_status():raise RuntimeError("Another program is using port 8765.")
-        show("Verifying your installed release…")
-        current,candidate,floor=updater.startup()
-        for v in [x for x in (candidate,current) if x is not None]:
-            try:
-                start_version(updater,v)
-                updater.confirm(v,floor)
-                show("Running verified "+v+". Checking for updates…")
-                open_ui()
-                discover(False)
-                return
-            except Exception:
-                stop_worker()
-                if v==current:raise
-                show("Update failed. Restoring the previous version…")
-    except Exception as e:
-        show(str(e) if isinstance(e,RuntimeError) else "Startup failed. Check setup.log and runner.log.")
-    finally:
-        finish_progress()
-        events.put(("ready",None))
-
-def start():
-    global starting
-    if starting or closing:return
-    if proc is not None and proc.poll() is None:open_ui();return
-    starting=True;runbtn.state(["disabled"])
-    threading.Thread(target=launch,daemon=True).start()
-
-def discover(manual):
-    try:
-        candidate=updater.available()
-        current=updater.read()["current"]
-        if candidate and (manual or candidate!=declined):
-            events.put(("offer",(current,candidate)))
-        elif candidate:show("Version "+candidate+" available. Click Check updates when ready.")
-        else:show("Running verified "+current+". Up to date.")
-    except Exception:
-        show("Release check unavailable. Retrying in 15 minutes.")
-
-def check_updates(manual=True):
-    global starting
-    if closing or starting or not proc or proc.poll() is not None:return
-    starting=True
-    checkbtn.state(["disabled"])
-    def task():
-        try:discover(manual)
-        finally:events.put(("ready",None))
-    threading.Thread(target=task,daemon=True).start()
+    show("Checking the verified Windows installation…")
+    if key_status():
+        show(connect_dashboard(key_status,open_ui))
+        return False
+    if local_status():raise RuntimeError("Another program is using port 8765.")
+    current,candidate,floor=updater.startup()
+    for v in ([candidate,current] if candidate else [current]):
+        try:
+            start_version(updater,v)
+            updater.confirm(v,floor)
+        except Exception as error:
+            stop_worker()
+            if v==current:raise
+            show(f"Could not start {v} ({type(error).__name__}). Restoring {current}. See setup.log and runner.log.")
+            continue
+        if v==floor:show("Runner installed · SwingLens "+v)
+        else:show(release_status(v,floor))
+        show(connect_dashboard(key_status,open_ui))
+        return True
 
 def apply_update(current,candidate):
     def report():
-        if closing or proc is None or proc.poll() is not None:return None
+        if proc is None or proc.poll() is not None:return None
         return key_status()
     def prepare(v):
         show("Preparing verified "+v+" while the current runner stays online…")
@@ -209,9 +180,7 @@ def apply_update(current,candidate):
         if channel is not None and channel[0]==0:channel[0]=1
         stop_worker()
     try:
-        progress.write_text('',encoding='utf8')
-        try:progress_window(progress)
-        except OSError:pass
+        begin_progress()
         show("Downloading and verifying approved version "+candidate+"…")
         approved_update(updater,current,candidate,report,prepare,stop_for_update,
                         lambda v:start_version(updater,v),show)
@@ -221,67 +190,64 @@ def apply_update(current,candidate):
     finally:
         if channel is not None:channel[:]=bytes(len(channel))
         finish_progress()
-        events.put(("ready",None))
 
-def close():
-    global closing
-    if closing and not starting and getattr(close,"finishing",False):return
-    closing=True
-    runbtn.state(["disabled"])
-    status.set("Closing SwingLens safely…")
-    if starting:return
-    close.finishing=True
-    def finish():
-        try:stop_worker()
-        finally:events.put(("closed",None))
-    threading.Thread(target=finish,daemon=True).start()
 
-runbtn=ttk.Button(bar,text="Run",command=start)
-runbtn.pack(side="left")
-checkbtn=ttk.Button(bar,text="Check updates",command=check_updates)
-checkbtn.pack(side="left",padx=(8,0));checkbtn.state(["disabled"])
-ttk.Button(bar,text="Open dashboard",command=open_ui).pack(side="left",padx=8)
-ttk.Label(wrap,text="Minimize to keep prices and alerts running. Closing this window exits SwingLens.",wraplength=520).pack(anchor="w",pady=12)
 
-def tick():
-    global starting,check_at,declined
+def supervise():
+    # Version and nonce must match a pending, locally discovered release.
+    # Neither file supplies a URL, command, path or executable.
+    next_check=0
+    pending=None
+    while proc and proc.poll() is None:
+        if reply_file.exists():
+            try:
+                reply=json.loads(reply_file.read_text())
+                reply_file.unlink(missing_ok=True)
+            except (ValueError,OSError):
+                time.sleep(1)
+                continue
+            if pending and isinstance(reply,dict) and reply.get("id")==pending["id"] and reply.get("version")==pending["version"]:
+                if reply.get("accept") is True:
+                    offer_file.unlink(missing_ok=True)
+                    apply_update(pending["current"],pending["version"])
+                    pending=None
+                    next_check=time.monotonic()+900
+                elif reply.get("accept") is False:
+                    pending["later"]=True
+                    atomic_json(offer_file,pending)
+        if time.monotonic()>=next_check:
+            next_check=time.monotonic()+900
+            try:
+                candidate=updater.available()
+                state=updater.read()
+                if candidate and (not pending or pending["version"]!=candidate):
+                    pending=dict(current=state["current"],version=candidate,id=secrets.token_hex(16),later=False)
+                    atomic_json(offer_file,pending)
+                elif not candidate and not pending:
+                    show(release_status(state["current"],state["floor"]))
+            except Exception:
+                show("Release check unavailable. Retrying in 15 minutes.")
+        time.sleep(.75)
+
+def main():
+    begin_progress()
+    error=True
     try:
-        while True:
-            k,v=events.get_nowait()
-            if k=="closed":ROOT.destroy();return
-            if k=="status" and not closing:status.set(v)
-            if k=="offer" and not closing:
-                current,candidate=v
-                ROOT.deiconify();ROOT.lift()
-                if messagebox.askokcancel("SwingLens update",
-                    f"Update {current} to {candidate}?\n\nOK installs the verified update and reconnects the dashboard and FYERS. Live prices may pause briefly.\n\nCancel keeps {current} running. Use Check updates to try later.",parent=ROOT):
-                    events.put(("approved",v))
-                else:
-                    declined=candidate
-                    show("Running "+current+". Update postponed.")
-            if k=="approved" and not closing:
-                if starting:
-                    ROOT.after(250,lambda value=v:events.put(("approved",value)))
-                else:
-                    starting=True
-                    checkbtn.state(["disabled"])
-                    threading.Thread(target=apply_update,args=v,daemon=True).start()
-            if k=="ready":
-                starting=False
-                if closing:close()
-                else:
-                    check_at=time.monotonic()+900
-                    if proc is None or proc.poll() is not None:runbtn.state(["!disabled"])
-                    else:checkbtn.state(["!disabled"])
-    except queue.Empty:pass
-    if not closing and not starting and proc is not None:
-        if proc.poll() is not None:
-            stop_worker();runbtn.state(["!disabled"]);status.set("Runner exited. Click Run to reopen.")
-        elif time.monotonic()>=check_at:
-            check_updates(False)
-    ROOT.after(250,tick)
+        offer_file.unlink(missing_ok=True)
+        reply_file.unlink(missing_ok=True)
+        running=launch()
+        error=False
+    except Exception as exc:
+        show(str(exc) if isinstance(exc,RuntimeError) else "Startup failed ("+type(exc).__name__+"). Check %LOCALAPPDATA%/SwingLensHybrid/setup.log and runner.log.")
+        stop_worker()
+        return 1
+    finally:
+        finish_progress(error)
+    if running:
+        try:supervise()
+        finally:
+            stop_worker()
+            offer_file.unlink(missing_ok=True)
+    return 0
 
-ROOT.protocol("WM_DELETE_WINDOW",close);ROOT.after(200,tick)
-if key_status():ROOT.after(100,open_ui)
-elif len(sys.argv)==2 and sys.argv[1]=="swinglens-hybrid://start":ROOT.after(250,start)
-ROOT.mainloop()
+if __name__=="__main__":sys.exit(main())

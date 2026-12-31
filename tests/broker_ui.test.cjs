@@ -23,5 +23,15 @@ vm.runInNewContext(src,ctx)
  assert.equal(ids.complete.disabled,false);assert.match(ids.authFeedback.textContent,/Copy the entire/);assert(!reqs.some(r=>r.path.endsWith('/complete')))
  ids.result.value='https://trade.fyers.in/api-login/redirect-uri/index.html?auth_code=fixture&state=fixture';await ids.complete.onclick()
  assert(reqs.some(r=>r.path.endsWith('/complete')));assert(ids.complete.disabled);assert.equal(ids.result.value,'');assert.match(ids.authFeedback.textContent,/quote verified/)
+ for(const file of ['index.html','runner.js','broker.html','notifications.html']){
+  assert.doesNotMatch(fs.readFileSync('runner/web/'+file,'utf8'),/target=["']_blank|window[.]open[(]|swinglens-hybrid:|Download Windows runner|Update the Windows runner/)
+ }
+ assert.match(html,/id="login"[^>]*target="_top"/)
+ const pending={...ctx,fetch:async()=>({ok:true,json:async()=>({pendingLogin:true})})}
+ vm.runInNewContext(src,pending)
+ await vm.runInNewContext('loadSaved()',pending)
+ assert.equal(ids.complete.disabled,false)
+ assert.match(ids.authFeedback.textContent,/finish this login/)
+ console.log('Same-tab navigation and pending FYERS login recovery passed')
  console.log('FYERS guided login UI: one URL input, correct order and local credential clearing passed')
 })().catch(e=>{console.error(e);process.exitCode=1})

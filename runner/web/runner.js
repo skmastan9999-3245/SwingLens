@@ -7,18 +7,39 @@ const time=t=>new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkat
 let local,session
 try{local=window.localStorage;session=window.sessionStorage}catch{}
 const pair=createSwingLensPairing(local,session)
-if(hosted&&pair.initialize(location.hash))history.replaceState(null,'',location.pathname)
+const pairingLaunch=hosted&&pair.initialize(location.hash)
+if(pairingLaunch)history.replaceState(null,'',location.pathname)
+// When an expired pairing needs a new launcher fragment, let an open tab
+// acknowledge the shared grant. Never broadcast credentials or close user tabs.
+if(hosted&&typeof BroadcastChannel==='function'){
+ try{
+  const channel=new BroadcastChannel('swinglens-dashboard-v1')
+  const nonce=pairingLaunch&&history.length===1?crypto.randomUUID():null
+  let waiting=!!nonce
+  channel.onmessage=({data})=>{
+   if(data?.type==='paired'&&pair.get()&&typeof data.nonce==='string'){
+    channel.postMessage({type:'received',nonce:data.nonce})
+   }else if(waiting&&data?.type==='received'&&data.nonce===nonce){
+    waiting=false
+    if(history.length===1)window.close()
+   }
+  }
+  if(waiting){
+   channel.postMessage({type:'paired',nonce})
+   setTimeout(()=>{waiting=false},1300)
+  }
+ }catch{}
+}
 $('menu').hidden=!hosted
 let connected=false,rows=[],chosen='',width=75,hover=-1,previous='',current,epoch=0
 function openSetup(event){
  const mobile=event?.currentTarget===$('mobile')
  const path=mobile?'/notifications':'/broker'
- text('local',mobile?'Open private alert settings ↗':'Open private FYERS setup ↗')
+ text('local',mobile?'Full-page alert settings':'Full-page FYERS setup')
  $('broker').title=mobile?'Private FYERS alerts':'Private FYERS login'
- if(!connected){if(hosted)location.href='swinglens-hybrid://start';return}
- if(!hosted){window.open(path,'_blank','noopener');return}
+ if(!connected||$('setup').open)return
  $('local').href=base+path
- $('broker').src=base+path+(hosted?'?embed=1':'')
+ $('broker').src=base+path+'?embed=1'
  $('setup').showModal()
 }
 $('mobile').onclick=$('connect').onclick=$('login').onclick=openSetup
@@ -29,7 +50,7 @@ function status(label,ok=false){
 }
 function message(title,hint,action=''){
  $('workspace').hidden=true;$('empty').hidden=false
- $('actions').hidden=action!=='pair';$('login').hidden=action!=='login'
+ $('login').hidden=action!=='login'
  text('title',title);text('hint',hint);previous='';rows=[];current=null
  universe=[];events=[];watch=[];chosen='';chartData=[];manual=false;renderCoverage();text('notice','');$('reports').close();$('help').close()
 }
@@ -38,14 +59,14 @@ function offline(reason){
  latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
  text('transport','')
  $('tracking').hidden=true
- connected=false;status('Connect FYERS');text('runner','Runner offline ▾');$('stop').disabled=true
+ connected=false;$('connect').hidden=true;$('upgrade').hidden=$('review').hidden=true;text('runner','Runner offline ▾');$('stop').disabled=true
  text('state','Runner offline');text('feed','');text('updated','Daily signals · IST')
- message('Pair your Windows runner',reason,'pair')
+ message('Waiting for your runner',reason)
 }
 async function api(path,method='GET',payload){
  const headers={}
  if(hosted){
-  const k=pair.get();if(!k)throw Error('Open the paired dashboard from SwingLens on your PC, then connect FYERS.')
+  const k=pair.get();if(!k)throw Error('SwingLens will connect automatically when the Windows runner is ready.')
   headers['X-SwingLens-Bridge']=k
  }
  if(payload){
@@ -53,13 +74,13 @@ async function api(path,method='GET',payload){
   if(!hosted)headers['X-SwingLens']='1'
  }
  const r=await fetch(base+path,{method,headers,keepalive:!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(path.startsWith('/api/chart')?20000:4000)})
- if(!r.ok)throw Object.assign(Error('Open the paired dashboard from the Windows runner again.'),{status:r.status})
+ if(!r.ok)throw Object.assign(Error('Waiting for a valid pairing from this PC.'),{status:r.status})
  return r.json()
 }
 $('forget').onclick=()=>{epoch++;stream?.abort();pair.forget();$('menu').open=false;$('setup').close();offline('This browser has been unpaired.')}
 $('stop').onclick=async()=>{
  $('menu').open=false
- try{await api('/api/control/stop','POST');epoch++;stream?.abort();offline('Runner stopped.')}catch{ text('state','Stop the runner from the Windows app.') }
+ try{await api('/api/control/stop','POST');epoch++;stream?.abort();offline('Runner stopped.')}catch{ text('state','Could not stop the runner. Check the connection.') }
 }
 let universe=[],desktop=false,watch=[],saving=false
 
@@ -287,7 +308,35 @@ $('hideAgent').onclick=()=>$('agent').close()
 $('ask').onsubmit=e=>{e.preventDefault();answer($('command').value)}
 for(const btn of $('quick').children)btn.onclick=()=>answer(btn.textContent)
 
-let installedVersion=''
+let installedVersion='', update=null, reviewing=false, sending=false
+function displayOffer(next){
+ if(next?.id!==update?.id){reviewing=false;sending=false}
+ update=next
+ $('review').hidden=!next||!next.later
+ $('upgrade').hidden=!next||(next.later&&!reviewing)
+ if(!next)return
+ if(!sending)text('offer','SwingLens '+next.version+' is available. Prices may pause briefly while the dashboard reconnects.')
+ $('approve').disabled=$('later').disabled=sending
+}
+$('review').onclick=()=>{$('menu').open=false;reviewing=true;displayOffer(update)}
+async function decide(accept){
+ if(!update||sending)return
+ const pending=update
+ sending=true;displayOffer(update)
+ try{
+  const result=await api('/api/control/update','POST',{id:pending.id,version:pending.version,accept})
+  if(update?.id!==pending.id)return
+  if(result.busy)throw Error()
+  reviewing=false
+  if(!accept){sending=false;displayOffer({...pending,later:true})}
+  else text('offer','Preparing the verified update…')
+ }catch{
+  sending=false;$('approve').disabled=$('later').disabled=false
+  text('offer','Finish any pending FYERS login and retry the update.')
+ }
+}
+$('approve').onclick=()=>decide(true)
+$('later').onclick=()=>decide(false)
 function display(d){
  if(installedVersion && installedVersion!==d.version && !book?.writing && !book?.failed && !$('setup').open){
   installedVersion=d.version
@@ -298,13 +347,15 @@ function display(d){
  text('mobile',d.fyersNotify?'FYERS alerts · On':'FYERS alerts')
  latestReport=d
  $('tracking').hidden=!d.lens||!Array.isArray(d.lens.watch)
- connected=true;text('runner','Runner paired ▾');$('stop').disabled=false
+ displayOffer(d.updateOffer)
+ connected=true;$('connect').hidden=false;text('runner','Runner paired ▾');$('stop').disabled=false
  text('feed','');text('updated','')
  text('build','v'+d.version+(d.build?' · Built '+new Date(d.build*1000).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' IST':''))
  const l=d.lens
  if(d.strategy!=='ema20-small-v1'||(l&&!l.charts)){
-  connected=false;status('Update runner');text('state','Runner update required')
-  return message('Update the Windows runner','Install the current Windows launcher and click Run once. Approve new versions in the launcher.','pair')
+  connected=false;$('connect').hidden=$('tracking').hidden=true
+  text('runner','Runner v'+d.version+' ▾');text('state','Older version connected')
+  return message('Waiting for the current runner','This tab will reconnect automatically after installation.')
  }
  if(!l){
   if(/Verifying|Retrying/.test(d.status)){
@@ -379,9 +430,9 @@ async function poll(){
   catch{retryAt=Date.now()+5000}
  }
  try{
-  const d=await api('/api/runner')
+  const d=await api('/api/runner?desk=1')
   if(version===epoch){display(d);text('transport','1s refresh · Retrying stream')}
- }catch(e){if(version===epoch)offline(e.name==='Error'?e.message:'Start the Windows runner and allow local network access in your browser.')}
+ }catch(e){if(version===epoch)offline(e.name==='Error'?e.message:'Reconnecting on this PC. Allow local network access if your browser asks.')}
  setTimeout(poll,1000)
 }
 async function loadChart(s){

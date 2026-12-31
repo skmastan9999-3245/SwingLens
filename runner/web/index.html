@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk4"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk5"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
-<div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><a href="swinglens-hybrid://start">Start / pair runner</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases" target="_blank" rel="noopener">Windows downloads ↗</a><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect">Connect FYERS</button></div></header>
+<div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><button id="review" hidden>Review update</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
 
 <main>
+<div id="upgrade" hidden role="status"><span id="offer"></span><button id="approve" class="primary">OK, update</button><button id="later">Later</button></div>
 <section id="tracking" hidden>
 <aside>
 <div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search stocks"><select id="group" aria-label="Index"><option value="">Both caps</option><option value="Small">Small cap</option><option value="Mid">Mid cap</option></select></div>
@@ -33,7 +34,7 @@
 </section>
 </section>
 <section id="empty" class="card"><div class="icon"><svg viewBox="0 0 64 44" width="60" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 9v27m16-32v33m16-25v29m14-38v25"/><path fill="#e4f2ff" d="M6 16h8v13H6zm16-6h8v14h-8zm16 10h8v14h-8zM52 7h8v13h-8z"/></svg></div>
-<h2 id="title">Checking connection</h2><p id="hint"></p><div id="actions"><a class="primary" href="swinglens-hybrid://start">Start &amp; pair runner ↗</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.14/SwingLensHybridSetup.exe">Download Windows runner</a></div><button id="login" hidden>Connect FYERS</button></section>
+<h2 id="title">Checking connection</h2><p id="hint"></p><button id="login" hidden>Connect FYERS</button></section>
 
 <footer><span id="build"></span><span id="state" role="status">Checking runner…</span><span id="feed"></span><span id="transport"></span><span id="updated"></span></footer>
 </main>
@@ -53,5 +54,5 @@
 <div id="quick"><button>Daily summary</button><button>Analyse selected</button><button>Health check</button><button>Signals</button><button>Help</button></div>
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
-<dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener">Open private FYERS setup ↗</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk4"></script></body></html>
+<dialog id="setup"><div class="intro"><a id="local" target="_top" rel="noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk5"></script></body></html>

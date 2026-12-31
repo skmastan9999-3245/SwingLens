@@ -22,6 +22,14 @@ with tempfile.TemporaryDirectory() as temp:
     (base/'app').mkdir()
     shutil.copyfile(root.parent/'app/screen.html',base/'app/screen.html')
     env={k:v for k,v in os.environ.items() if k not in ('REDIS_URL','DATABASE_URL','FYERS_ACCESS_TOKEN','KITE_API_KEY','KITE_ACCESS_TOKEN')}
+    # Match installed startup, including history warm-up. Use cached fixture
+    # reports on either side of the 15:50 cutoff to keep the test offline.
+    cache=target/'data'/'nse-eod'
+    cache.mkdir(parents=True)
+    for delta in (0,1,2,3,4):
+        day=str(datetime.now(IST).date()-timedelta(days=delta))
+        (cache/(day+'.json')).write_text(json.dumps({str(i):[day,10,11,9,10,10,10] for i in range(500)}))
+    env.update(SWING_VERSION='3.0.15',SWING_DATA_DIR=str(target/'data'))
     proc=subprocess.Popen([sys.executable,'launch.py','--no-open'],cwd=target,env=dict(env,SWING_MODE='replay'))
     url='http://127.0.0.1:8765'
     open_url=urllib.request.build_opener(urllib.request.ProxyHandler({})).open
@@ -39,6 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
             time.sleep(.3)
         else:raise RuntimeError('EMA runner did not start')
         assert not d['error'] and d['mode']=='replay'
+        assert d["version"]=="3.0.15" and not d["dashboardActive"]
         key='a'*64
         (target/'data/bridge-key').write_text(key)
         hosted='https://swinglens-two.vercel.app'
@@ -47,7 +56,25 @@ with tempfile.TemporaryDirectory() as temp:
         with remote('/api/runner') as response:
             assert response.headers['Access-Control-Allow-Origin']==hosted
             assert json.load(response)['mode']=='replay'
-        for route,origin,secret in [('/api/runner','https://example.com',key),('/api/runner',hosted,'wrong'),('/api/pairs',hosted,key)]:
+        with remote('/api/runner?desk=1') as response:
+            assert json.load(response)['dashboardActive']
+        assert json.loads(get('/api/runner'))["dashboardActive"]
+        offer=dict(current='3.0.15',version='3.0.16',id='b'*32,later=False)
+        (target/'data'/'worker-offer.json').write_text(json.dumps(offer))
+        with remote('/api/runner') as response:
+            assert json.load(response)["updateOffer"]['id']==offer['id']
+        for body in (dict(offer,accept=1),dict(offer,accept=True,id='c'*32),dict(offer,accept=True,version='3.0.17')):
+            try:post('/api/control/update',json.dumps(body).encode())
+            except urllib.error.HTTPError as e:assert e.code==409
+            else:raise AssertionError("Invalid update approval accepted")
+        assert not (target/'data'/'worker-response.json').exists()
+        for decision in (False,True):
+            body=json.dumps(dict(offer,accept=decision)).encode()
+            req=urllib.request.Request(url+'/api/control/update',data=body,headers={'Origin':hosted,'X-SwingLens-Bridge':key,'Content-Type':'application/json'})
+            with open_url(req,timeout=3) as response:assert json.load(response)["ok"]
+            assert json.loads((target/'data'/'worker-response.json').read_text())["accept"] is decision
+        print('Installed worker, dashboard detection and exact update approvals passed')
+        for route,origin,secret in [('/api/control/update',hosted,'wrong'),('/api/runner','https://example.com',key),('/api/runner',hosted,'wrong'),('/api/pairs',hosted,key)]:
             try:remote(route,origin,secret)
             except urllib.error.HTTPError as e:assert e.code==403
             else:raise AssertionError('Unpaired or out-of-scope browser accepted')

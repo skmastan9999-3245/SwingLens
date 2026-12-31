@@ -88,6 +88,24 @@ class TestUpdate(unittest.TestCase):
   self.assertEqual(cycle(crash),'restored')
   self.assertEqual(steps,['prepare','stop','start3.0.14','stop','start3.0.13'])
   u.confirm.assert_called_with('3.0.13','3.0.14')
+ def test_one_dashboard(self):
+  from maintenance import connect_dashboard,release_status
+  from unittest.mock import Mock
+  launch=Mock()
+  state=Mock(side_effect=[None,{},dict(dashboardActive=True)])
+  self.assertIn("Reconnected",connect_dashboard(state,launch,lambda delay:None))
+  launch.assert_not_called()
+  connect_dashboard(lambda:dict(dashboardActive=False),launch,lambda delay:None)
+  launch.assert_called_once()
+  self.assertNotIn('Up to date',release_status('3.0.10','3.0.14'))
+  self.assertIn('Up to date',release_status('3.0.15','3.0.15'))
+ def test_rollback_upgrade(self):
+  up=Updater(self.root/'state',self.boot,verify=self.verify_fixture)
+  self.make(self.boot,'3.0.10')
+  up.startup()
+  up.confirm('3.0.10','3.0.14')
+  self.make(self.boot,'3.0.15')
+  self.assertEqual(up.startup(),('3.0.10','3.0.15','3.0.15'))
  def test_attestor_command_policy(self):
   from types import SimpleNamespace
   p=self.root/'dummy';p.write_text('fixture')

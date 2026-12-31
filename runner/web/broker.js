@@ -28,6 +28,11 @@ async function loadSaved(){
   by('savedConnection').hidden=!d.saved;by('newApp').hidden=!!d.saved
   if(d.saved)by('plan').value=d.mode==='fyers-prime'?'fyers-prime':'fyers-smart'
   if(d.saved)by('savedSummary').textContent='Saved on this Windows account · '+d.app_id+' · '+(d.session_current?'today’s session may be reused':'daily sign-in required')
+  if(d.pendingLogin&&!prepared){
+   setPrepared(true)
+   feedback('authFeedback','Paste the full FYERS result URL here to finish this login.')
+   say('Your login is pending. Continue with step 3.')
+  }
   if(d.error)say(d.error)
  }catch{by('newApp').hidden=false;by('rememberRow').hidden=true;by('remember').checked=false}
 }

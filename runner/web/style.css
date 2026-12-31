@@ -41,3 +41,7 @@ dialog{border:1px solid var(--line);width:min(780px,94vw);border-radius:9px;padd
 #liveNotice{display:block;text-align:left;margin:7px 10px;padding:9px 10px;line-height:1.5;font-size:12px;color:#714510;background:#fff5de;border:1px solid #efdaae;border-radius:7px;font-weight:600}
 #liveLog{width:min(660px,95vw)}#liveRows tr{cursor:pointer}#liveRows tr:hover{background:#edf5ff}
 @media(max-width:1050px){.right{gap:4px;flex-wrap:wrap}header{height:auto;min-height:56px}nav button{font-size:12px}}
+
+#upgrade{display:flex;gap:12px;align-items:center;justify-content:center;background:#eef6ff;border-bottom:1px solid #c7def5;padding:9px 12px;flex-wrap:wrap;color:#183b75}
+#upgrade .primary{background:var(--blue);color:white;padding:6px 12px;border-radius:5px}
+#upgrade button{white-space:nowrap}

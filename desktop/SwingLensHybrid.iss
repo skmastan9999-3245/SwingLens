@@ -6,6 +6,11 @@ DefaultDirName={localappdata}\Programs\SwingLensHybrid
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 DisableProgramGroupPage=yes
+DisableWelcomePage=yes
+DisableDirPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+RestartApplications=no
 OutputDir=dist
 OutputBaseFilename=SwingLensHybridSetup
 Compression=lzma2/fast
@@ -22,4 +27,4 @@ Root: HKCU; Subkey: "Software\Classes\swinglens-hybrid"; ValueType: string; Valu
 Root: HKCU; Subkey: "Software\Classes\swinglens-hybrid"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\swinglens-hybrid\shell\open\command"; ValueType: string; ValueData: """{app}\SwingLensLauncher.exe"" ""%1"""
 [Run]
-Filename: "{app}\SwingLensLauncher.exe"; Description: "Open SwingLens Hybrid"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SwingLensLauncher.exe"; Flags: nowait

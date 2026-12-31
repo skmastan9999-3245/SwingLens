@@ -1,5 +1,5 @@
 """One-click launch and background worker maintenance. All times in IST."""
-import os
+import os, time
 import subprocess
 from pathlib import Path
 def progress_window(log):
@@ -10,18 +10,20 @@ def progress_window(log):
         'SYSTEMROOT','WINDIR','PATH','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA',
         'SYSTEMDRIVE','PROGRAMFILES','PROGRAMFILES(X86)','COMMONPROGRAMFILES','COMSPEC'}}
     env.update(SWING_PROGRESS=str(log),SWING_PARENT=str(os.getpid()))
-    code="""$Host.UI.RawUI.WindowTitle='SwingLens | Runner updates'
-Write-Host 'SwingLens   /   Verified updates' -ForegroundColor Cyan
+    code="""$Host.UI.RawUI.WindowTitle='SwingLens | Windows runner'
+Write-Host 'SwingLens   /   Windows runner' -ForegroundColor Cyan
 Write-Host 'This window closes after setup. The runner keeps working.'
 $i=0
-while (Get-Process -Id ([int]$env:SWING_PARENT) -ErrorAction SilentlyContinue) {
+while ($true) {
   $lines=@(Get-Content -LiteralPath $env:SWING_PROGRESS -Encoding UTF8 -ErrorAction SilentlyContinue)
   while ($i -lt $lines.Count) {
     $line=$lines[$i]
     $i++
-    if ($line -eq '[DONE]') { Start-Sleep -Seconds 3; exit }
+    if ($line -eq '[DONE]') { Start-Sleep -Seconds 4; exit }
+    if ($line -eq '[ERROR]') { Start-Sleep -Seconds 25; exit }
     Write-Host $line
   }
+  if (!(Get-Process -Id ([int]$env:SWING_PARENT) -ErrorAction SilentlyContinue)) { break }
   Start-Sleep -Milliseconds 400
 }"""
     subprocess.Popen([str(shell),'-NoLogo','-NoProfile','-NonInteractive','-Command',code],
@@ -35,7 +37,7 @@ def approved_update(updater,current,candidate,report,prepare,stop,launch,notify)
     prepare(candidate)
     state=report()
     if not state or state.get("version")!=current or state.get("maintenanceBusy",False):
-        notify("Update paused. Click Check updates when login or notification delivery finishes.")
+        notify("Update paused during login or notification delivery.")
         return 'busy'
     updater.trial(current,candidate)
     stop()
@@ -50,3 +52,17 @@ def approved_update(updater,current,candidate,report,prepare,stop,launch,notify)
         return 'restored'
     notify("Updated to "+candidate+". Dashboard reconnecting.")
     return 'updated'
+
+def connect_dashboard(status, launch, pause=time.sleep):
+    """Give a previously paired dashboard a chance to resume its own stream."""
+    for _ in range(10):
+        if (status() or {}).get("dashboardActive"):
+            return "Reconnected to the open SwingLens dashboard."
+        pause(.4)
+    launch()
+    return "Opening the paired SwingLens dashboard."
+
+def release_status(current, floor):
+    if current != floor:
+        return f"Running {current} after rollback. Version {floor} did not finish startup. See runner.log."
+    return f"Running verified {current}. Up to date."

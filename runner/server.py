@@ -11,7 +11,7 @@ from market_common import IST
 from fyers_alerts import Notifications
 from resume import open_channel, export_session, resume_session
 from storage import Database
-from ema20 import Lens,chart_bars,Pause,analysis,exchange
+from ema20 import Lens,chart_bars,Pause,analysis,exchange as nse_history
 from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
 from broker_vault import Vault,read_preferences,save_preferences,daily_expiry
 
@@ -30,6 +30,19 @@ THRESHOLD=float(CFG.get('eps_threshold',15))
 PUBLIC=ROOT.parent/'public'
 pool=ThreadPoolExecutor(1)
 async def dbcall(fn,*args):return await asyncio.get_running_loop().run_in_executor(pool,fn,*args)
+
+last_dashboard=None
+
+def update_offer():
+    try:
+        d=json.loads((DATA/"worker-offer.json").read_text())
+        if (isinstance(d,dict) and d.get("current")==os.getenv("SWING_VERSION")
+                and isinstance(d.get("id"),str) and len(d["id"])==32
+                and isinstance(d.get("version"),str) and len(d["version"])<=20):
+            return {key:d[key] for key in ("id","version","later")}
+    except (OSError,ValueError,KeyError):
+        pass
+    return None
 
 class Hub:
     def __init__(self):
@@ -80,6 +93,8 @@ class Hub:
         now=time.time()
         return dict(recoveries=list(self.recoveries),build=BUILD,version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
             mode=MODE,status=self.status,error=self.error,now=int(now),
+            dashboardActive=bool(self.listeners) or (last_dashboard is not None and time.monotonic()-last_dashboard<4),
+            updateOffer=update_offer(),
             fyersNotify=bool(notifications.url),
             maintenanceBusy=bool(notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
                 or broker_lock.locked() or transition_lock.locked()),
@@ -301,7 +316,7 @@ async def life(app):
             try:read_preferences(path,None)
             except (OSError,ValueError):hub.status='Check chart storage permissions'
     await start_services()
-    warm=asyncio.create_task(exchange.warm(DATA/'ema20-dual.json')) if os.getenv('SWING_VERSION') else None
+    warm=asyncio.create_task(nse_history.warm(DATA/'ema20-dual.json')) if os.getenv('SWING_VERSION') else None
     notifier=asyncio.create_task(notification_loop())
     saved=asyncio.create_task(restore());expiry=asyncio.create_task(monitor_session())
     try:yield
@@ -324,7 +339,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis')
+    return path in ('/api/runner','/api/control/stop','/api/control/update','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -357,11 +372,29 @@ async def local(req:Request,call_next):
     res=await call_next(req)
     if paired:bridge_headers(res)
     embedded=req.url.path in ('/desk','/broker','/notifications') and req.query_params.get('embed')=='1'
-    ancestors=HOSTED_ORIGIN if embedded else "'none'"
+    ancestors=(HOSTED_ORIGIN+" 'self'") if embedded else "'none'"
     res.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
         'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; img-src 'self' data:; frame-ancestors "+ancestors+"; form-action 'self'; base-uri 'none'"})
     if not embedded:res.headers['X-Frame-Options']='DENY'
     return res
+
+@app.post('/api/control/update')
+async def decide_update(req:Request):
+    try:
+        data=await req.json()
+        offer=update_offer()
+        if (not offer or not isinstance(data,dict) or data.get("id")!=offer["id"]
+                or data.get("version")!=offer["version"] or type(data.get("accept")) is not bool):
+            return Response(status_code=409)
+        if data["accept"] and hub.snapshot()["maintenanceBusy"]:
+            return JSONResponse({"busy":True})
+        path=DATA/"worker-response.json"
+        tmp=path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(id=offer["id"],version=offer["version"],accept=data["accept"])))
+        tmp.replace(path)
+        return {"ok":True}
+    except (ValueError,OSError):
+        return Response(status_code=400)
 
 @app.post('/api/control/stop')
 async def stop_runner():
@@ -413,7 +446,7 @@ def broker_operation(fn):
     return wrapped
 @app.get('/api/broker/saved')
 async def broker_saved():
-    return vault.metadata()
+    return {**vault.metadata(),'pendingLogin':bool(auth.pending and auth.clock()<auth.pending["expiry"])}
 @app.post('/api/broker/auth/start')
 @broker_operation
 async def broker_start(req:Request):
@@ -607,6 +640,10 @@ async def watch(req:Request):
     except OSError:return JSONResponse({'error':'Cannot save watchlist on this PC.'},500)
 
 @app.get('/api/runner')
-async def snapshot():
+async def snapshot(req:Request):
+    global last_dashboard
+    # Browser polling is distinct from the supervisor health probe.
+    if req.query_params.get("desk")=="1" or req.headers.get("sec-fetch-mode")=="cors":
+        last_dashboard=time.monotonic()
     return hub.snapshot()
 app.mount('/ui',StaticFiles(directory=ROOT/'web'))
