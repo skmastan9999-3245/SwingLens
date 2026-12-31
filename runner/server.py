@@ -641,7 +641,7 @@ async def catalog():
     return {'date':lens.directory_date,'symbols':lens.directory} if lens else {'date':'','symbols':{}}
 
 @app.get('/api/chart')
-async def daily_chart(symbol:str,interval:str='D',entries:bool=False):
+async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=''):
     lens=hub.lens
     if not lens or not lens.known(symbol):return {'bars':[]}
     if symbol not in lens.caps and interval in ('D','W','M'):
@@ -653,13 +653,14 @@ async def daily_chart(symbol:str,interval:str='D',entries:bool=False):
                     if not bars:return {'bars':[],'error':'FYERS daily history unavailable'}
                     if len(lens.extra_history)>=40:lens.extra_history.pop(next(iter(lens.extra_history)))
                     lens.extra_history[symbol]=(time.monotonic(),bars)
-                return {'bars':chart_bars(lens.extra_history[symbol][1],interval)}
+                source=lens.extra_history[symbol][1]
+            return await lens.chart_history(symbol,source,interval,before)
         except Pause as e:return {'bars':[],'error':str(e)}
         except Exception:return {'bars':[],'error':'Could not retrieve daily history'}
     if entries and interval=='D':
         return {'bars':chart_bars(lens.hist.get(symbol,[]),'D'),
                 'replay':entry_history(lens,symbol,nse_history.cutoff(datetime.now(IST)))}
-    if interval in ('D','W','M'):return {'bars':chart_bars(lens.hist.get(symbol,[]),interval)}
+    if interval in ('D','W','M'):return await lens.chart_history(symbol,lens.hist.get(symbol,[]),interval,before)
     if interval not in ('1','3','5','10','15','30','60') or not lens.api:return {'bars':[]}
     now=datetime.now(IST)
     try:

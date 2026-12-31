@@ -1,0 +1,87 @@
+const vm=require('vm'),fs=require('fs'),assert=require('node:assert/strict')
+const html=fs.readFileSync('runner/web/index.html','utf8'),elements={}
+const graphics=new Proxy({measureText:v=>({width:10}),createLinearGradient:()=>({addColorStop(){}})},{get:(t,k)=>t[k]||(()=>{})})
+const graph={style:{},setPointerCapture(){},getContext:()=>graphics,clientWidth:1000,clientHeight:600}
+function el(){return {checked:false,value:'',style:{},options:[],children:[],dataset:{},setAttribute(){},classList:{toggle(){}},close(){this.open=false},showModal(){this.open=true},removeAttribute(){},addEventListener(){},querySelector:()=>graph,replaceChildren(){},getBoundingClientRect(){return {}}}}
+for(const [,id] of html.matchAll(/id="(.*?)"/g))elements[id]=el()
+elements.menu.dataset.published='3.0.23'
+const window={addEventListener(){}}
+const calls=[]
+const data={structuredClone,window,document:{getElementById(id){assert(elements[id],id);return elements[id]},querySelector(){return null},addEventListener(){},body:el()},location:{origin:'https://swinglens-two.vercel.app',hash:'#runner='+'c'.repeat(64)},history:{replaceState(){}},ResizeObserver:class{observe(){}},setInterval(){},AbortSignal,devicePixelRatio:1,fetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({ok:true,enabled:true,version:2})}}}
+vm.createContext(data)
+for(const filename of ['pairing','runner'])vm.runInContext(fs.readFileSync('runner/web/'+filename+'.js','utf8').replace(/\npoll\(\)\s*/,'\n'),data)
+const flush=()=>new Promise(resolve=>setImmediate(resolve))
+const run=s=>vm.runInContext(s,data)
+;(async()=>{
+ assert.doesNotMatch(html.split('<details id="menu"')[1].split('</details>')[0],/href=|download|review/i)
+ const offer={id:'e'.repeat(32),version:'3.0.23',later:false}
+ const ready={version:'3.0.22',strategy:'ema20-small-v1',status:'Ready',lens:null}
+ data.display(ready)
+ assert.equal(elements.firstInstall.hidden,true)
+ assert.equal(elements.checkRelease.textContent,'Update')
+ await elements.checkRelease.onclick()
+ data.display({...ready,updateOffer:{...offer,version:'3.0.24'}})
+ assert.equal(calls.length,0,'a different version requires new approval')
+ data.display(ready)
+ await elements.approve.onclick()
+ await elements.later.onclick()
+ data.display({...ready,updateOffer:offer})
+ assert.equal(calls.length,0)
+ data.display(ready)
+ await elements.approve.onclick()
+ data.display({...ready,maintenanceBusy:true,updateOffer:offer})
+ assert.equal(calls.length,0)
+ data.display({...ready,updateOffer:offer})
+ await elements.approve.onclick()
+ await flush()
+ assert.deepEqual(calls,[['http://127.0.0.1:8765/api/control/update',{id:offer.id,version:offer.version,accept:true}]])
+ data.display(ready)
+ assert.match(elements.offer.textContent,/Updating/)
+ data.offline('Runner unavailable')
+ assert.equal(elements.repair.hidden,true)
+ data.display({...ready,version:offer.version})
+ assert.equal(elements.upgrade.hidden,true)
+ data.display({...ready,version:offer.version,updateOffer:{...offer,version:'3.0.24',later:true}})
+ await elements.checkRelease.onclick()
+ await flush()
+ assert.equal(calls.length,2)
+ assert.equal(calls.at(-1)[1].version,'3.0.24')
+ data.display({...ready,version:'3.0.24'})
+ elements.tf.value='D';elements.tool.value='pan';elements.showInk.checked=true;elements.future.value='20'
+ data.fixture=Array.from({length:120},(_,i)=>[new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10),100+i,102+i,99+i,101+i,400,100+i])
+ run(`current={s:'TEST',bars:fixture};book={key:'/api/drawings',version:1,undo:[],redo:[],items:[
+ {type:'line',color:'#1657aa',points:[[fixture[55][0],155],[fixture[95][0],195]]},
+ {type:'level',color:'#1657aa',points:[[fixture[65][0],166]]}]};draw()`)
+ const [[x,y,x2,y2]]=run('geometry.shapes[0].lines')
+ const event={pointerId:1,offsetX:(x+x2)/2,offsetY:(y+y2)/2}
+ graph.onpointerdown(event);graph.onpointerup(event)
+ assert.equal(elements.inkMenu.hidden,false)
+ elements.inkEdit.onclick()
+ elements.inkColor.value='#aa1111';elements.inkColor.oninput()
+ elements.inkSave.onclick();await flush()
+ assert.equal(run('book.items[0].color'),'#aa1111')
+ graph.onpointerdown(event);graph.onpointerup(event)
+ elements.inkDelete.onclick();await flush()
+ assert.equal(run('book.items.length'),1)
+ assert.equal(run('book.items[0].type'),'level')
+ elements.undo.onclick();await flush()
+ assert.equal(run('book.items.length'),2)
+ elements.lockInk.checked=true;graph.onpointerdown(event);graph.onpointerup(event)
+ assert.equal(elements.inkMenu.hidden,true)
+ let count=0
+ data.fetch=async path=>{
+  count++
+  assert.match(path,/symbol=TEST&interval=D&before=2026-01-01$/)
+  return {ok:true,json:async()=>({bars:[...data.fixture.map(b=>[b[0].replace('2026','2025'),...b.slice(1)]),...data.fixture],more:true})}
+ }
+ run("chosen='TEST';chartData=fixture;offset=45;paint=()=>{current.bars=chartData;draw()};draw()")
+ const start={pointerId:1,offsetX:50,offsetY:90},end={...start,offsetX:300}
+ graph.onpointerdown(start);graph.onpointermove(end);graph.onpointerup(end)
+ await flush()
+ assert.equal(count,1)
+ assert.equal(run('chartData.length'),240)
+ assert.match(run('geometry.a[0][0]'),/^2025-/)
+ assert.equal(run('width'),75)
+ console.log('Drag at left boundary added earlier candles in one request, preserving zoom')
+ console.log('Single-click update, version binding, cancellation, busy/reconnect, drawing hit, edit, delete and undo passed')
+})().catch(e=>{console.error(e);process.exitCode=1})

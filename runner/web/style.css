@@ -175,3 +175,21 @@ body.chartMax #workspace .heading,body.chartMax #workspace .plan{padding:6px 14p
 #tileGrid canvas{inset:0;cursor:pointer;touch-action:auto}
 @media(max-width:1050px){#tileGrid[data-count]{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){#tileGrid[data-count]{grid-template-columns:1fr;grid-auto-rows:220px}}
+
+#menu #checkRelease:enabled{background:var(--blue);color:white;font-weight:600;padding:9px}
+#menu #checkRelease:enabled:hover{background:#134eac}
+#releaseStatus{font-size:12px;line-height:1.6;color:#47617e}
+#firstInstall a{display:block;padding:9px 0;text-decoration:underline}
+
+#historyState{color:#205995;font-size:12px}
+#historyState:empty{display:none}
+#inkMenu{position:absolute;z-index:2;border:1px solid #ccdbea;border-radius:9px;box-shadow:0 4px 18px #0b2b5224;background:white;padding:5px;max-width:calc(100% - 12px)}
+#inkActions,#inkEditor{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:13px}
+#inkEditor span{padding:0 5px;color:#4c6077}
+#inkColor{width:34px;padding:2px;cursor:pointer;height:30px}
+#inkNote{width:145px;min-width:0}
+#inkMenu button{border:0;font-weight:600}
+#inkEdit{background:#ecf4ff;color:#1657aa}
+#inkSave{background:#155ed0;color:white}
+#inkDelete{color:#b62538}
+#inkDelete:hover{background:#ffebee}

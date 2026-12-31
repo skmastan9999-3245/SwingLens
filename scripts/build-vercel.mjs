@@ -7,16 +7,13 @@ await mkdir('dist-vercel/ui',{recursive:true})
 const published='3.0.23'
 const installer=`https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v${published}/SwingLensHybridSetup.exe`
 const page=await readFile('runner/web/index.html','utf8')
-const firstItem='<button id="review"'
-const download=`<a id="downloadRunner" href="${installer}" download="SwingLensHybridSetup.exe" rel="noreferrer" title="Windows x64 · v${published}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download Windows runner</a>`
-if(page.split(firstItem).length!==2)throw Error('Expected one Runner menu insertion point')
 const localLink='<a id="openLocal" href="http://127.0.0.1:8765/" rel="noreferrer">Open local dashboard</a>'
-const hosted=page.replace(firstItem,download+firstItem)
+const hosted=page
  .replace('<div id="repair" hidden>', '<div id="repair" hidden>'+localLink)
  .replace('href="https://github.com/skmastan9999-3245/SwingLens/releases"', 'href="'+installer+'"')
- .replace('Windows installer ↗',`Windows installer · ${published} ↓`)
+ .replace('Windows installer</a>',`Windows installer · ${published}</a>`)
  .replace('If the runner is installed, open SwingLens Hybrid from Start.', 'If Windows opens a different browser, use Open local dashboard on the PC running SwingLens.')
-if(hosted.split(installer).length!==3 || !hosted.includes('id="openLocal"'))throw Error('Missing runner recovery controls')
+if(hosted.split(installer).length!==2 || /<details id="menu"[^]*?href=[^]*?<\/details>/.test(hosted.split('</header>')[0]) || !hosted.includes('id="openLocal"'))throw Error('Missing runner recovery controls')
 
 for(const name of ['runner.js','style.css','pairing.js'])await copyFile('runner/web/'+name,'dist-vercel/ui/'+name)
 await appendFile('dist-vercel/ui/style.css',`
@@ -24,8 +21,6 @@ await appendFile('dist-vercel/ui/style.css',`
 #openLocal{font-weight:600;color:#145c9e}
 #repair #getInstaller{color:#50657d}
 #menu div{width:min(245px,90vw)}
-#downloadRunner{display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 4px;background:#eef5ff;color:#1855ad;border-radius:5px;font-weight:600}
-#downloadRunner:hover,#downloadRunner:focus-visible{background:#dceaff}
 `)
 await copyFile('public/favicon.svg','dist-vercel/favicon.svg')
 console.log('SwingLens hosted runner UI built; live data is local-only.')

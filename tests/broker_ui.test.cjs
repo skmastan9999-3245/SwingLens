@@ -148,7 +148,7 @@ vm.runInNewContext(src,ctx)
 {
  const source=fs.readFileSync('scripts/dashboard-refresh.js','utf8')
  let clock=0,refresh,reloads=0,open=false,server='a'.repeat(24)
- const state={Date:{now:()=>clock},full:false,draft:null,drag:null,editing:null,saving:false,savingPolicy:false,
+ const state={Date:{now:()=>clock},full:false,draft:null,drag:null,editing:null,selection:null,saving:false,savingPolicy:false,
    sending:false,book:{},latestReport:{},connected:true,local:{getItem:()=>true},
    session:{getItem(){return this.val},setItem(k,v){this.val=v}},location:{reload(){reloads++}},
    setInterval(fn){refresh=fn},document:{addEventListener(){},querySelector(q){return q.startsWith('meta')?{content:'a'.repeat(24)}:open}},
@@ -163,3 +163,5 @@ vm.runInNewContext(src,ctx)
    console.log('Idle refresh and unsaved edits, login, dialog and reload-loop protection passed')
  })().catch(e=>{console.error(e);process.exitCode=1})
 }
+
+require('./chart_update.test.cjs')

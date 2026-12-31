@@ -116,6 +116,35 @@ class SmartTests(unittest.TestCase):
                     await feed.aclose()
                     self.assertFalse(h.listeners)
         asyncio.run(check())
+    def test_chart_pages_keep_strategy_history_intact(self):
+        from ema20 import Lens
+        from types import SimpleNamespace
+        async def check():
+            day=datetime.now(IST).replace(hour=0,minute=0,second=0,microsecond=0)
+            def bar(n,c=101):
+                return [str((day-timedelta(days=n)).date()),100,110,98,c,45]
+            def wire(n,c=101):
+                return [int((day-timedelta(days=n)).timestamp()),*bar(n,c)[1:]]
+            data=[bar(344),bar(343)]
+            req=AsyncMock(return_value={'s':'ok','candles':[wire(343),wire(344),wire(400),wire(400),wire(480)]})
+            lens=SimpleNamespace(chart_archive={},chart_lock=asyncio.Lock(),api=SimpleNamespace(history=None),request=req)
+            async def get(before,interval='D'):
+                return await Lens.chart_history(lens,'TEST',data,interval,before)
+            first=await get(data[0][0])
+            self.assertEqual([b[:6] for b in first['bars']],[bar(480),bar(400),*data])
+            self.assertEqual(data,[bar(344),bar(343)])
+            self.assertEqual(first,await get(data[0][0]))
+            self.assertEqual(first['bars'][0][0],(await get('','W'))['bars'][0][0])
+            self.assertEqual(req.await_count,1)
+            req.return_value={'s':'ok','candles':[wire(480,105),wire(600)]}
+            bad=await get(bar(480)[0])
+            self.assertTrue(bad['historyNote'])
+            self.assertEqual(bad['bars'],first['bars'])
+            req.return_value={'s':'ok','candles':[wire(480),wire(600)]}
+            self.assertEqual((await get(bar(480)[0]))['bars'][0][:6],bar(600))
+            data[0]=bar(344,103)
+            self.assertEqual(len((await get(''))['bars']),2)
+        asyncio.run(check())
     def test_chart_intervals_and_saved_marks(self):
         import server
         from ema20 import chart_bars

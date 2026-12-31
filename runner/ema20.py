@@ -279,7 +279,7 @@ class Lens:
         self.preview={};self.liveEvents={};self.eventDay=''
         self.api=None;self.minute_cache={};self.chart_lock=asyncio.Lock()
         self.limit=5000 if prime else 100
-        self.directory={};self.directory_date='';self.extra_history={}
+        self.directory={};self.directory_date='';self.extra_history={};self.chart_archive={}
         self.last_ticks={};self.quote_prev={};self.after_hours={};self.after_pass={}
         self.groups={};self.caps={};self.snap={};self.quote_error=''
         self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
@@ -532,6 +532,45 @@ class Lens:
             except Exception:self.quote_error='Snapshot refresh interrupted. Retrying.'
             # Missing or suspended instruments must not exhaust the daily allowance overnight.
             await asyncio.sleep(max(2,(180 if phase and self.quote_error else 10 if phase else 60)-(time.monotonic()-start)))
+    async def chart_history(self,s,source,interval,before=''):
+        """Extend only this chart. Never seed strategy calculations with chart pages."""
+        if not source:return {'bars':[]}
+        async with self.chart_lock:
+            recent=list(source)
+            archive=self.chart_archive.get(s,[])
+            # Keep the overlapping anchor in the cache to detect a price adjustment.
+            if archive:
+                shared={b[0]:b for b in archive if b[0]>=recent[0][0]}
+                overlap=[b for b in recent if b[0] in shared]
+                if not overlap or any(b!=shared[b[0]] for b in overlap):
+                    archive=[];self.chart_archive.pop(s,None)
+            rows=[b for b in archive if b[0]<recent[0][0]]+recent
+            floor=datetime.now(IST).date()-timedelta(days=5*366)
+            start=datetime.fromisoformat(rows[0][0]).date()
+            note=''
+            more=start>floor
+            # Another tab or a retried request may have already prepended this page.
+            if more and before==rows[0][0]:
+                try:
+                    low=max(floor,start-timedelta(days=345))
+                    high=min(start+timedelta(days=7),datetime.now(IST).date())
+                    res=await self.request(self.api.history,{'symbol':'NSE:'+s+'-EQ','resolution':'D',
+                        'date_format':'1','range_from':str(low),'range_to':str(high),'cont_flag':'1'})
+                    if res.get('s')!='ok':raise ValueError()
+                    fresh=[b for b in candles(res.get('candles',[])) if str(low)<=b[0]<=str(high)]
+                    known={b[0]:b for b in rows}
+                    if not any(b==rows[0] for b in fresh) or any(b!=known[b[0]] for b in fresh if b[0] in known):
+                        raise ValueError()
+                    earlier=[b for b in fresh if b[0]<before]
+                    more=bool(earlier) and low>floor
+                    if earlier:
+                        rows=earlier+rows
+                        if s not in self.chart_archive and len(self.chart_archive)>=40:
+                            self.chart_archive.pop(next(iter(self.chart_archive)))
+                        self.chart_archive[s]=earlier+[b for b in archive if b[0]<recent[0][0]]+recent[:5]
+                except Pause as e:note=str(e)
+                except Exception:note='Earlier FYERS candles unavailable or inconsistent. Drag to retry.'
+            return {'bars':chart_bars(rows,interval),'more':more,'historyNote':note}
     async def history(self,api,s,now,old=None):
         date=now.date()
         start=date-timedelta(days=345)

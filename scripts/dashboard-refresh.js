@@ -9,7 +9,7 @@
  function idle(){
   return !document.hidden && Date.now()-lastAction>15000 &&
     !document.querySelector('dialog[open],details[open],input:focus,select:focus,textarea:focus') &&
-    !full && !draft && !drag && !editing && !saving && !savingPolicy && !sending &&
+    !full && !draft && !drag && !editing && !selection && !saving && !savingPolicy && !sending &&
     !book?.writing && !book?.failed && !latestReport?.maintenanceBusy &&
     (!connected||!!local?.getItem('swinglens-browser-pair-v1'))
  }
