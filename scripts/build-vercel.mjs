@@ -1,7 +1,19 @@
-import {mkdir,copyFile,writeFile,readFile,rm} from 'node:fs/promises'
+import {appendFile,mkdir,copyFile,writeFile,readFile,rm} from 'node:fs/promises'
 await rm('dist-vercel',{recursive:true,force:true})
 await mkdir('dist-vercel/ui',{recursive:true})
-await copyFile('runner/web/index.html','dist-vercel/index.html')
+// Only the hosted dashboard shows the Runner menu. Pin a published installer
+// so a pending Windows build never leaves the download pointing to a missing file.
+const installer='https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.15/SwingLensHybridSetup.exe'
+const page=await readFile('runner/web/index.html','utf8')
+const firstItem='<button id="review"'
+const download=`<a id="downloadRunner" href="${installer}" download="SwingLensHybridSetup.exe" rel="noreferrer" title="Windows x64 · v3.0.15"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download Windows runner</a>`
+if(page.split(firstItem).length!==2)throw Error('Expected one Runner menu insertion point')
+await writeFile('dist-vercel/index.html',page.replace(firstItem,download+firstItem))
 for(const name of ['runner.js','style.css','pairing.js'])await copyFile('runner/web/'+name,'dist-vercel/ui/'+name)
+await appendFile('dist-vercel/ui/style.css',`
+#menu div{width:min(245px,90vw)}
+#downloadRunner{display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 4px;background:#eef5ff;color:#1855ad;border-radius:5px;font-weight:600}
+#downloadRunner:hover,#downloadRunner:focus-visible{background:#dceaff}
+`)
 await copyFile('public/favicon.svg','dist-vercel/favicon.svg')
 console.log('SwingLens hosted runner UI built; live data is local-only.')

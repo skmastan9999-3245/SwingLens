@@ -24,8 +24,10 @@ vm.runInNewContext(src,ctx)
  ids.result.value='https://trade.fyers.in/api-login/redirect-uri/index.html?auth_code=fixture&state=fixture';await ids.complete.onclick()
  assert(reqs.some(r=>r.path.endsWith('/complete')));assert(ids.complete.disabled);assert.equal(ids.result.value,'');assert.match(ids.authFeedback.textContent,/quote verified/)
  for(const file of ['index.html','runner.js','broker.html','notifications.html']){
-  assert.doesNotMatch(fs.readFileSync('runner/web/'+file,'utf8'),/target=["']_blank|window[.]open[(]|swinglens-hybrid:|Download Windows runner|Update the Windows runner/)
+  assert.doesNotMatch(fs.readFileSync('runner/web/'+file,'utf8'),/target=["']_blank|window[.]open[(]|swinglens-hybrid:|Update the Windows runner/)
  }
+ const empty=fs.readFileSync('runner/web/index.html','utf8').split('<section id="empty"')[1].split('</section>')[0]
+ assert.doesNotMatch(empty,/Download Windows runner|Start &amp; pair/)
  assert.match(html,/id="login"[^>]*target="_top"/)
  const pending={...ctx,fetch:async()=>({ok:true,json:async()=>({pendingLogin:true})})}
  vm.runInNewContext(src,pending)
