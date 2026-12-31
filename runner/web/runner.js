@@ -371,7 +371,7 @@ function renderCoverage(changes){
   }))
  }
  $('noStocks').hidden=!!list.length
- if(!list.length)text('noStocks',term?(directory.size?'No active NSE EQ match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):geetha?(scanReady?'No qualifying setups in this view':'Checking daily candles…'):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
+ if(!list.length)text('noStocks',term?(directory.size?'No active NSE EQ match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
  list.forEach((r,i)=>{
   const row=root.children[i],pin=row.firstChild,pick=row.lastChild
   if(changes instanceof Map&&!changes.has(r.s)&&row.dataset.s===r.s)return
@@ -407,7 +407,8 @@ try{const t=local?.getItem('desk-tab');if(['market','saved','preview','matches']
 function renderTabs(){
  if(geetha){
   for(const [id,stage] of Object.entries(stages)){
-   text(id,stage+' '+universe.filter(q=>q.setup?.stage===stage).length)
+   const count=universe.filter(q=>q.setup?.stage===stage).length
+   text(id,stage+' '+(count||scanReady?count:'—'))
    $(id).setAttribute('aria-pressed',String(tab===id))
   }
   return
@@ -618,7 +619,7 @@ function liveAlerts(l){
  const active=l.coverage.filter(q=>q.preview).length
  const open=l.rows.filter(q=>q.entry).length
  $('liveNotice').hidden=false
- const summary=geetha?'Breakout  ›  '+(l.rows.length-open)+' pending · '+open+' open · '+l.exits.length+' exits':'Alerts  ›   '+active+' previews · '+(l.rows.length-open)+' pending · '+open+' open'
+ const summary=geetha&&!scanReady&&!l.rows.length&&!l.exits.length?'Breakout · Scan incomplete':geetha?'Breakout  ›  '+(l.rows.length-open)+' pending · '+open+' open · '+l.exits.length+' exits':'Alerts  ›   '+active+' previews · '+(l.rows.length-open)+' pending · '+open+' open'
  if($('liveNotice').textContent!==summary)text('liveNotice',summary)
  if(!$('liveLog').open)return
  const data=alertRows(l,$('logFilter').value)
@@ -710,7 +711,7 @@ function summary(d){
 }
 function health(d){
  const l=d.lens
- const lines=[d.status,l.status+' · '+l.done+'/'+l.total+' histories',l.subscribed+' requested · '+l.coverage.filter(r=>r.live).length+' fresh trades']
+ const lines=[d.status,l.status+' · '+l.done+'/'+l.total+' stock histories',l.subscribed+' requested · '+l.coverage.filter(r=>r.live).length+' fresh trades']
  for(const cap of ['Small','Mid']){
   const group=l.coverage.filter(r=>r.cap===cap),last=l.sessions[cap]
   const missing=group.filter(r=>!r.history||(last&&r.history<last))
@@ -797,12 +798,22 @@ async function loadGeetha(){
   if(geetha&&rawDesk&&connected)display(rawDesk)
  }
 }
+function geethaComplete(g){
+ return !!g?.asof&&!g.busy&&!g.missing&&g.done===g.total&&g.total>0&&
+  (g.complete===true||(g.complete===undefined&&g.status==='Scan complete'))
+}
+function geethaMessage(g){
+ if(!g||g.busy)return 'Checking daily history…'
+ if(g.missing)return 'Partial results · '+g.missing+' histories incomplete'
+ return g.status||'Waiting for Nifty 50 history'
+}
 function geethaLens(l){
  if(scanG?.asof&&l.asof!==scanG.asof){scanG=null;nextG=Math.min(nextG,Date.now()+3000)}
  void loadGeetha()
  const g=scanG||{},plans=g.rows||[],watching=g.watching||[]
  const setups=new Map([...plans,...watching].map(p=>[p.s,p]))
- const summary=[g.status||'Starting scan',g.total?g.done+'/'+g.total:'',g.asof,g.missing?g.missing+' incomplete':''].filter(Boolean).join(' · ')
+ const summary=[g.status||'Starting scan',g.total?g.done+'/'+g.total+' checked':'',g.asof,g.missing?g.missing+' incomplete':'',g.retryIn?'Retry in ~'+Math.ceil(g.retryIn/60)+' min':''].filter(Boolean).join(' · ')
+ $('scanG').dataset.state=geethaComplete(g)?'ok':g.busy?'busy':'waiting'
  text('scanG',summary)
  const coverage=l.coverage.map(q=>{
   const setup=setups.get(q.s)
@@ -815,7 +826,7 @@ function geethaLens(l){
    manual=true;selectG=false
   }
  }
- return {...l,coverage,rows:plans,exits:g.exits||[],liveEvents:[],audit:{},status:summary,ready:!!g.asof&&!g.busy}
+ return {...l,coverage,rows:plans,exits:g.exits||[],liveEvents:[],audit:{},status:summary,ready:geethaComplete(g)}
 }
 function feedLabel(d){
  const raw=d.status||''
@@ -866,7 +877,7 @@ function display(d){
  const error=d.error||l.error||l.watchError
  rows=l.rows;scanReady=l.ready;track(l,d.now)
  status(error?'Check FYERS':l.limit>100?'FYERS · Prime mode':'FYERS · Standard',!error)
- text('state',error||l.status+' · '+l.done+' / '+(l.total||400)+' histories')
+ text('state',error||(geetha?l.done+'/'+l.total+' stock histories · '+(scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||400)+' histories'))
  text('feed',[feedLabel(d),l.quoteError,l.logError].filter(Boolean).join(' · '))
  text('updated',(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
  $('workspace').hidden=false;$('empty').hidden=true
@@ -1012,7 +1023,7 @@ function paint(){
  $('star').className=watch.includes(r.s)?'gold':''
  if($('help').open&&lastQuality!==latestReport){lastQuality=latestReport;showQuality()}
  const setup=selectedExit?.geetha&&selectedExit.s===r.s?selectedExit:r.setup
- text('why',geetha?(setup?['Rally +'+setup.rally.toFixed(1)+'%', 'Pullback '+setup.pullback.toFixed(1)+'%', 'Final volume '+setup.dry.toFixed(2)+'×','RS +'+setup.rs.toFixed(1)+' pp','DMA '+setup.dma.map(fmt).join(' / '),'52w high '+fmt(setup.high52),setup.volume?'Breakout '+setup.volume.toFixed(2)+'× volume':'Waiting for breakout'].join(' · '):'No qualifying breakout or base for this symbol.'):external?'Outside the two strategy indices. Chart and watchlist only.':plan?`${r.s} · ${r.industry} · Close ₹${fmt(r.close)} below EMA20 ₹${fmt(r.ema)} · Prior rally +${fmt(r.rally)}% · Five-day range ${fmt(r.spread)}% · Peers +${fmt(r.peer)}% · ${fmt(r.breadth)}% advanced`:r.s+' · '+(scanReady?'No active plan':'Checking daily history'))
+ text('why',geetha?(setup?['Rally +'+setup.rally.toFixed(1)+'%', 'Pullback '+setup.pullback.toFixed(1)+'%', 'Final volume '+setup.dry.toFixed(2)+'×','RS +'+setup.rs.toFixed(1)+' pp','DMA '+setup.dma.map(fmt).join(' / '),'52w high '+fmt(setup.high52),setup.volume?'Breakout '+setup.volume.toFixed(2)+'× volume':'Waiting for breakout'].join(' · '):scanReady?'No qualifying breakout or base for this symbol.':geethaMessage(scanG)):external?'Outside the two strategy indices. Chart and watchlist only.':plan?`${r.s} · ${r.industry} · Close ₹${fmt(r.close)} below EMA20 ₹${fmt(r.ema)} · Prior rally +${fmt(r.rally)}% · Five-day range ${fmt(r.spread)}% · Peers +${fmt(r.peer)}% · ${fmt(r.breadth)}% advanced`:r.s+' · '+(scanReady?'No active plan':'Checking daily history'))
  const past=selectedExit?.s===r.s?selectedExit:null
  if(reviewG)text('info','Review · '+setup.review+' · '+setup.stage+' · Select Latest to return')
  const v=tradeLevels(r,reviewG?setup:plan,past)
@@ -1021,7 +1032,7 @@ function paint(){
    past?past.reason+' ₹'+fmt(past.price):setup.entry?'Open · '+setup.opened:setup.signal?'Confirmed · Next open':'Watching',
    (setup.entry?'Entry ':'Pivot ')+fmt(v.ref), 'SL '+fmt(v.stop),
    (setup.entry?'2R ':'Est. 2R ')+fmt(v.target),setup.third?'3R '+fmt(setup.third):'',setup.partial?'½ booked '+setup.partial:''
-  ].filter(Boolean).join('   ·   '):setup?setup.stage+' · Rally +'+setup.rally.toFixed(1)+'% · Pullback '+setup.pullback.toFixed(1)+'% · No entry':'No VWAP - Geetha setup')
+  ].filter(Boolean).join('   ·   '):setup?setup.stage+' · Rally +'+setup.rally.toFixed(1)+'% · Pullback '+setup.pullback.toFixed(1)+'% · No entry':scanReady?'No VWAP - Geetha setup':geethaMessage(scanG))
  }else if(past?.pattern)text('levels','Pattern only · '+past.signal+' · No verified entry')
  else if(v){
   const state=past?'Replay · '+past.opened+' → '+past.day+' · '+past.reason+' ₹'+fmt(past.price):v.estimate?

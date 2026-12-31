@@ -145,42 +145,134 @@ def scan(s,cap,b,market):
         p['resistance']=[anchor[0],anchor[2]] if anchor else p['peak']
     return active,watch,events
 
+class BenchmarkError(Exception):
+    """Safe diagnostic for the UI. Never include a raw API response."""
+
+def benchmark_rows(result,begin,end):
+    if result.get('s')!='ok':
+        code=str(result.get('code',''))
+        detail='no data' if result.get('s')=='no_data' else ('code '+code if code.lstrip('-').isdigit() else 'request rejected')
+        raise BenchmarkError('Nifty 50 · FYERS '+detail)
+    rows={}
+    for row in result.get('candles') or []:
+        try:
+            stamp=float(row[0])
+            if stamp>1e12:stamp/=1000
+            day=datetime.fromtimestamp(stamp,IST).date()
+            close=float(row[4])
+        except (TypeError,IndexError,KeyError,ValueError,OverflowError,OSError):
+            continue
+        if begin<=day<=end and math.isfinite(close) and close>0:
+            rows[str(day)]=close
+    return rows
+
+def validate_market(rows,through,required):
+    market=dict(sorted(rows.items()))
+    if through not in market:
+        latest=max(market,default=None)
+        raise BenchmarkError('Nifty 50 · '+('last close '+latest if latest else 'no usable closes'))
+    if len(market)<125:
+        raise BenchmarkError(f'Nifty 50 · only {len(market)}/125 closes')
+    if required and list(market)[-64:]!=list(required):
+        raise BenchmarkError('Nifty 50 · session dates do not match stock history')
+    return market
+
+async def benchmark(lens,end,state):
+    from collections import Counter
+    import json
+    from ema20 import Pause
+    from nse_daily import atomic
+    through=str(end)
+    begin=end-timedelta(days=360)
+    # A single suspended share must not define the exchange calendar.
+    calendars=Counter()
+    for s in lens.caps:
+        days=tuple(b[0] for b in lens.hist.get(s,[]) if b[0]<=through)[-64:]
+        if len(days)==64 and days[-1]==through:calendars[days]+=1
+    required=None
+    if calendars:
+        common,count=calendars.most_common(1)[0]
+        if count>len(lens.caps)/2:required=common
+    path=lens.cache.with_name('geetha-nifty50.json')
+    try:
+        saved=json.loads(path.read_text())
+        if isinstance(saved,dict) and saved.get('asof')==through:
+            rows={d:float(c) for d,c in saved['closes'].items()
+                  if begin<=date.fromisoformat(d)<=end and math.isfinite(float(c)) and float(c)>0}
+            cached=validate_market(rows,through,required)
+            state['benchmark']='Nifty 50 · cached'
+            return cached
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,BenchmarkError):pass
+
+    async def page(low,high,epoch=False):
+        params=dict(symbol='NSE:NIFTY50-INDEX',resolution='D',date_format='1',
+                    range_from=str(low),range_to=str(high),cont_flag='1')
+        if epoch:
+            def midnight(d):return int(datetime.combine(d,datetime.min.time(),IST).timestamp())
+            params.update(date_format='0',range_from=str(midnight(low)),range_to=str(midnight(high)+86399))
+        try:result=await lens.request(lens.api.history,params)
+        except Pause:raise
+        except Exception as exc:raise BenchmarkError('Nifty 50 · FYERS request failed') from exc
+        return benchmark_rows(result,low,high)
+
+    try:market=validate_market(await page(begin,end),through,required)
+    except BenchmarkError:
+        state['status']='Retrying Nifty 50 in shorter windows'
+        split=end-timedelta(days=180)
+        recent=await page(split,end,True)
+        if through not in recent:validate_market(recent,through,required)
+        older=await page(begin,split-timedelta(days=1),True)
+        market=validate_market({**older,**recent},through,required)
+    state['benchmark']='Nifty 50 · FYERS'
+    try:atomic(path,dict(asof=through,closes=market))
+    except OSError:pass
+    return market
+
 async def run(lens,state):
+    from ema20 import Pause
     through=state['asof']
     try:
         end=date.fromisoformat(through)
-        result=await lens.request(lens.api.history,dict(symbol='NSE:NIFTY50-INDEX',resolution='D',
-            date_format='1',range_from=str(end-timedelta(days=360)),range_to=through,cont_flag='0'))
-        if result.get('s')!='ok':raise ValueError()
-        market=dict(sorted((str(datetime.fromtimestamp(r[0],IST).date()),r[4])
-                     for r in result['candles'] if math.isfinite(r[4]) and r[4]>0))
-        if through not in market or len(market)<125:raise ValueError()
+        market=await benchmark(lens,end,state)
         lens.geetha_market=market
         state['status']='Scanning contractions'
+        sessions=list(market)[-64:]
         for s,cap in list(lens.caps.items()):
             if lens.last!=through:return
-            state['done']+=1
-            b=[r for r in lens.hist.get(s,[]) if r[0]<=through]
-            if len(b)<160 or b[-1][0]!=through:
-                state['missing']+=1;continue
-            # Avoid an additional history request for every member of both indices.
-            if not forming(b) and not any(base(b[:i]) for i in range(len(b),len(b)-WINDOW-1,-1)
-                       if i==len(b) or b[i][5]>=1.4*mean(x[5] for x in b[i-50:i])):continue
-            page=await lens.chart_history(s,b,'D',b[0][0])
-            extended=[r[:6] for r in page['bars']]
-            if page['historyNote'] or extended[0][0]>str(end-timedelta(days=364)):
-                state['missing']+=1;continue
-            plan,watch,events=scan(s,cap,extended,market)
-            if plan:state['rows'].append(plan)
-            if watch:state['watching'].append(watch)
-            state['exits'].extend(events)
+            try:
+                b=[r for r in lens.hist.get(s,[]) if r[0]<=through]
+                if len(b)<160 or [x[0] for x in b[-64:]]!=sessions:
+                    state['missing']+=1;continue
+                if not forming(b) and not any(base(b[:i]) for i in range(len(b),len(b)-WINDOW-1,-1)
+                           if i==len(b) or b[i][5]>=1.4*mean(x[5] for x in b[i-50:i])):continue
+                extended=b
+                since=str(end-timedelta(days=364))
+                if b[0][0]>since or len(b)<220+WINDOW:
+                    page=await lens.chart_history(s,b,'D',b[0][0])
+                    if page['historyNote']:
+                        state['missing']+=1;continue
+                    extended=[r[:6] for r in page['bars']]
+                if len(extended)<220 or extended[0][0]>since:
+                    state['missing']+=1;continue
+                plan,watch,events=scan(s,cap,extended,market)
+                if plan:state['rows'].append(plan)
+                if watch:state['watching'].append(watch)
+                state['exits'].extend(events)
+            except Pause:raise
+            except (ValueError,TypeError,ArithmeticError,IndexError,KeyError,OSError):
+                state['missing']+=1
+            finally:state['done']+=1
             await asyncio.sleep(0)
         state['watching'].sort(key=lambda p:(p['preferred'],p['rs']),reverse=True)
         state['exits'].sort(key=lambda p:p['day'],reverse=True)
-        state['status']='Scan complete'
+        state['complete']=True
+        state['status']='Scan complete' if not state['missing'] else 'Partial scan'
         if state['missing']:state['retry']=time.monotonic()+900
-    except Exception:
-        state['status']='Nifty or FYERS history unavailable · retrying'
+    except (BenchmarkError,Pause) as exc:
+        state['status']=str(exc)+' · retry pending'
+        state['retry']=time.monotonic()+max(120,getattr(lens,'paused',0)-time.time())
+    except Exception as exc:
+        state['status']='Scan interrupted · '+type(exc).__name__+' · retry pending'
         state['retry']=time.monotonic()+120
     finally:state['busy']=False
 
@@ -191,8 +283,9 @@ def snapshot(lens):
         old=getattr(lens,'geetha_task',None)
         if old:old.cancel()
         state=lens.geetha=dict(status='Checking Nifty 50',asof=lens.last,done=0,total=len(lens.caps),
-            missing=0,busy=True,rows=[],watching=[],exits=[])
+            missing=0,complete=False,busy=True,rows=[],watching=[],exits=[])
         lens.geetha_task=asyncio.create_task(run(lens,state))
+    if "retry" in state:state["retryIn"]=max(0,math.ceil(state["retry"]-time.monotonic()))
     return state
 
 def replay(symbol,cap,bars,market):

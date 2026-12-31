@@ -201,3 +201,5 @@ body.chartMax #workspace .heading,body.chartMax #workspace .plan{padding:6px 14p
 #stageTabs.geetha{display:grid;grid-template-columns:1fr 1fr}
 #stageTabs.geetha button{padding:7px 3px}
 @media(max-width:740px){aside:has(#stageTabs.geetha){min-height:380px}}
+#scanG[data-state="waiting"]{background:#fff4dc;color:#804600}
+#scanG[data-state="busy"]{background:#eef5ff;color:#244c83}

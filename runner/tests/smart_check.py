@@ -116,6 +116,49 @@ class SmartTests(unittest.TestCase):
                     await feed.aclose()
                     self.assertFalse(h.listeners)
         asyncio.run(check())
+    def test_geetha_benchmark_recovery(self):
+        import geetha
+        from types import SimpleNamespace
+        from ema20 import Pause
+        end=datetime(2026,12,31,tzinfo=IST)
+        dates=[end-timedelta(days=i) for i in range(359,-1,-1)]
+        rows=[[int(d.timestamp()),1,1,1,'120.5',0] for d in dates]
+        bars=[[str(d.date()),10,10,10,10,100] for d in dates]
+        def result(c):return dict(s='ok',candles=c)
+        with tempfile.TemporaryDirectory() as folder:
+            lens=SimpleNamespace(cache=Path(folder)/'stocks.json',api=SimpleNamespace(history=None),
+                last=str(end.date()),ready=True,caps={'ABC':'Mid'},hist={'ABC':bars})
+            def run():
+                state=dict(asof=lens.last,done=0,busy=True,missing=0,complete=False,rows=[],exits=[],watching=[])
+                asyncio.run(geetha.run(lens,state))
+                return state
+            lens.request=AsyncMock(side_effect=[result(rows[:-1]),result(rows[-181:]),result(rows[:-181])])
+            first=run()
+            self.assertTrue(first['complete'],first)
+            self.assertEqual(lens.request.await_count,3)
+            self.assertEqual(lens.geetha_market[lens.last],120.5)
+            lens.request=AsyncMock(side_effect=Pause('Daily data budget reached.'))
+            self.assertIn('cached',run()['benchmark'])
+            lens.request.assert_not_awaited()
+            lens.last='2027-01-01'
+            denied=run()
+            self.assertIn('budget',denied['status'])
+            self.assertEqual(lens.request.await_count,1)
+            self.assertFalse(denied['complete'])
+            lens.request=AsyncMock(return_value=result(rows))
+            unavailable=run()
+            self.assertIn('last close 2026-12-31',unavailable['status'])
+            self.assertEqual(unavailable['done'],0)
+            self.assertIn('retry',unavailable)
+            lens.last=str(end.date())
+            lens.caps={'BAD':'Small','ABC':'Mid'}
+            lens.hist['BAD']=[r[:5]+[0] for r in bars]
+            lens.hist['BAD'][-1][2]=None
+            lens.hist['BAD'][-1][3]=0
+            partial=run()
+            self.assertEqual(partial['done'],2)
+            self.assertEqual(partial['missing'],1)
+
     def test_geetha_lifecycle(self):
         from geetha import scan,manage,trend,base,breakout,forming
         bars=[];market={}

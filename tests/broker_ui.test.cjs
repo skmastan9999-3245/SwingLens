@@ -165,3 +165,13 @@ vm.runInNewContext(src,ctx)
 }
 
 require('./chart_update.test.cjs')
+{
+ const desk=fs.readFileSync('runner/web/runner.js','utf8'),g={}
+ vm.runInNewContext(desk.slice(desk.indexOf('function geethaComplete('),desk.indexOf('function geethaLens(')),g)
+ const done={asof:'2026-12-31',total:396,done:396,status:'Scan complete'}
+ assert(g.geethaComplete(done))
+ assert(!g.geethaComplete({...done,done:0,status:'Nifty or FYERS history unavailable · retrying'}))
+ assert(!g.geethaComplete({...done,missing:1,complete:true}))
+ assert(!g.geethaComplete({...done,complete:false}))
+ assert.match(g.geethaMessage({status:'Nifty 50 pending'}),/Nifty 50/)
+}
