@@ -119,25 +119,37 @@ class Updater:
         tmp=Path(tempfile.mkdtemp(prefix="run-",dir=self.state))
         try:extract(a/PAYLOAD,tmp);return tmp
         except BaseException:shutil.rmtree(tmp,ignore_errors=True);raise
-    def candidates(self):
+    def available(self):
+        j=self.read()
+        floor=max(j["floor"],j["current"],key=version)
+        tags=valid_json(fetch(API+"?per_page=50",1024*1024))
+        tag=choose_release(tags,floor)
+        return tag[len(TAG):] if tag else None
+    def download(self,candidate):
+        version(candidate)
+        raw,sig,url=release_assets(TAG+candidate)
+        m=verified_manifest(raw,sig,self.verify)
+        if m["version"]!=candidate:raise ValueError("Release tag mismatch")
+        with tempfile.TemporaryDirectory(dir=self.state) as tmp:
+            p=Path(tmp)/PAYLOAD
+            p.write_bytes(fetch(url,m["size"]))
+            return self.stage(raw,sig,p)
+    def trial(self,current,candidate):
+        j=self.read()
+        if j["current"]!=current or version(candidate)<=version(j["floor"]):
+            raise ValueError("Candidate is no longer current")
+        self.installed_check(candidate)
+        atomic_json(self.journal,{"current":current,"floor":candidate})
+    def startup(self):
+        # Running a new installer authorizes its bundled version only.
         baseline=self.bootstrap_version()
-        j=self.read();current=j["current"] or baseline
+        j=self.read()
+        current=j["current"] or baseline
         self.installed_check(current)
-        floor=max(j["floor"],baseline,current,key=version)
-        candidate=None
-        try:
-            tags=valid_json(fetch(API+"?per_page=50",1024*1024))
-            tag=choose_release(tags,floor)
-            if tag:
-                raw,sig,url=release_assets(tag);m=verified_manifest(raw,sig,self.verify)
-                if m["version"]!=tag[len(TAG):]:raise ValueError("Release tag mismatch")
-                with tempfile.TemporaryDirectory(dir=self.state) as tmp:
-                    p=Path(tmp)/PAYLOAD;p.write_bytes(fetch(url,m["size"]));candidate=self.stage(raw,sig,p)
-                # Record floor before launch; failed trial cannot be retried at same version.
-                floor=candidate;atomic_json(self.journal,{"current":current,"floor":floor})
-        except Exception:
-            # Network, bad signature or unavailable feed cannot prevent a verified installed release.
-            candidate=None
+        floor=max(j["floor"],current,key=version)
+        candidate=baseline if version(baseline)>version(floor) else None
+        floor=candidate or floor
+        atomic_json(self.journal,{"current":current,"floor":floor})
         return current,candidate,floor
     def installed_check(self,v):
         a=self.slots/v/"archive"

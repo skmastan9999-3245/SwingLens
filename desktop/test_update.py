@@ -44,19 +44,50 @@ class TestUpdate(unittest.TestCase):
  def test_offline_fallback_and_floor(self):
   up=Updater(self.root/'state',self.boot,verify=self.verify_fixture)
   with patch('update.fetch',side_effect=OSError):
-   current,candidate,floor=up.candidates()
+   current,candidate,floor=up.startup()
   self.assertEqual((current,candidate,floor),('3.0.0',None,'3.0.0'))
   # Stage a signed replacement, retain prior current until health checks confirm.
   newer=self.root/'new';newer.mkdir();raw,sig,p=self.make(newer,'3.0.1')
   resp=json.dumps([{'tag_name':'hybrid-v3.0.1','draft':False,'prerelease':False}]).encode()
   def fake(url,limit):return resp if 'api.github' in url else p.read_bytes()
   with patch('update.fetch',side_effect=fake),patch('update.release_assets',return_value=(raw,sig,'https://github.com/fixture.zip')):
-   current,candidate,floor=up.candidates()
-  self.assertEqual((current,candidate,floor),('3.0.0','3.0.1','3.0.1'))
+   self.assertEqual(up.available(),'3.0.1')
+   self.assertEqual(up.read()['floor'],'3.0.0')
+   self.assertFalse((up.slots/'3.0.1').exists())
+   self.assertEqual(up.download('3.0.1'),'3.0.1')
+   up.trial('3.0.0','3.0.1')
   self.assertEqual(up.read()['current'],'3.0.0')
   # Failure/interrupt keeps floor at 3.0.1 and previous confirmed worker.
-  with patch('update.fetch',return_value=resp):self.assertEqual(up.candidates(),('3.0.0',None,'3.0.1'))
+  with patch('update.fetch',return_value=resp):self.assertEqual(up.startup(),('3.0.0',None,'3.0.1'))
   up.confirm('3.0.1','3.0.1');self.assertEqual(up.read()['current'],'3.0.1')
+ def test_install_upgrade(self):
+  up=Updater(self.root/'state',self.boot,verify=self.verify_fixture)
+  up.startup()
+  self.make(self.boot,'3.0.14')
+  self.assertEqual(up.startup(),('3.0.0','3.0.14','3.0.14'))
+  up.confirm('3.0.14','3.0.14')
+  self.assertEqual(up.startup(),('3.0.14',None,'3.0.14'))
+ def test_approved_switch(self):
+  from maintenance import approved_update
+  from unittest.mock import Mock
+  u=Mock();u.download.return_value='3.0.14'
+  steps=[]
+  def go(v):steps.append('start'+v)
+  def cycle(launch, busy=False):
+   return approved_update(u,'3.0.13','3.0.14',lambda:dict(version='3.0.13',maintenanceBusy=busy),
+    lambda v:steps.append('prepare'),lambda:steps.append('stop'),launch,lambda text:None)
+  self.assertEqual(cycle(go,True),'busy')
+  self.assertEqual(steps,['prepare']);u.trial.assert_not_called()
+  steps.clear()
+  self.assertEqual(cycle(go),'updated')
+  self.assertEqual(steps,['prepare','stop','start3.0.14'])
+  def crash(v):
+   go(v)
+   if v=='3.0.14':raise RuntimeError()
+  steps.clear()
+  self.assertEqual(cycle(crash),'restored')
+  self.assertEqual(steps,['prepare','stop','start3.0.14','stop','start3.0.13'])
+  u.confirm.assert_called_with('3.0.13','3.0.14')
  def test_attestor_command_policy(self):
   from types import SimpleNamespace
   p=self.root/'dummy';p.write_text('fixture')

@@ -1,0 +1,149 @@
+"""Public NSE cash-market final bhavcopies. Never use intraday prices as history."""
+import asyncio, csv, io, json, math, os, tempfile, time, zipfile
+from collections import Counter
+from datetime import date, datetime, timedelta
+import requests
+from market_common import IST, SYMBOL
+
+BASE='https://nsearchives.nseindia.com/content/cm/'
+LIMIT=8_000_000
+
+def parse(raw, day):
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        files=[f for f in z.infolist() if f.filename.lower().endswith('.csv')]
+        if len(files)!=1 or files[0].file_size>LIMIT:
+            raise ValueError('Unexpected archive')
+        body=z.read(files[0]).decode('utf-8-sig')
+    out={}
+    for row in csv.DictReader(io.StringIO(body)):
+        if row['SctySrs'].strip()!='EQ':continue
+        name=row['TckrSymb'].strip()
+        if not SYMBOL.fullmatch(name):continue
+        stamp=row['TradDt'].strip()
+        if stamp!=day:
+            try:stamp=datetime.strptime(stamp,'%d-%b-%Y').date().isoformat()
+            except ValueError:raise ValueError('Unexpected report date') from None
+            if stamp!=day:raise ValueError('Wrong trading date')
+        try:
+            o,h,l,c,v,prev=[float(row[k]) for k in ('OpnPric','HghPric','LwPric','ClsPric','TtlTradgVol','PrvsClsgPric')]
+        except (TypeError,ValueError):continue
+        if not (0<l<=min(o,c)<=max(o,c)<=h<math.inf and 0<v<math.inf and 0<prev<math.inf):continue
+        if name in out:raise ValueError('Duplicate EQ symbol')
+        out[name]=[day,o,h,l,c,v,prev]
+    if not out:raise ValueError('No EQ data')
+    return out
+
+def download(day):
+    url=BASE+'BhavCopy_NSE_CM_0_0_0_'+day.replace('-','')+'_F_0000.csv.zip'
+    with requests.get(url,stream=True,allow_redirects=False,timeout=(4,12)) as res:
+        if res.status_code==404:return {}
+        if res.status_code!=200:raise ValueError('Archive unavailable')
+        buf=bytearray()
+        for part in res.iter_content(65536):
+            buf.extend(part)
+            if len(buf)>LIMIT:raise ValueError('Archive too large')
+    rows=parse(buf,day)
+    if len(rows)<500:raise ValueError('Incomplete NSE report')
+    return rows
+
+def atomic(path, value):
+    fd,name=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
+    try:
+        with os.fdopen(fd,'w') as f:json.dump(value,f,separators=(',',':'))
+        os.replace(name,path)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+
+def cutoff(now):
+    return str(now.date() if now.hour*60+now.minute>=950 else now.date()-timedelta(days=1))
+
+def merge(prior, reports, names, today):
+    # Only append across a matching previous close. A gap, adjustment or new
+    # listing needs a separate broker history fetch, never a mixed price series.
+    first=str(today-timedelta(days=345))
+    result={}
+    for s in names:
+        bars=[x for x in prior.get(s,[]) if first<=x[0]<=str(today)]
+        for day,report in sorted(reports.items()):
+            if bars and day<bars[-1][0]:continue
+            row=report.get(s)
+            if not row:break
+            if bars and day==bars[-1][0]:
+                if abs(bars[-1][4]-row[4])>.011:break
+                bars[-1]=row[:6]
+            else:
+                if bars and abs(bars[-1][4]-row[6])>.011:break
+                bars.append(row[:6])
+        else:
+            if bars and len(bars)>=100 and reports and bars[-1][0]==max(reports):
+                result[s]=bars
+    return result
+
+class Exchange:
+    def __init__(self, data):
+        self.dir=data/'nse-eod'
+        self.lock=asyncio.Lock()
+        self.missing={}
+        self.retry=0
+
+    async def read(self, day):
+        self.dir.mkdir(exist_ok=True)
+        path=self.dir/(day+'.json')
+        if path.exists():
+            try:
+                rows=await asyncio.to_thread(lambda:json.loads(path.read_text()))
+                if len(rows)>=500 and all(x[0]==day for x in rows.values()):return rows
+            except (OSError,ValueError,TypeError,IndexError,AttributeError):pass
+        if self.missing.get(day,0)>time.time():return {}
+        if self.retry>time.time():raise ValueError('NSE retry pending')
+        try:
+            rows=await asyncio.to_thread(download,day)
+            if rows:await asyncio.to_thread(atomic,path,rows)
+            else:self.missing[day]=time.time()+900
+            await asyncio.sleep(1)
+            return rows
+        except Exception:
+            self.retry=time.time()+900
+            raise
+
+    async def refresh(self, prior, names, now, progress=None):
+        last=date.fromisoformat(cutoff(now))
+        counts=Counter(b[-1][0] for b in prior.values() if b and b[-1][0]<=str(last))
+        common=max((d for d,n in counts.items() if n>.8*len(names)),default=None)
+        # Reuse all existing sessions. A cold start reads the rolling window
+        # newest first, including special weekend sessions when published.
+        first=now.date()-timedelta(days=345)
+        start=max(first,date.fromisoformat(common)) if common else first
+        reports={}
+        async with self.lock:
+            for path in self.dir.glob('????-??-??.json'):
+                if path.stem<str(first):path.unlink(missing_ok=True)
+            total=(last-start).days+1
+            for n in range(total):
+                if progress:progress(n+1,total)
+                day=str(last-timedelta(days=n))
+                rows=await self.read(day)
+                if not rows:
+                    if not reports and n>=6:raise ValueError('NSE data not published')
+                    continue
+                group={s:rows[s] for s in names if s in rows}
+                if len(group)<=.8*len(names):raise ValueError('Insufficient NSE coverage')
+                reports[day]=group
+
+        return reports
+
+    async def warm(self, cache):
+        # Preload incremental reports before login. The live lens owns its
+        # rolling cache once signed in, so this task only writes dated reports.
+        now=datetime.now(IST)
+        try:
+            data=await asyncio.to_thread(lambda:json.loads(cache.read_text()))
+            names=[s for group in data['groups'].values() for s in group]
+            if names and data['hist']:
+                await self.refresh(data['hist'],names,now)
+            else:raise KeyError('Cold start')
+        except (FileNotFoundError,KeyError):
+            async with self.lock:
+                try:await self.read(cutoff(now))
+                except Exception:pass
+        except Exception:pass

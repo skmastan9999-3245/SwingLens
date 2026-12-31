@@ -10,14 +10,18 @@ const pair=createSwingLensPairing(local,session)
 if(hosted&&pair.initialize(location.hash))history.replaceState(null,'',location.pathname)
 $('menu').hidden=!hosted
 let connected=false,rows=[],chosen='',width=75,hover=-1,previous='',current,epoch=0
-function openSetup(){
+function openSetup(event){
+ const mobile=event?.currentTarget===$('mobile')
+ const path=mobile?'/notifications':'/broker'
+ text('local',mobile?'Open private alert settings ↗':'Open private FYERS setup ↗')
+ $('broker').title=mobile?'Private FYERS alerts':'Private FYERS login'
  if(!connected){if(hosted)location.href='swinglens-hybrid://start';return}
- if(!hosted){window.open('/broker','_blank','noopener');return}
- $('local').href=base+'/broker'
- $('broker').src=base+'/broker'+(hosted?'?embed=1':'')
+ if(!hosted){window.open(path,'_blank','noopener');return}
+ $('local').href=base+path
+ $('broker').src=base+path+(hosted?'?embed=1':'')
  $('setup').showModal()
 }
-$('connect').onclick=$('login').onclick=openSetup
+$('mobile').onclick=$('connect').onclick=$('login').onclick=openSetup
 $('close').onclick=()=>$('setup').close()
 $('setup').onclose=()=>$('broker').removeAttribute('src')
 function status(label,ok=false){
@@ -30,7 +34,8 @@ function message(title,hint,action=''){
  universe=[];events=[];watch=[];chosen='';chartData=[];manual=false;renderCoverage();text('notice','');$('reports').close();$('help').close()
 }
 function offline(reason){
- latestReport=null;$('agent').close()
+ $('mobile').hidden=true
+ latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
  text('transport','')
  $('tracking').hidden=true
  connected=false;status('Connect FYERS');text('runner','Runner offline ▾');$('stop').disabled=true
@@ -86,7 +91,7 @@ function choose(s,exit=null){
 }
 function renderCoverage(changes){
  const term=$('find').value.trim().toUpperCase(),cap=$('group').value
- const list=universe.filter(r=>(tab==='market'||(tab==='saved'?watch.includes(r.s):r.match))&&(!cap||cap===r.cap)&&r.s.includes(term))
+ const list=universe.filter(r=>(tab==='market'||(tab==='saved'?watch.includes(r.s):tab==='preview'?r.preview:r.match))&&(!cap||cap===r.cap)&&r.s.includes(term))
  const root=$('all')
  if(root.children.length!==list.length){
   root.replaceChildren(...list.map(()=>{
@@ -97,7 +102,7 @@ function renderCoverage(changes){
   }))
  }
  $('noStocks').hidden=!!list.length
- if(!list.length)text('noStocks',term?'No matching symbol':tab==='saved'?'Select ☆ in All to save a stock.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
+ if(!list.length)text('noStocks',term?'No matching symbol':tab==='saved'?'Select ☆ in All to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
  list.forEach((r,i)=>{
   const row=root.children[i],pin=row.firstChild,pick=row.lastChild
   if(changes instanceof Map&&!changes.has(r.s)&&row.dataset.s===r.s)return
@@ -110,13 +115,13 @@ function renderCoverage(changes){
   const saved=watch.includes(r.s)
   pin.textContent=saved?'★':'☆';pin.setAttribute('aria-pressed',String(saved))
   const note=pick.firstChild.lastChild
-  note.textContent=r.cap+' · '+stamp(r);note.className=r.live?'green':''
+  note.textContent=r.preview?'Preview · EMA '+fmt(r.preview):r.cap+' · '+stamp(r);note.className=r.live?'green':''
   const pct=change(r)
   pick.className='pick '+(pct.startsWith('+')?'up':pct.startsWith('-')?'down':'')
   pick.children[1].textContent=pct;pick.lastChild.textContent=fmt(r.price)
  })
 }
-for(const id of ['market','saved','matches'])$(id).onclick=()=>{
+for(const id of ['market','saved','preview','matches'])$(id).onclick=()=>{
  tab=id
  try{local?.setItem('desk-tab',id)}catch{}
  $('find').value='';$('group').value='';$('all').parentNode.scrollTop=0
@@ -124,9 +129,9 @@ for(const id of ['market','saved','matches'])$(id).onclick=()=>{
  const first=$('all').firstChild
  if(first&&!$('all').querySelector('.selected'))choose(first.dataset.s)
 }
-try{const t=local?.getItem('desk-tab');if(['market','saved','matches'].includes(t))tab=t}catch{}
+try{const t=local?.getItem('desk-tab');if(['market','saved','preview','matches'].includes(t))tab=t}catch{}
 function renderTabs(){
- for(const [id,label,count] of [['market','All',universe.length],['saved','Watchlist',watch.length],['matches','EMA20',rows.length]]){
+ for(const [id,label,count] of [['market','All',universe.length],['saved','Watchlist',watch.length],['preview','Live',universe.filter(r=>r.preview).length],['matches','EMA20',rows.length]]){
   text(id,label+' '+count);$(id).setAttribute('aria-pressed',String(tab===id))
  }
 }
@@ -161,9 +166,33 @@ $('alerts').onclick=async()=>{
  labelAlerts()
  if(!desktop)text('alerts','Desktop off · Try again')
 }
+let lastLog=''
+$('liveNotice').onclick=()=>$('liveLog').showModal()
+$('hideLog').onclick=()=>$('liveLog').close()
+function liveAlerts(l){
+ const entries=(l.liveEvents||[]).slice().sort((a,b)=>b.tick-a.tick)
+ const active=new Set(universe.filter(r=>r.preview).map(r=>r.s))
+ $('liveNotice').hidden=!entries.length
+ const key=JSON.stringify([entries,[...active]])
+ if(lastLog===key)return
+ lastLog=key
+ if(!entries.length){$('liveLog').close();$('liveRows').replaceChildren();return}
+ const first=entries[0]
+ text('liveNotice','Preview · '+first.s+'  ₹'+fmt(first.price)+'  /  EMA '+fmt(first.ema)+' · '+time(first.tick)+' IST   ·   View '+entries.length)
+ $('liveRows').replaceChildren(...entries.map(item=>{
+  const tr=document.createElement('tr')
+  for(const value of [item.s,time(item.tick),fmt(item.price),fmt(item.ema),active.has(item.s)?'Matching':'Inactive']){
+   const td=document.createElement('td');td.textContent=value;tr.append(td)
+  }
+  tr.onclick=()=>{$('liveLog').close();choose(item.s)}
+  return tr
+ }))
+}
 function track(l,now){
+ text('sources',l.historySource||'')
+
  $('tracking').hidden=false
- universe=l.coverage;watch=l.watch;events=l.exits;renderTabs();renderExits(events)
+ universe=l.coverage;watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events)
  const live=universe.filter(x=>x.live).length,snap=universe.filter(x=>x.source==='Snapshot').length
  text('totals',`${l.limit===100?'Standard':'Prime'} · ${live}/${l.subscribed} live · ${snap} snapshots`)
  text('dates',['Small','Mid'].map(c=>c+' daily close '+(l.sessions[c]||'pending')).join(' · '))
@@ -258,7 +287,15 @@ $('hideAgent').onclick=()=>$('agent').close()
 $('ask').onsubmit=e=>{e.preventDefault();answer($('command').value)}
 for(const btn of $('quick').children)btn.onclick=()=>answer(btn.textContent)
 
+let installedVersion=''
 function display(d){
+ if(installedVersion && installedVersion!==d.version && !book?.writing && !book?.failed && !$('setup').open){
+  installedVersion=d.version
+  try{if(!hosted||local?.getItem('swinglens-browser-pair-v1')){location.reload();return}}catch{}
+ }
+ installedVersion=d.version
+ $('mobile').hidden=typeof d.fyersNotify!=='boolean'
+ text('mobile',d.fyersNotify?'FYERS alerts · On':'FYERS alerts')
  latestReport=d
  $('tracking').hidden=!d.lens||!Array.isArray(d.lens.watch)
  connected=true;text('runner','Runner paired ▾');$('stop').disabled=false
@@ -267,7 +304,7 @@ function display(d){
  const l=d.lens
  if(d.strategy!=='ema20-small-v1'||(l&&!l.charts)){
   connected=false;status('Update runner');text('state','Runner update required')
-  return message('Update the Windows runner','Stop the old runner, then choose Run / auto-update. Select Simulated replay on legacy launchers and sign in here after the update.','pair')
+  return message('Update the Windows runner','Install the current Windows launcher and click Run once. Approve new versions in the launcher.','pair')
  }
  if(!l){
   if(/Verifying|Retrying/.test(d.status)){
@@ -282,7 +319,7 @@ function display(d){
  status(error?'Check FYERS':'FYERS connected',!error)
  text('state',error||l.status+' · '+l.done+' / '+(l.total||400)+' histories')
  text('feed',[d.status,l.quoteError].filter(Boolean).join(' · '))
- text('updated',(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
+ text('updated',(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
  $('workspace').hidden=false;$('empty').hidden=true
  if(!manual||!universe.some(x=>x.s===chosen)){
   if(!chosen){try{const old=local?.getItem('desk-symbol');if(universe.some(q=>q.s===old)){chosen=old;manual=true}}catch{}}

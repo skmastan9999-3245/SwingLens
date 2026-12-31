@@ -1,7 +1,7 @@
 [Setup]
 AppId=SwingLens.HybridV3
 AppName=SwingLens Hybrid V3
-AppVersion=3.0.0
+AppVersion={#GetEnv("SWING_VERSION")}
 DefaultDirName={localappdata}\Programs\SwingLensHybrid
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

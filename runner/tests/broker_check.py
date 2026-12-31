@@ -145,4 +145,5 @@ class ModeSwitchTest(unittest.IsolatedAsyncioTestCase):
    self.assertEqual(server.MODE,"replay")
    self.assertFalse(server.LIVE)
    self.assertNotIn("FYERS_ACCESS_TOKEN",os.environ)
+from integrated_check import Cases as IntegratedCases
 if __name__=='__main__':unittest.main()

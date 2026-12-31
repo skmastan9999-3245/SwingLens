@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as temp:
         else:raise AssertionError('Broker credential API unexpectedly accessible from hosted origin')
         bs=json.loads(get('/api/broker/status'));assert bs['mode']=='replay'
         meta=json.loads(get('/api/broker/saved'));assert meta['saved']==False and 'digest' not in meta and 'token' not in meta
-        for private in ['/api/broker/saved','/api/broker/forget','/api/broker/auth/start']:
+        for private in ['/api/broker/saved','/api/broker/forget','/api/broker/auth/start','/api/notifications']:
             try:remote(private,hosted,key)
             except urllib.error.HTTPError as e:assert e.code==403
             else:raise AssertionError('Saved credential route accessible from hosted origin')

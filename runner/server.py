@@ -8,12 +8,16 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
 from market_common import IST
+from fyers_alerts import Notifications
+from resume import open_channel, export_session, resume_session
 from storage import Database
-from ema20 import Lens,chart_bars,Pause,analysis
+from ema20 import Lens,chart_bars,Pause,analysis,exchange
 from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
 from broker_vault import Vault,read_preferences,save_preferences,daily_expiry
 
 DATA.mkdir(exist_ok=True)
+channel=open_channel()
+notifications=Notifications(DATA)
 BUILD=int((ROOT/'build-utc.txt').read_text()) if (ROOT/'build-utc.txt').exists() else None
 vault=Vault(DATA/'fyers-connection.dpapi')
 CFG_PATH=(DATA/'settings.json') if os.environ.get('SWING_DATA_DIR') else ROOT/'settings.json'
@@ -76,6 +80,9 @@ class Hub:
         now=time.time()
         return dict(recoveries=list(self.recoveries),build=BUILD,version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
             mode=MODE,status=self.status,error=self.error,now=int(now),
+            fyersNotify=bool(notifications.url),
+            maintenanceBusy=bool(notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
+                or broker_lock.locked() or transition_lock.locked()),
             lens=self.lens.snapshot(self) if self.lens else None)
 hub=Hub()
 
@@ -203,6 +210,24 @@ def transient(error):
     return any(part in msg for part in ('could not reach','HTTP 5','HTTP 429','code -429','unexpected response','valid market quote'))
 
 async def restore():
+    try:handoff=resume_session(channel)
+    except Exception:
+        hub.status='Could not resume this session. Reconnect FYERS.'
+        return
+    if handoff:
+        if handoff.get('webhook') and not notifications.saved:
+            notifications.url=handoff['webhook']
+        token=handoff.get('token')
+        if token and handoff['mode'] in MODES:
+            async with broker_lock:
+                try:
+                    if MODE=='replay' and not auth.pending and time.time()<handoff['expiry']:
+                        await switch_mode(handoff['mode'],token)
+                        hub.expires=handoff['expiry']
+                except ValueError:hub.status='Session could not be restored. Reconnect FYERS.'
+            return
+        # A disconnected session must stay disconnected across updates.
+        return
     delay=5
     while MODE=='replay':
         async with broker_lock:
@@ -258,6 +283,17 @@ async def recover_service(name,make):
             owner.recoveries.append([int(time.time()),f'{name} interrupted · retry in {delay}s'])
             await asyncio.sleep(delay)
 
+async def notification_loop():
+    while True:
+        await asyncio.sleep(5)
+        if broker_lock.locked() or transition_lock.locked():
+            continue
+        try:
+            await notifications.check(hub, MODE, datetime.now(IST))
+        except Exception:
+            notifications.result='Alert check failed. Check the local runner and file permissions.'
+            await asyncio.sleep(55)
+
 @contextlib.asynccontextmanager
 async def life(app):
     if sys.platform=='win32':
@@ -265,11 +301,21 @@ async def life(app):
             try:read_preferences(path,None)
             except (OSError,ValueError):hub.status='Check chart storage permissions'
     await start_services()
+    warm=asyncio.create_task(exchange.warm(DATA/'ema20-dual.json')) if os.getenv('SWING_VERSION') else None
+    notifier=asyncio.create_task(notification_loop())
     saved=asyncio.create_task(restore());expiry=asyncio.create_task(monitor_session())
     try:yield
     finally:
-        saved.cancel();expiry.cancel()
-        await asyncio.gather(saved,expiry,return_exceptions=True)
+        try:
+            export_session(channel, MODE, os.getenv('FYERS_ACCESS_TOKEN'),hub.expires,
+                           notifications.url if not notifications.saved else '')
+        except Exception:
+            pass  # Saved Windows sessions can still use normal recovery.
+        if warm:
+            warm.cancel()
+            await asyncio.gather(warm,return_exceptions=True)
+        saved.cancel();expiry.cancel();notifier.cancel()
+        await asyncio.gather(saved,expiry,notifier,return_exceptions=True)
         auth.clear()
         await stop_services()
         os.environ.pop('FYERS_ACCESS_TOKEN',None)
@@ -310,7 +356,7 @@ async def local(req:Request,call_next):
         if req.method=='POST' and (origin!=str(req.base_url).rstrip('/') or req.headers.get('x-swinglens')!='1'):return Response(status_code=403)
     res=await call_next(req)
     if paired:bridge_headers(res)
-    embedded=req.url.path in ('/desk','/broker') and req.query_params.get('embed')=='1'
+    embedded=req.url.path in ('/desk','/broker','/notifications') and req.query_params.get('embed')=='1'
     ancestors=HOSTED_ORIGIN if embedded else "'none'"
     res.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
         'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; img-src 'self' data:; frame-ancestors "+ancestors+"; form-action 'self'; base-uri 'none'"})
@@ -329,6 +375,29 @@ def home():return FileResponse(ROOT/'web/index.html')
 @app.get('/desk')
 def old_desk():
     return Response(status_code=303,headers={'Location':'/'})
+@app.get('/notifications')
+async def notification_page():
+    return FileResponse(ROOT/'web/notifications.html')
+
+# Like the broker form, these routes are local-only, outside the hosted bridge.
+@app.get('/api/notifications')
+async def notification_status():
+    return notifications.view()
+
+@app.post('/api/notifications')
+async def notification_settings(req:Request):
+    try:
+        if len(await req.body()) > 8192:
+            raise ValueError()
+        body=await req.json()
+    except (TypeError, ValueError):
+        return JSONResponse({'error':'Invalid alert settings.'},400)
+    try:
+        notifications.configure(body)
+        return notifications.view()
+    except (ValueError, OSError):
+        return JSONResponse({'error':'Check the Simple Webhook URL, notification-only confirmation and local storage.'},400)
+
 @app.get('/broker')
 async def broker_page():
     return FileResponse(ROOT/'web/broker.html')
@@ -424,6 +493,7 @@ async def broker_forget():
     try:
         auth.clear()
         if MODE in MODES:await switch_mode('replay')
+        notifications.configure({'enabled':False})
         vault.forget()
         return {'mode':MODE}
     except ValueError as e:return JSONResponse({'error':str(e)},409)

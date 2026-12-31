@@ -37,3 +37,7 @@ dialog{border:1px solid var(--line);width:min(780px,94vw);border-radius:9px;padd
 #quick,#ask{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
 #answer{padding:16px;background:#f6f9fd;white-space:pre-line;line-height:1.75;min-height:130px;margin-top:14px;border-radius:6px}
 #command{flex:1;min-width:120px}#ask button{color:white;background:#2669ce}
+
+#liveNotice{display:block;text-align:left;margin:7px 10px;padding:9px 10px;line-height:1.5;font-size:12px;color:#714510;background:#fff5de;border:1px solid #efdaae;border-radius:7px;font-weight:600}
+#liveLog{width:min(660px,95vw)}#liveRows tr{cursor:pointer}#liveRows tr:hover{background:#edf5ff}
+@media(max-width:1050px){.right{gap:4px;flex-wrap:wrap}header{height:auto;min-height:56px}nav button{font-size:12px}}
