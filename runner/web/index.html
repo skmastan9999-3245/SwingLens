@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=prime7"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk8"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><button id="review" hidden>Review update</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -9,11 +9,11 @@
 <div id="upgrade" hidden role="status"><span id="offer"></span><button id="approve" class="primary">OK, update</button><button id="later">Later</button></div>
 <section id="tracking" hidden>
 <aside>
-<div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search stocks"><select id="group" aria-label="Index"><option value="">Both caps</option><option value="Small">Small cap</option><option value="Mid">Mid cap</option></select></div>
-<nav><button id="market">All</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button></nav>
+<div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search NSE symbol or company  /" autocomplete="off"><select id="group" aria-label="Index"><option value="">All groups</option><option value="Small">Small cap</option><option value="Mid">Mid cap</option></select></div>
+<nav><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button></nav>
 <button id="liveNotice" hidden aria-live="polite"></button>
 <div id="watchError" role="status" class="red"></div>
-<div class="list"><div id="all"></div><p id="noStocks" hidden></p></div>
+<div id="searchHint" hidden></div><div class="list"><div id="all"></div><p id="noStocks" hidden></p></div>
 <button id="totals" aria-label="Open stream diagnostics"></button><button hidden id="switchPlan">Already on Prime? Connect Prime</button>
 </aside>
 <section id="workspace">
@@ -29,7 +29,7 @@
 </div>
 <div class="legend"><span id="savedState"></span><span id="ohlc"></span></div>
 <div id="plot"><canvas></canvas><span id="loading">Waiting for prices…</span></div>
-<div class="intro plan"><strong>EMA20 pullback</strong><div id="levels"></div><button id="rulesBtn">Signal checks</button></div>
+<div class="intro plan"><strong>EMA20 · 1:2</strong><div id="levels"></div><button id="rulesBtn">Signal checks</button></div>
 <div id="notice" role="status"></div>
 </section>
 </section>
@@ -57,4 +57,4 @@
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_top" rel="noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=prime7"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk8"></script></body></html>

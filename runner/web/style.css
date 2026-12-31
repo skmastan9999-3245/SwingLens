@@ -62,3 +62,31 @@ dialog{border:1px solid var(--line);width:min(780px,94vw);border-radius:9px;padd
 #quality{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px}
 #quality section{background:#f3f7fc;padding:12px;border-radius:8px;font-size:12px;line-height:1.8}
 #gate{color:#184e8b;font-weight:600}
+:root{--muted:#596a81;--line:#dfe6ef;--blue:#155ed0}
+body{color:#192c47}
+header{background:#102644;color:#fff;border:0;box-shadow:0 1px 4px #11274835}
+header strong{letter-spacing:-.45px}
+header svg rect{fill:#19d2b1}
+header svg path{stroke:#092942}
+header .right{gap:8px}
+header .right>button:not(#connect),header .right>#agentBtn{background:transparent;color:#e0ebfb}
+header .right>button:not(#connect):hover,header .right>#agentBtn:hover{background:#23446f;color:white}
+header #menu div{color:#193658}
+header #connect.ok{background:#007e61;border:1px solid #34b993}
+.search{background:#f6f9fd;padding:10px}
+.search input,.search select{border-radius:6px}
+#searchHint{padding:7px 12px;font-size:11px;color:#415d85;background:#eff5ff}
+nav button{font-size:12px;padding:10px 3px;font-weight:600}
+nav button[aria-pressed=true]{color:#1254bb;border-bottom-color:#2374e8;background:#edf5ff}
+.pick{min-width:0;grid-template-columns:minmax(0,1fr) 57px 75px;padding:7px 11px 7px 0}
+.pick span:first-child{min-width:0}
+.pick small,.pick b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;display:block}
+.pick:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #367def;outline-offset:-2px}
+.heading{background:linear-gradient(90deg,#f7faff,#fff)}
+.heading>div:first-child{min-width:0}
+#info{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+#symbol{letter-spacing:-.3px}
+.toolbar{background:#fafcfe;border-bottom:1px solid #edf1f6}
+.plan{background:#f7faff;padding:9px 13px}
+#notice:not(:empty){background:#e7f2ff;color:#104984;border-left:3px solid #2163cd}
+@media(max-width:1050px){nav button{font-size:11px;padding-inline:1px}.pick{grid-template-columns:minmax(0,1fr) 50px 65px}}

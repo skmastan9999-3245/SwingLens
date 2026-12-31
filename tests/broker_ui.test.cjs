@@ -60,3 +60,22 @@ vm.runInNewContext(src,ctx)
  assert.equal(scope.alertRows(lens,'preview')[0].values[4],'Ref ₹109.00')
  assert.equal(scope.alertRows(lens,'plan')[0].values[5],'₹114.00')
 }
+
+{
+ const desk=fs.readFileSync('runner/web/runner.js','utf8')
+ const page=fs.readFileSync('runner/web/index.html','utf8')
+ const ids=new Set([...page.matchAll(/id="([^"]+)"/g)].map(m=>m[1]))
+ for(const [,id] of desk.matchAll(/\$\('([^']+)'\)/g))assert(ids.has(id),'Missing control '+id)
+ const scope={}
+ vm.runInNewContext(desk.slice(desk.indexOf('function searchKey('),desk.indexOf('async function syncCatalog(')),scope)
+ const tracked=[{s:'RELIANCE',live:true},{s:'ABC'}]
+ const index=scope.stockIndex({'M&M':'Mahindra & Mahindra','RELIANCE':'Reliance Industries','RELIANCEPP':'Test','SBIN':'State Bank of India','BAJAJ-AUTO':'Bajaj Auto'})
+ const find=s=>scope.findStocks(index,tracked,s)
+ assert.equal(find('NSE:RELIANCE-EQ')[0],tracked[0])
+ assert.equal(find('  reliance.ns ').length,2)
+ assert.equal(find('state bank')[0].s,'SBIN')
+ assert.equal(find('m&m')[0].s,'M&M')
+ assert.equal(find('BAJAJ AUTO')[0].s,'BAJAJ-AUTO')
+ assert.equal(find('abc')[0],tracked[1])
+ assert.equal(find('NO_SUCH_COMPANY').length,0)
+}

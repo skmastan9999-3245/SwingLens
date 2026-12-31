@@ -40,6 +40,10 @@ def check():
     assert not scan(series,{},'1106',11)[0]
     for j in range(10):series[str(j)]=[bar(i,100) for i in range(107)]
     assert not run(1106)
+    from ema20 import equity_directory
+    master=equity_directory({'NSE:M&M-EQ':dict(tradeStatus=1,description='Mahindra & Mahindra'),
+        'NSE:SUSPENDED-EQ':dict(tradeStatus=0),'NSE:TEST-BE':dict(tradeStatus=1),'BSE:OTHER-EQ':dict(tradeStatus=1)})
+    assert master=={'M&M':'Mahindra & Mahindra'}
     groups={'Small':['S'+str(i) for i in range(250)],'Mid':['M'+str(i) for i in range(150)]}
     feed=Lens(False);feed.universe(groups)
     assert len(feed.selected)==100 and feed.selected[:2]==['S0','M0']
@@ -75,6 +79,12 @@ def check():
             assert restored.liveEvents['M149']['ema']==151 and not restored.preview
             restored.journal('2026-12-31',grid)
             assert not restored.liveEvents
+            outside=Lens(True);outside.directory=master;outside.universe(groups)
+            outside.set_watch('M&M',True)
+            assert len(outside.selected)==401 and 'M&M' not in outside.caps and 'M&M' not in outside.names
+            assert outside.snapshot(Hub())['coverage'][-1]['cap']=='NSE'
+            outside.set_watch('M&M',False)
+            assert len(outside.selected)==400
             a=Lens(False);a.universe(groups);a.set_watch('M149',True)
             b=Lens(False);b.universe(groups)
             assert b.watch==['M149'] and b.selected[0]=='M149' and len(b.selected)==100

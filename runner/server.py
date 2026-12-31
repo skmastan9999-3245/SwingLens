@@ -339,7 +339,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop','/api/control/update','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis')
+    return path in ('/api/runner','/api/control/stop','/api/control/update','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -563,7 +563,7 @@ async def live_prices():
                              headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
 
 def drawing_path(symbol,interval):
-    if not hub.lens or symbol not in hub.lens.caps or interval not in ('1','3','5','10','15','30','60','D','W','M'):
+    if not hub.lens or not hub.lens.known(symbol) or interval not in ('1','3','5','10','15','30','60','D','W','M'):
         raise ValueError('Unknown chart')
     return DATA/('draw-'+symbol.encode().hex()+'-'+interval+'.json')
 
@@ -604,10 +604,27 @@ async def analyze_stock(symbol:str):
     if not lens or symbol not in lens.caps:return {'error':'Select a current member.'}
     return analysis(lens,symbol)
 
+@app.get('/api/catalog')
+async def catalog():
+    lens=hub.lens
+    return {'date':lens.directory_date,'symbols':lens.directory} if lens else {'date':'','symbols':{}}
+
 @app.get('/api/chart')
 async def daily_chart(symbol:str,interval:str='D'):
     lens=hub.lens
-    if not lens or symbol not in lens.caps:return {'bars':[]}
+    if not lens or not lens.known(symbol):return {'bars':[]}
+    if symbol not in lens.caps and interval in ('D','W','M'):
+        try:
+            async with lens.chart_lock:
+                cached=lens.extra_history.get(symbol)
+                if not cached or time.monotonic()-cached[0]>120:
+                    bars=await lens.history(lens.api,symbol,datetime.now(IST))
+                    if not bars:return {'bars':[],'error':'FYERS daily history unavailable'}
+                    if len(lens.extra_history)>=40:lens.extra_history.pop(next(iter(lens.extra_history)))
+                    lens.extra_history[symbol]=(time.monotonic(),bars)
+                return {'bars':chart_bars(lens.extra_history[symbol][1],interval)}
+        except Pause as e:return {'bars':[],'error':str(e)}
+        except Exception:return {'bars':[],'error':'Could not retrieve daily history'}
     if interval in ('D','W','M'):return {'bars':chart_bars(lens.hist.get(symbol,[]),interval)}
     if interval not in ('1','3','5','10','15','30','60') or not lens.api:return {'bars':[]}
     now=datetime.now(IST)

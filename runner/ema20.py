@@ -10,6 +10,33 @@ from market_common import IST,SYMBOL
 
 GROWTH=json.loads((ROOT/'growth.json').read_text())
 LISTS={'Small':('smallcap250',250),'Mid':('midcap150',150)}
+def equity_directory(master):
+    result={}
+    for ticker,row in master.items():
+        if not ticker.startswith('NSE:') or not ticker.endswith('-EQ') or not isinstance(row,dict):continue
+        symbol=ticker[4:-3]
+        if not SYMBOL.fullmatch(symbol) or str(row.get('tradeStatus'))!='1':continue
+        label=next((row[k] for k in ('description','companyName','symDetails','symDescription','shortName','name')
+                    if isinstance(row.get(k),str) and row[k].strip()),symbol)
+        result[symbol]=' '.join(label.split())[:120]
+    return result
+
+def fetch_directory():
+    url='https://public.fyers.in/sym_details/NSE_CM_sym_master.json'
+    with urllib.request.urlopen(url,timeout=25) as response:
+        result=equity_directory(json.load(response))
+    if len(result)<1000:raise ValueError('Incomplete NSE directory')
+    # Resolve exchange company names even when the broker only lists a ticker.
+    try:
+        req=urllib.request.Request('https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv',headers={'User-Agent':'Mozilla/5.0'})
+        with urllib.request.urlopen(req,timeout=6) as response:
+            for row in csv.DictReader(io.StringIO(response.read(4000000).decode('utf-8-sig')),skipinitialspace=True):
+                s=row.get('SYMBOL','').strip()
+                name=row.get('NAME OF COMPANY','').strip()
+                if s in result and name:result[s]=name[:120]
+    except (OSError,ValueError,csv.Error,AttributeError):pass
+    return result
+
 def constituents(cap):
     code,size=LISTS[cap]
     LIST=f'https://www.niftyindices.com/IndexConstituent/ind_nifty{code}list.csv'
@@ -227,6 +254,7 @@ class Lens:
         self.preview={};self.liveEvents={};self.eventDay=''
         self.api=None;self.minute_cache={};self.chart_lock=asyncio.Lock()
         self.limit=5000 if prime else 100
+        self.directory={};self.directory_date='';self.extra_history={}
         self.groups={};self.caps={};self.snap={};self.quote_error=''
         self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
         self.sessions={};self.unavailable=[];self.checked=0
@@ -242,11 +270,33 @@ class Lens:
             self.watch=list(dict.fromkeys(x for x in saved if isinstance(x,str) and SYMBOL.fullmatch(x)))[:400] if isinstance(saved,list) else []
         except (OSError,ValueError):
             self.watch=[];self.watch_error='Cannot open watchlist on this Windows account.'
+    def known(self,s):
+        return s in self.caps or s in self.directory
+    async def directory_loop(self):
+        path=DATA/'nse-directory.json'
+        try:
+            saved=json.loads(path.read_text())
+            day=datetime.fromisoformat(saved['date']).date()
+            if 0<=(datetime.now(IST).date()-day).days<=7:
+                self.directory={s:name for s,name in saved['symbols'].items() if SYMBOL.fullmatch(s) and isinstance(name,str)}
+                self.directory_date=str(day)
+                self.update(self.rows)
+        except (KeyError,TypeError,AttributeError,OSError,ValueError):pass
+        while True:
+            today=str(datetime.now(IST).date())
+            if self.directory_date!=today:
+                try:
+                    self.directory=await asyncio.to_thread(fetch_directory)
+                    self.directory_date=today
+                    self.update(self.rows)
+                    await asyncio.to_thread(nse_daily.atomic,path,dict(date=today,symbols=self.directory))
+                except (OSError,ValueError,AttributeError,TypeError):pass
+            await asyncio.sleep(300 if self.directory_date==today else 60)
     def set_watch(self,symbol,add):
-        if not isinstance(symbol,str) or type(add)!=bool or symbol not in self.caps:raise ValueError('Select a current index member.')
-        names=[x for x in self.watch if x in self.caps]
+        if not isinstance(symbol,str) or type(add)!=bool or not self.known(symbol):raise ValueError('Select an NSE equity.')
+        names=list(self.watch)
         if add and symbol not in names:
-            if len(names)>=self.limit:raise ValueError('Your stream watchlist is full.')
+            if len(names)>=min(400,self.limit):raise ValueError('Your stream watchlist is full.')
             names.append(symbol)
         if not add:names=[x for x in names if x!=symbol]
         from broker_vault import save_preferences
@@ -260,7 +310,7 @@ class Lens:
     def update(self,rows):
         self.rows=[r for r in rows if (r['s'],r['signal']) not in self.exited]
         # Fill unused stream slots evenly from both groups. Only matches are trade plans.
-        priority=[s for s in self.watch if s in self.caps]+[r['s'] for r in self.rows]
+        priority=[s for s in self.watch if self.known(s)]+[r['s'] for r in self.rows]
         self.selected=list(dict.fromkeys(priority+self.names))[:self.limit]
     def universe(self,groups):
         if set(groups['Small']) & set(groups['Mid']):raise ValueError('Overlapping constituents')
@@ -342,7 +392,8 @@ class Lens:
     def snapshot(self,hub):
         now=time.time();coverage={};selected=set(self.selected)
         matched={r['s'] for r in self.rows}
-        for s in dict.fromkeys(self.names+list(matched)):
+        tracked=list(dict.fromkeys(self.names+sorted(matched)+[s for s in self.watch if self.known(s)]))
+        for s in tracked:
             q=hub.quotes.get(s)
             fresh=bool(q and s in selected and s in hub.active and hub.quote_view(s,q,now)['fresh'])
             snap=self.snap.get(s)
@@ -353,11 +404,12 @@ class Lens:
             elif q:stamp=q['t'];source='Stale'
             elif self.hist.get(s):price=self.hist[s][-1][4];source='Daily bar'
             if source=='Stale':price=None
-            bars=self.hist.get(s,[])
+            bars=self.hist.get(s,[]) if s in self.caps else self.extra_history.get(s,(0,[]))[1]
+            if source=='Waiting' and bars:price,source=bars[-1][4],'Daily bar'
             date=datetime.fromtimestamp(stamp,IST).date().isoformat() if stamp else bars[-1][0] if bars else ''
             prev=next((b[4] for b in reversed(bars) if b[0]<date),None)
-            coverage[s]=dict(s=s,prev=prev,cap=self.caps.get(s),live=fresh,price=price,tick=stamp,source=source,
-                stream=s in selected,match=s in matched,history=self.hist[s][-1][0] if self.hist.get(s) else None)
+            coverage[s]=dict(s=s,prev=prev,cap=self.caps.get(s,"NSE"),live=fresh,price=price,tick=stamp,source=source,
+                stream=s in selected,match=s in matched,history=bars[-1][0] if bars else None)
         clock=datetime.fromtimestamp(now,IST)
         audit={}
         if self.ready and not self.error and not getattr(hub,'error',''):
@@ -368,8 +420,8 @@ class Lens:
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
         return dict(charts=True,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
-                    total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
-                    watchError=self.watch_error,watch=[s for s in self.watch if s in self.caps],
+                    directoryDate=self.directory_date,tracked=len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
+                    watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
                     coverage=list(coverage.values()),sessions=self.sessions,unavailable=self.unavailable,
                     quoteError=self.quote_error,checked=self.checked)
@@ -440,10 +492,11 @@ class Lens:
         api=fyersModel.FyersModel(client_id=app,token=token,is_async=False,log_path=str(DATA))
         self.api=api
         quotes=asyncio.create_task(self.snapshot_loop(api))
+        directory=asyncio.create_task(self.directory_loop())
         try:await self.sync(api)
         finally:
-            quotes.cancel()
-            await asyncio.gather(quotes,return_exceptions=True)
+            quotes.cancel();directory.cancel()
+            await asyncio.gather(quotes,directory,return_exceptions=True)
     async def sync(self,api):
         key=None;retry=0;reconcile=0
         while True:
