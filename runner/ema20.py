@@ -443,10 +443,6 @@ class Lens:
                     price,stamp,source=bars[-1][4],None,'Daily bar'
                 elif post and post[0]==today and (not q or post[2]>=q['t']):
                     _,price,stamp=post;source='Quote fetched'
-                elif q and datetime.fromtimestamp(q['t'],IST).date()==clock.date():
-                    price,stamp,source=q['price'],q['t'],'Last trade'
-                elif bars and source=='Stale':
-                    price,stamp,source=bars[-1][4],None,'Daily bar'
             if source=='Waiting' and bars:price,source=bars[-1][4],'Daily bar'
             date=datetime.fromtimestamp(stamp,IST).date().isoformat() if stamp else bars[-1][0] if bars else ''
             prev=next((b[4] for b in reversed(bars) if b[0]<date),None)
