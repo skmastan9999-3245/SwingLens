@@ -117,7 +117,10 @@ function change(r){
  return (pct>0?'+':'')+pct.toFixed(2)+'%'
 }
 function stamp(r){
- return r.source+' '+(r.tick?time(r.tick):r.history||'')
+ const date=r.tick?new Date((r.tick+19800)*1000).toISOString().slice(0,10):''
+ const today=latestReport?.now?new Date((latestReport.now+19800)*1000).toISOString().slice(0,10):''
+ const old=r.source==='Daily bar'&&r.history&&today&&r.history<today
+ return (old?'Prior bar':r.source)+' '+(r.tick?(date!==today?date+' ':'')+time(r.tick):r.history||'')
 }
 function choose(s,exit=null){
  if(book?.failed&&!confirm('This chart has unsaved drawings. Leave it anyway?'))return
@@ -256,7 +259,7 @@ function showQuality(){
   title.className=a?.state==='Scanning'?'green':''
   el.append(title)
   const lines=[live.length+'/'+group.length+' fresh · Latest '+(last?time(last)+' IST':'—'),
-    group.filter(r=>r.source==='Snapshot').length+' snapshots · '+group.filter(r=>r.source==='Stale').length+' stale']
+    group.filter(r=>['Snapshot','Quote fetched'].includes(r.source)).length+' snapshots · '+group.filter(r=>r.source==='Stale').length+' stale']
   if(a?.valid!=null)lines.push(a.valid+' valid · '+a.required+' peers required per stock',a.patterns+' price patterns · '+a.matched+' live matches')
   for(const line of lines){const item=document.createElement('div');item.textContent=line;el.append(item)}
   return el
@@ -420,7 +423,7 @@ function track(l,now){
 
  $('tracking').hidden=false
  universe=l.coverage;syncCatalog(l);watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events)
- const live=universe.filter(x=>x.live).length,snap=universe.filter(x=>x.source==='Snapshot').length
+ const live=universe.filter(x=>x.live).length,snap=universe.filter(x=>['Snapshot','Quote fetched'].includes(x.source)).length
  $('switchPlan').hidden=l.limit!==100
  const counts=['Small','Mid'].map(c=>{
   const members=universe.filter(q=>q.cap===c)
@@ -712,7 +715,7 @@ function paint(){
    (plan?'Confirmed · Next open':'Preview · Unconfirmed'):'Open · '+r.opened+' · '+r.age+'/30'
   const fields=[state,(v.estimate?'Ref':'Entry')+' ₹'+fmt(v.ref),(v.estimate?'Est target':'Target')+' ₹'+fmt(v.target),
     (v.estimate?'Est SL':'SL')+' ₹'+fmt(v.stop)]
-  if(plan?.entry&&!past&&!r.live&&r.price&&r.source==='Daily bar')fields.push('Bar '+change({price:r.price,prev:plan.entry}))
+  if(plan?.entry&&!past&&!r.live&&r.price)fields.push((r.source==='Daily bar'?'Bar ':'Quote ')+change({price:r.price,prev:plan.entry}))
   if(v.move!=='—')fields.push((past?'Exit ':'Live ')+v.move)
   $('levels').replaceChildren(...fields.map((value,i)=>{
    const a=document.createElement('span')

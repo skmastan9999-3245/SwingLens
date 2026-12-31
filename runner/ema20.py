@@ -280,6 +280,7 @@ class Lens:
         self.api=None;self.minute_cache={};self.chart_lock=asyncio.Lock()
         self.limit=5000 if prime else 100
         self.directory={};self.directory_date='';self.extra_history={}
+        self.last_ticks={};self.quote_prev={};self.after_hours={};self.after_pass={}
         self.groups={};self.caps={};self.snap={};self.quote_error=''
         self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
         self.sessions={};self.unavailable=[];self.checked=0
@@ -384,6 +385,7 @@ class Lens:
             bars.append([*bar,bars[-1][6]+2/21*(c-bars[-1][6])])
             break
     def tick(self,s,t,price):
+        self.last_ticks[s]=t
         for row in self.rows:
             if row['s']==s and row['entry'] and datetime.fromtimestamp(t,IST).date().isoformat()>=row['opened']:
                 if price<=row['stop'] or price>=row['target']:
@@ -416,6 +418,9 @@ class Lens:
                 self.logError='Preview history in memory only'
     def snapshot(self,hub):
         now=time.time();coverage={};selected=set(self.selected)
+        clock=datetime.fromtimestamp(now,IST)
+        today=str(clock.date())
+        regular=clock.weekday()<5 and 555<=clock.hour*60+clock.minute<930
         matched={r['s'] for r in self.rows}
         tracked=list(dict.fromkeys(self.names+sorted(matched)+[s for s in self.watch if self.known(s)]))
         for s in tracked:
@@ -430,9 +435,23 @@ class Lens:
             elif self.hist.get(s):price=self.hist[s][-1][4];source='Daily bar'
             if source=='Stale':price=None
             bars=self.hist.get(s,[]) if s in self.caps else self.extra_history.get(s,(0,[]))[1]
+            # A post-session quote is display-only. No synthesized candles, alerts or closes.
+            post=self.after_hours.get(s)
+            if not regular and not fresh:
+                confirmed=bars and bars[-1][0]==today and self.sessions.get(self.caps.get(s))==today
+                if confirmed:
+                    price,stamp,source=bars[-1][4],None,'Daily bar'
+                elif post and post[0]==today and (not q or post[2]>=q['t']):
+                    _,price,stamp=post;source='Quote fetched'
+                elif q and datetime.fromtimestamp(q['t'],IST).date()==clock.date():
+                    price,stamp,source=q['price'],q['t'],'Last trade'
+                elif bars and source=='Stale':
+                    price,stamp,source=bars[-1][4],None,'Daily bar'
             if source=='Waiting' and bars:price,source=bars[-1][4],'Daily bar'
             date=datetime.fromtimestamp(stamp,IST).date().isoformat() if stamp else bars[-1][0] if bars else ''
             prev=next((b[4] for b in reversed(bars) if b[0]<date),None)
+            if source in ('Snapshot','Quote fetched'):
+                prev=self.quote_prev.get(s)
             coverage[s]=dict(s=s,prev=prev,cap=self.caps.get(s,"NSE"),live=fresh,price=price,tick=stamp,source=source,
                 stream=s in selected,match=s in matched,history=bars[-1][0] if bars else None)
         clock=datetime.fromtimestamp(now,IST)
@@ -469,7 +488,16 @@ class Lens:
                 self.pause_reason='FYERS rate limit. Retrying in 10 minutes.' if '429' in code else 'FYERS access denied. Reconnect FYERS.'
                 raise Pause(self.pause_reason)
             return res
-    def accept_quotes(self,res,batch,now):
+    def pending_quotes(self,now):
+        minutes=now.hour*60+now.minute
+        tracked=list(dict.fromkeys([s for s in self.watch if self.known(s)]+[r['s'] for r in self.rows]+self.names))
+        if now.weekday()<5 and 555<=minutes<930:
+            selected=set(self.selected)
+            return None,[s for s in tracked if s not in selected or now.timestamp()-self.last_ticks.get(s,0)>60]
+        phase=(str(now.date()),sum(minutes>=t for t in (930,940,950,965)))
+        return phase,[s for s in tracked if self.after_pass.get(s)!=phase]
+
+    def accept_quotes(self,res,batch,now,phase=None):
         names={'NSE:'+s+'-EQ':s for s in batch}
         valid=0
         for item in res.get('d') or []:
@@ -478,25 +506,36 @@ class Lens:
             try:p=float(item['v']['lp'])
             except (KeyError,TypeError,ValueError):continue
             if p>0 and math.isfinite(p):
-                self.snap[s]=(p,int(now));valid+=1
+                try:prev=float(item['v']['prev_close_price'])
+                except (KeyError,TypeError,ValueError):prev=0
+                self.quote_prev[s]=prev if math.isfinite(prev) and prev>0 else None
+                if phase is None:self.snap[s]=(p,int(now))
+                else:
+                    self.after_hours[s]=(phase[0],p,int(now))
+                    self.after_pass[s]=phase
+                valid+=1
         return valid
     async def snapshot_loop(self,api):
         while True:
             now=datetime.now(IST);start=time.monotonic()
-            if not self.names or now.weekday()>4 or not 555<=now.hour*60+now.minute<930:
-                self.quote_error='';await asyncio.sleep(5);continue
-            selected=set(self.selected)
-            pending=[s for s in self.names if s not in selected]
+            if not self.names:
+                await asyncio.sleep(3);continue
+            phase,pending=self.pending_quotes(now)
+            if not pending:
+                self.quote_error=''
+                await asyncio.sleep(10);continue
             try:
                 received=0
                 for i in range(0,len(pending),50):
                     batch=pending[i:i+50]
                     res=await self.request(api.quotes,{'symbols':','.join('NSE:'+s+'-EQ' for s in batch)})
-                    received+=self.accept_quotes(res,batch,time.time())
+                    received+=self.accept_quotes(res,batch,time.time(),phase)
                 self.quote_error='' if received==len(pending) else f'Quotes returned {received}/{len(pending)}'
-            except Pause as e:self.quote_error=str(e)
+            except Pause as e:
+                self.quote_error=str(e);await asyncio.sleep(600);continue
             except Exception:self.quote_error='Snapshot refresh interrupted. Retrying.'
-            await asyncio.sleep(max(2,60-(time.monotonic()-start)))
+            # Missing or suspended instruments must not exhaust the daily allowance overnight.
+            await asyncio.sleep(max(2,(180 if phase and self.quote_error else 10 if phase else 60)-(time.monotonic()-start)))
     async def history(self,api,s,now,old=None):
         date=now.date()
         start=date-timedelta(days=345)

@@ -80,6 +80,28 @@ def check():
     with TemporaryDirectory() as tmp:
         from unittest.mock import patch
         with patch('ema20.DATA',Path(tmp)):
+            from datetime import datetime
+            from market_common import IST
+            close_time=datetime(2026,12,31,15,37,tzinfo=IST)
+            daytime=close_time.replace(hour=12)
+            test=Lens(True);test.universe(groups)
+            test.hist['S0']=[['2026-12-30',99,102,98,100,200]]
+            test.tick('S0',int(daytime.timestamp()),102)
+            assert 'S0' not in test.pending_quotes(daytime)[1]
+            phase,pending=test.pending_quotes(close_time)
+            assert phase and len(pending)==400
+            snapshot={'d':[dict(s='ok',n='NSE:S0-EQ',v=dict(lp=106,prev_close_price=100))]}
+            assert test.accept_quotes(snapshot,['S0'],close_time.timestamp(),phase)==1
+            assert 'S0' not in test.pending_quotes(close_time)[1]
+            assert 'S0' in test.pending_quotes(close_time.replace(minute=40))[1]
+            with patch('ema20.time.time',return_value=close_time.timestamp()):
+                row=test.snapshot(Hub())['coverage'][0]
+                assert row['price']==106 and row['prev']==100 and not row['live'] and row['source']=='Quote fetched'
+                assert test.hist['S0'][-1][4]==100 and not test.preview and not test.events
+                test.sessions['Small']='2026-12-31'
+                test.hist['S0'].append(['2026-12-31',100,107,99,105,250])
+                row=test.snapshot(Hub())['coverage'][0]
+                assert row['price']==105 and row['source']=='Daily bar' and row['prev']==100
             log=Lens(True)
             log.preview={'M149':151}
             log.journal('2026-12-30',grid)
