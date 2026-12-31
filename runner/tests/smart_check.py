@@ -6,6 +6,100 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_engine_across_worker_restart(self):
+        from stream_bridge import Link
+        with tempfile.TemporaryDirectory() as tmp:
+            fake=Path(tmp)/'feed_fixture.py'
+            fake.write_text("import sys,time,os\nsys.path.insert(0,"+repr(str(Path(__file__).resolve().parents[1]))+")\n"+"""
+from stream_bridge import run
+def feed(names,engine):
+    while True:
+        engine.write(f'DAY,TEST,{int(time.time())},100,109,98,102,{engine.java.pid}\\n')
+        time.sleep(.05)
+run(feed,engine=True)
+""")
+            def pid(link):
+                for _ in range(60):
+                    for line in link.batch().splitlines():
+                        if line.startswith(b'DAY,TEST,'):return int(line.split(b',')[-1])
+                self.fail('Engine did not emit frames')
+            one=Link()
+            two=Link()
+            try:
+                one.attach(fake,Path.cwd(),['TEST'])
+                first=pid(one)
+                two.info=one.info
+                one.hold=True
+                one.close()
+                self.assertTrue(two.attach(fake,Path.cwd(),['TEST']))
+                self.assertEqual(pid(two),first)
+            finally:
+                one.close()
+                two.close()
+    def test_engine_tickets_and_scope(self):
+        import stream_engine as engine
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine,'dpapi',lambda b,protect:b):
+            data=Path(tmp)
+            info=dict(key='a'*64,protocol=engine.PROTOCOL,names=['TEST'])
+            engine.remember(data,info,'mock-a')
+            self.assertNotIn(b'mock-a',(data/'stream-ticket.dpapi').read_bytes())
+            self.assertIsNone(engine.recover(data,'mock-b'))
+            self.assertEqual(engine.recover(data,'mock-a'),info)
+            with patch.object(engine.time,'time',return_value=time.time()+86401):
+                self.assertIsNone(engine.recover(data,'mock-a'))
+
+    def test_independent_java_candle(self):
+        from stream_bridge import Buffer
+        from stream_engine import Engine
+        import threading
+        out=Buffer()
+        engine=Engine(out,'replay')
+        pump=threading.Thread(target=engine.pump,daemon=True)
+        pump.start()
+        try:
+            from datetime import datetime
+            from market_common import IST
+            t=int(datetime(2026,12,31,9,15,tzinfo=IST).timestamp())
+            engine.write(f'TEST,{t},101,100\n')
+            engine.write(f'TEST,{t+4},104,120\n')
+            engine.write(f'FLUSH,{t+61}\n')
+            frames=b''
+            for _ in range(50):
+                frames+=out.read()
+                if b'B,TEST,1,' in frames:break
+            self.assertIn(f'B,TEST,1,{t},101.0,104.0,101.0,104.0,20,1'.encode(),frames)
+            self.assertIn(b'Q,TEST,',frames)
+        finally:
+            engine.close()
+            pump.join(2)
+
+    def test_cold_chart_without_scan(self):
+        import server
+        from types import SimpleNamespace
+        async def check():
+            rows=[['2026-12-31',10,12,9,11,100]]
+            lens=SimpleNamespace(known=lambda s:True,hist={},caps={'TEST':'Small'},api=object(),
+                chart_lock=asyncio.Lock(),extra_history={},history=AsyncMock(return_value=rows),
+                chart_history=AsyncMock(return_value={'bars':rows}))
+            with patch.object(server,'hub',SimpleNamespace(lens=lens)):
+                for _ in range(2):
+                    self.assertEqual((await server.daily_chart('TEST'))['bars'],rows)
+            lens.history.assert_awaited_once()
+            self.assertEqual(lens.hist,{})
+        asyncio.run(check())
+
+    def test_warm_never_locks_full_history(self):
+        from nse_daily import Exchange
+        with tempfile.TemporaryDirectory() as tmp:
+            svc=Exchange(Path(tmp))
+            svc.read=AsyncMock(return_value={})
+            svc.refresh=AsyncMock()
+            cache=Path(tmp)/'cache'
+            cache.write_text(json.dumps(dict(groups={'Small':['OLD']},hist={'OLD':[['2025-02-01']]})))
+            asyncio.run(svc.warm(cache))
+            svc.read.assert_awaited_once()
+            svc.refresh.assert_not_awaited()
+
     def test_archive_report_fallback(self):
         import nse_archive as a, zipfile
         day=a.date(2025,3,28)

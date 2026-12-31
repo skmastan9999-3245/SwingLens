@@ -203,3 +203,9 @@ body.chartMax #workspace .heading,body.chartMax #workspace .plan{padding:6px 14p
 @media(max-width:740px){aside:has(#stageTabs.geetha){min-height:380px}}
 #scanG[data-state="waiting"]{background:#fff4dc;color:#804600}
 #scanG[data-state="busy"]{background:#eef5ff;color:#244c83}
+#historyProgress{display:block;width:100%;height:4px;border:0;flex:none;appearance:none;background:#e4edf7;accent-color:#147caa}
+#historyProgress[hidden]{display:none}
+#historyProgress::-webkit-progress-bar{background:#e4edf7}
+#historyProgress::-webkit-progress-value{background:#147caa}
+#historyProgress::-moz-progress-bar{background:#147caa}
+#scanG{font-variant-numeric:tabular-nums}

@@ -124,7 +124,7 @@ def _fresh_trade(line, subscribed, now):
 def _retry_idle(elapsed, clock):
     return elapsed>=60 and clock.weekday()<5 and 555<=clock.hour*60+clock.minute<930
 
-async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link=None):
+async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link=None,on_frame=None):
     # One child and one active subscription set at a time. A rotation closes the prior
     # connection before starting another; no simultaneous subscriptions to exceed cap.
     backoff=3
@@ -163,6 +163,23 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link
                     continue
                 if not line:break
                 if line==b'IDLE\n':continue
+                if link and line==b'GAP\n':
+                    link.gaps+=1
+                    receiving=False
+                    if on_state:on_state(names,'FYERS buffer gap · waiting for fresh trades')
+                    continue
+                if link and line.startswith((b'Q,',b'B,')):
+                    if line.startswith(b'Q,'):
+                        _,symbol,t,p,v,_=line.strip().split(b',')
+                        tick=b','.join((symbol,t,p,v))
+                        if _fresh_trade(tick,subscribed,time.time()) and previous.get(symbol)!=tick:
+                            previous[symbol]=tick
+                            last=time.monotonic()
+                            backoff=3
+                            if not receiving and on_state:on_state(names,'FYERS receiving ticks')
+                            receiving=True
+                    on_frame(line.decode('ascii').strip())
+                    continue
                 if line.startswith(b'DAY,'):
                     if on_day:
                         _,symbol,t,o,h,l,c,v=line.decode().strip().split(',')
@@ -182,7 +199,8 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link
                         backoff=3
                         if not receiving and on_state:on_state(names,"FYERS receiving ticks")
                         receiving=True
-                proc.stdin.write(line);await proc.stdin.drain()
+                if not link:
+                    proc.stdin.write(line);await proc.stdin.drain()
         finally:
             if link:await asyncio.to_thread(link.close)
             elif child.returncode is None:
@@ -193,14 +211,14 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link
                     if child.returncode is None:child.kill()
             if not link:await child.wait()
             if on_state:on_state([], "FYERS rotating shortlist" if rotation else "FYERS reconnecting")
-            await send(proc,['RESET'])
+            if not link:await send(proc,['RESET'])
         await asyncio.sleep(3 if rotation else backoff)
         if not rotation:backoff=min(60,backoff*2)
 
 if __name__=='__main__':
     if sys.argv[1:]==['--relay']:
         from stream_bridge import run
-        run(fyers_child)
+        run(fyers_child,engine=True)
     elif len(sys.argv)==3 and sys.argv[1]=='--list':
         fyers_child(json.loads(Path(sys.argv[2]).read_text()))
     else:

@@ -318,7 +318,7 @@ def update_day(lens,s,bar):
         elif h>=p['target'] and not p.get('partial'):p['partial']=day
 
 def snapshot(lens):
-    if not lens or not lens.ready or not lens.last or not lens.api:return {'status':'Waiting for daily history'}
+    if not lens or not lens.ready or not lens.last or not lens.api:return {'status':(getattr(lens,'error','') or getattr(lens,'status','') or 'Waiting for daily history')}
     state=getattr(lens,'geetha',{})
     generation=getattr(lens,'geetha_generation',0)
     if state.get('generation')!=generation or state.get('asof')!=lens.last or state.get('retry',float('inf'))<=time.monotonic():

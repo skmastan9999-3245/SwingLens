@@ -21,17 +21,17 @@ class Buffer:
     def read(self):
         with self.ready:
             if not self.q:self.ready.wait(.1)
-            prefix=b'RESET\n' if self.gap else b''
+            prefix=b'GAP\n' if self.gap else b''
             self.gap=False
             return prefix+b''.join(self.q.popleft() for _ in range(min(512,len(self.q))))
 
 def address(key):
     return r'\\.\pipe\swinglens-feed-'+key[:24] if os.name=='nt' else ('127.0.0.1',0)
 
-def serve(listener,buffer,terminate=os._exit):
+def serve(listener,buffer,terminate=os._exit,expiry=float('inf')):
     deadline=time.monotonic()+30
     def watchdog():
-        while time.monotonic()<deadline:time.sleep(1)
+        while time.monotonic()<deadline and time.time()<expiry:time.sleep(1)
         terminate(0)
     threading.Thread(target=watchdog,daemon=True).start()
     while True:
@@ -45,21 +45,25 @@ def serve(listener,buffer,terminate=os._exit):
                         deadline=time.monotonic()+LEASE
                         conn.send_bytes(b'OK');break
                     if command!=b'READ':break
-                    deadline=time.monotonic()+30
+                    deadline=time.monotonic()+LEASE
                     conn.send_bytes(buffer.read())
         except (EOFError,OSError,AuthenticationError):continue
 
-def run(feed):
+def run(feed,engine=False):
+    from broker_vault import daily_expiry
     config=json.loads(sys.stdin.buffer.readline())
     key=config['key']
     with Listener(address(key),authkey=bytes.fromhex(key)) as server:
         buf=Buffer()
         print(json.dumps(server.address),flush=True)
         def supervise():
-            try:serve(server,buf)
+            try:serve(server,buf,expiry=daily_expiry() if engine else float('inf'))
             finally:os._exit(0)
         threading.Thread(target=supervise,daemon=True).start()
-        feed(config['names'],buf)
+        if engine:
+            from stream_engine import run_engine
+            run_engine(feed,config['names'],buf)
+        else:feed(config['names'],buf)
 
 def connect(info):
     key=info['key']
@@ -89,18 +93,32 @@ class Link:
         self.lock=threading.Lock()
         self.conn=None
         self.frames=collections.deque()
+        self.data=None
+        self.resumed=False
+        self.gaps=0
     def attach(self,script,data,names):
         with self.lock:
+            from stream_engine import PROTOCOL,remember
+            self.data=data if script.name=='feeds.py' else None
+            self.resumed=False
+            self.gaps=0
             if self.info:
+                compatible=self.info.get('protocol')==PROTOCOL and set(names)==set(self.info['names'])
                 try:
                     self.conn=connect(self.info)
-                    if set(names)==set(self.info['names']):return True
+                    if compatible:
+                        self.resumed=True
+                        return True
                     self.command(b'STOP')
                 except (OSError,EOFError,AuthenticationError):pass
                 finally:
-                    if self.conn and set(names)!=set(self.info['names']):self.conn.close()
+                    if self.conn and not compatible:self.conn.close();self.conn=None
                 self.info=None
             self.info,self.conn=spawn(script,data,names)
+            self.info['protocol']=PROTOCOL
+            if self.data:
+                try:remember(data,self.info,os.environ['FYERS_ACCESS_TOKEN'])
+                except (ValueError,OSError,KeyError):pass
             return False
     def command(self,cmd):
         self.conn.send_bytes(cmd)
@@ -121,4 +139,9 @@ class Link:
                 try:self.command(b'HOLD' if self.hold else b'STOP')
                 except (EOFError,OSError):pass
                 finally:self.conn.close();self.conn=None
-            if not self.hold:self.info=None
+            if not self.hold:
+                self.info=None
+                self.resumed=False
+                if self.data:
+                    try:(self.data/'stream-ticket.dpapi').unlink(missing_ok=True)
+                    except OSError:pass

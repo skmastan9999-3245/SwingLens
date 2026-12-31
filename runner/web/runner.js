@@ -354,6 +354,7 @@ async function syncCatalog(l){
 }
 function renderCoverage(changes){
  const term=$('find').value.trim(),cap=$('group').value
+ const browsing=geetha&&!term&&!scanReady&&!universe.some(q=>q.setup)&&universe.length>0
  let list
  if(term){
   if(searchCache?.term!==term||searchCache.universe!==universe){
@@ -365,11 +366,14 @@ function renderCoverage(changes){
     latestReport?.lens?.directoryDate===undefined?'Tracked only · Update runner for NSE search':'Tracked only · Loading NSE directory'
   const hint=source+' · '+(results.length>80?'Top 80 of ':'')+results.length+' results · All tabs'
   if($('searchHint').textContent!==hint)text('searchHint',hint)
+ }else if(browsing){
+  list=universe.filter(q=>!cap||q.cap===cap)
+  text('searchHint','Browse '+list.length+' tracked stocks · Stage results pending')
  }else if(geetha){
   list=universe.filter(q=>(!cap||q.cap===cap)&&q.setup?.stage===stages[tab])
   list.sort((a,b)=>Number(b.match)-Number(a.match)||Number(!!b.setup?.preferred)-Number(!!a.setup?.preferred)||(b.setup?.rs||0)-(a.setup?.rs||0))
  }else list=universe.filter(r=>(tab==='market'||(tab==='saved'?watch.includes(r.s):tab==='preview'?r.preview:r.match))&&(!cap||cap===r.cap))
- $('searchHint').hidden=!term
+ $('searchHint').hidden=!term&&!browsing
  const root=$('all')
  if(root.children.length!==list.length){
   root.replaceChildren(...list.map(()=>{
@@ -409,8 +413,8 @@ for(const id of ['market','saved','preview','matches'])$(id).onclick=()=>{
  $('find').value='';$('group').value='';$('all').parentNode.scrollTop=0
  renderTabs();renderCoverage()
  const first=$('all').firstChild
- if(first&&(reviewG||!$('all').querySelector('.selected')))choose(first.dataset.s)
- if(first)selectG=false
+ if(first&&(!geetha||universe.some(q=>q.setup))&&(reviewG||!$('all').querySelector('.selected')))choose(first.dataset.s)
+ if(first&&(!geetha||universe.some(q=>q.setup)))selectG=false
 }
 try{const t=local?.getItem('desk-tab');if(['market','saved','preview','matches'].includes(t))tab=t}catch{}
 function renderTabs(){
@@ -449,7 +453,14 @@ $('star').onclick=()=>chosen&&toggleWatch(chosen)
 $('totals').onclick=$('rulesBtn').onclick=()=>{showQuality();$('help').showModal()}
 function showQuality(){
  if(geetha){
-  $('quality').replaceChildren();text('gate',$('scanG').textContent);return
+  $('quality').replaceChildren()
+  if(rawDesk?.lens){
+   const details=document.createElement('section')
+   details.textContent=health(rawDesk)
+   details.style.whiteSpace='pre-line'
+   $('quality').append(details)
+  }
+  text('gate',$('scanG').textContent);return
  }
  const l=latestReport?.lens
  if(!l)return
@@ -666,7 +677,7 @@ function liveAlerts(l){
  const active=l.coverage.filter(q=>q.preview).length
  const open=l.rows.filter(q=>q.entry).length
  $('liveNotice').hidden=false
- const summary=geetha&&!scanReady&&!l.rows.length&&!l.exits.length?'Breakout · Scan incomplete':geetha?'Breakout  ›  '+(l.rows.length-open)+' pending · '+open+' open · '+l.exits.length+' exits':'Alerts  ›   '+active+' previews · '+(l.rows.length-open)+' pending · '+open+' open'
+ const summary=geetha&&!scanReady&&!l.rows.length&&!l.exits.length?'Breakout alerts · Scan pending':geetha?'Breakout  ›  '+(l.rows.length-open)+' pending · '+open+' open · '+l.exits.length+' exits':'Alerts  ›   '+active+' previews · '+(l.rows.length-open)+' pending · '+open+' open'
  if($('liveNotice').textContent!==summary)text('liveNotice',summary)
  if(!$('liveLog').open)return
  const data=alertRows(l,$('logFilter').value)
@@ -691,7 +702,7 @@ function liveAlerts(l){
  while(root.rows.length>data.length)root.deleteRow(-1)
 }
 function track(l,now){
- text('sources',[l.historySource,l.archiveStatus].filter(Boolean).join(' · '))
+ text('sources',[rawDesk?.engine?'Stream engine · '+rawDesk.engine:'',l.historySource,l.archiveStatus].filter(Boolean).join(' · '))
 
  $('tracking').hidden=false
  universe=l.coverage;syncCatalog(l);watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events)
@@ -774,6 +785,7 @@ function summary(d){
 function health(d){
  const l=d.lens
  const lines=[d.status,l.status+' · '+l.done+'/'+l.total+' stock histories',l.subscribed+' requested · '+l.coverage.filter(r=>r.live).length+' fresh trades']
+ if(d.engine)lines.push('Independent FYERS + Java engine · '+d.engine+' · Buffer gaps '+(d.engineGaps||0))
  for(const cap of ['Small','Mid']){
   const group=l.coverage.filter(r=>r.cap===cap),last=l.sessions[cap]
   const missing=group.filter(r=>!r.history||(last&&r.history<last))
@@ -876,7 +888,8 @@ function geethaLens(l){
  const setups=new Map([...plans,...watching].map(p=>[p.s,p]))
  const summary=[g.status||'Starting scan',g.total?g.done+'/'+g.total+' checked':'',g.reused?g.reused+' reused':'',g.asof,g.missing?g.missing+' incomplete':'',g.retryIn?'Retry in ~'+Math.ceil(g.retryIn/60)+' min':''].filter(Boolean).join(' · ')
  $('scanG').dataset.state=geethaComplete(g)?'ok':g.busy?'busy':'waiting'
- text('scanG',summary)
+ text('scanG',!l.ready && l.status ? (l.error||l.status) : summary)
+ if(!l.ready&&!l.error)$('scanG').dataset.state='busy'
  const coverage=l.coverage.map(q=>{
   const setup=setups.get(q.s)
   return {...q,setup,preview:null,match:!!setup?.signal,gate:setup?'Pivot ₹'+fmt(setup.pivot):'No qualifying setup'}
@@ -897,7 +910,7 @@ function feedLabel(d){
  const session=clock.getUTCDay()%6!==0&&mins>=555&&mins<930
  if(d.lens.coverage.some(q=>q.live))return raw
  const legacy=raw==='FYERS reconnecting; awaiting fresh trades'
- if(!session&&(legacy||raw.includes('socket open')||raw.includes('receiving ticks')))
+ if(!session&&(legacy||raw.includes('socket open')||raw.includes('receiving ticks')||raw.includes('waiting for fresh trades')))
   return 'Outside regular hours · No fresh ticks'
  if(legacy||raw.includes('receiving ticks'))return 'FYERS · No recent trades'
  return raw
@@ -938,10 +951,20 @@ function display(d){
   return message('Connect your FYERS account','The runner is ready. Use your saved connection or sign in on a separate tab. Your dashboard stays open.','login')
  }
  const error=d.error||l.error||l.watchError
+ const base=rawDesk.lens
+ const reports=/^NSE daily reports (\d+) \/ (\d+)/.exec(base.status||'')
+ const meter=$('historyProgress')
+ meter.hidden=!!error||(base.ready&&(!geetha||!scanG?.busy))
+ if(!meter.hidden){
+  const [done,total]=reports?[+reports[1],+reports[2]]:base.ready?[scanG?.done,scanG?.total]:[base.done,base.total]
+  if(total){meter.max=total;meter.value=done||0}
+  else meter.removeAttribute('value')
+ }
  rows=l.rows;scanReady=l.ready;track(l,d.now)
  status(error?'Check FYERS':l.limit>100?'FYERS · Prime mode':'FYERS · Standard',!error)
- text('state',error||(geetha?l.done+'/'+l.total+' stock histories · '+(scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||'…')+' histories'+(l.reused?' · '+l.reused+' reused':'')))
- text('feed',[feedLabel(d),l.quoteError,l.logError].filter(Boolean).join(' · '))
+ text('state',error||(!base.ready&&base.status?base.status+(reports?'':' · '+base.done+'/'+base.total+' histories'):geetha&&l.ready?l.done+'/'+l.total+' stock histories · '+(scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||'…')+' histories'+(l.reused?' · '+l.reused+' reused':'')))
+ text('feed',[feedLabel(d),d.engineGaps?'Stream buffer gap · '+d.engineGaps:'',l.quoteError,l.logError].filter(Boolean).join(' · '))
+ $('feed').title=d.engine?'Independent FYERS + Java engine · '+d.engine:''
  text('updated',(l.capDate?'₹1,500–<75,000 cr · '+l.capDate.split('-').reverse().join('-')+' · ':'')+(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
  $('workspace').hidden=false;$('empty').hidden=true
  if(!manual||(!universe.some(x=>x.s===chosen)&&!directory.has(chosen))){

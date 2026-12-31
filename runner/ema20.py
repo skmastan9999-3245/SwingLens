@@ -714,6 +714,7 @@ class Lens:
                                 del self.hist[symbol]
                     for i,s in enumerate(self.names):
                         if s in self.hist:continue
+                        self.status=f'FYERS history · checking {i+1}/{len(self.names)}'
                         try:bars=await self.history(api,s,now,prior.get(s))
                         except Pause:raise
                         except (OSError,ValueError,KeyError,TypeError):bars=[]

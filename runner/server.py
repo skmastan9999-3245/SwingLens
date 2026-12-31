@@ -113,6 +113,8 @@ class Hub:
     def snapshot(self):
         now=time.time()
         return dict(recoveries=list(self.recoveries),build=BUILD,version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
+            engine=('Reattached' if stream_link.resumed else 'Running') if stream_link and stream_link.conn else None,
+            engineGaps=stream_link.gaps if stream_link else 0,
             mode=MODE,status=self.status,error=self.error,now=int(now),
             dashboardActive=bool(self.listeners) or (last_dashboard is not None and time.monotonic()-last_dashboard<4),
             updateOffer=update_offer(),releaseCheck=release_check(),
@@ -122,6 +124,12 @@ class Hub:
 hub=Hub()
 
 async def feed_loop():
+    if stream_link and MODE.startswith('fyers'):
+        if not os.getenv('FYERS_ACCESS_TOKEN'):raise ValueError('FYERS token required')
+        # The managed desktop has no Redis and consumes completed Java frames directly.
+        return await fyers(None,CFG,link=stream_link,on_frame=hub.apply,
+            selection=lambda:stream_link.info['names'] if stream_link.info and not hub.lens.names else hub.lens.wire_names(),
+            on_state=hub.feed_state,on_day=hub.lens.daily_tick,limit=hub.lens.limit)
     args=['java','-cp',str(ROOT/'build'),'Market',MODE]
     if MODE=='kite':
         hub.status='Loading NSE instrument master'
@@ -148,7 +156,7 @@ async def feed_loop():
         if MODE!='kite':
             if MODE.startswith('fyers'):
                 writer=asyncio.create_task(fyers(proc,CFG,
-                    link=stream_link,selection=lambda:stream_link.info["names"] if stream_link and stream_link.info and not hub.lens.names else hub.lens.wire_names(),
+                    selection=hub.lens.wire_names,
                     on_state=hub.feed_state,on_day=hub.lens.daily_tick,limit=5000 if MODE=='fyers-prime' else 100))
             else:writer=asyncio.create_task({'replay':demo,'csv':replay_file}[MODE](proc,*(() if MODE=='replay' else (CFG,))))
             finished,_=await asyncio.wait([reader,writer],return_when=asyncio.FIRST_COMPLETED)
@@ -238,7 +246,9 @@ async def switch_mode(mode,token=None,retained=None):
             try:
                 if token:os.environ['FYERS_ACCESS_TOKEN']=token
                 else:os.environ.pop('FYERS_ACCESS_TOKEN',None)
-                if stream_link and retained:stream_link.info=retained
+                if stream_link and token:
+                    from stream_engine import recover
+                    stream_link.info=retained or recover(DATA,token)
                 MODE=mode;LIVE=mode!='replay';SMART=mode in ('fyers-smart','fyers-prime')
                 hub=Hub();await start_services()
             except Exception:
@@ -668,7 +678,7 @@ async def geetha_results(symbol:str='',markers:bool=False):
 async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=''):
     lens=hub.lens
     if not lens or not lens.known(symbol):return {'bars':[]}
-    if symbol not in lens.caps and interval in ('D','W','M'):
+    if not lens.hist.get(symbol) and interval in ('D','W','M') and not entries:
         try:
             async with lens.chart_lock:
                 cached=lens.extra_history.get(symbol)

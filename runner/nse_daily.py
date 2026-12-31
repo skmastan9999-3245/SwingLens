@@ -1,5 +1,6 @@
 """Public NSE cash-market final bhavcopies. Never use intraday prices as history."""
 import asyncio, csv, io, json, math, os, tempfile, time, zipfile
+from pathlib import Path
 from collections import Counter
 from datetime import date, datetime, timedelta
 import requests
@@ -142,32 +143,32 @@ class Exchange:
         async with self.lock:
             for path in self.dir.glob('????-??-??.json'):
                 if path.stem<str(first):path.unlink(missing_ok=True)
-            total=(last-start).days+1
-            for n in range(total):
-                if progress:progress(n+1,total)
-                day=str(last-timedelta(days=n))
-                rows=await self.read(day)
-                if not rows:
-                    if not reports and n>=6:raise ValueError('NSE data not published')
-                    continue
-                group={s:rows[s] for s in names if s in rows}
-                if len(group)<(.5 if reports else .8)*len(names):raise ValueError('Insufficient NSE coverage')
-                reports[day]=group
+            calendar=set(Path(__file__).with_name('nse_sessions.txt').read_text().splitlines())
+            dates=[str(last-timedelta(days=n)) for n in range((last-start).days+1)]
+            dates=[d for d in dates if not '2022-01-01'<=d<='2026-12-31' or d in calendar]
+            total=len(dates)
+            # Keep requests bounded. Each validated report is checkpointed
+            # separately, even if a neighbouring date needs broker fallback.
+            for offset in range(0,total,3):
+                batch=dates[offset:offset+3]
+                if progress:progress(offset,total)
+                results=await asyncio.gather(*(self.read(d) for d in batch),return_exceptions=True)
+                for n,(day,rows) in enumerate(zip(batch,results),offset):
+                    if isinstance(rows,BaseException):raise rows
+                    if not rows:
+                        if day in calendar:raise ValueError('Expected NSE session missing')
+                        if not reports and n>=6:raise ValueError('NSE data not published')
+                        continue
+                    group={s:rows[s] for s in names if s in rows}
+                    if len(group)<(.5 if reports else .8)*len(names):raise ValueError('Insufficient NSE coverage')
+                    reports[day]=group
+            if progress:progress(total,total)
 
         return reports
 
     async def warm(self, cache):
-        # Preload incremental reports before login. The live lens owns its
-        # rolling cache once signed in, so this task only writes dated reports.
-        now=datetime.now(IST)
+        # A pre-login task must never own the full cold-start backfill.
         try:
-            data=await asyncio.to_thread(lambda:json.loads(cache.read_text()))
-            names=[s for group in data['groups'].values() for s in group]
-            if names and data['hist']:
-                await self.refresh(data['hist'],names,now)
-            else:raise KeyError('Cold start')
-        except (FileNotFoundError,KeyError):
             async with self.lock:
-                try:await self.read(cutoff(now))
-                except Exception:pass
+                await self.read(cutoff(datetime.now(IST)))
         except Exception:pass
