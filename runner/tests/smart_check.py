@@ -6,6 +6,27 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_ema_archive_peers_and_exit(self):
+        from ema20 import archive_replay
+        from nse_archive import Archive
+        from datetime import date,timedelta
+        members=['TEST']+[f'PEER{i}' for i in range(9)]
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=Archive(Path(tmp))
+            archive.prepare()
+            bars=[]
+            for i in range(130):
+                d=str(date(2025,1,1)+timedelta(days=i))
+                v=100+i
+                bars.append([d,v,v+2,v-1,v,100])
+                archive.store(d,{s:[d,v,v+2,v-1,v,100,v-1] for s in members[1:]})
+            with patch('ema20.setup',side_effect=lambda b,e,i:i==100):
+                events=archive_replay(archive,'TEST',members,bars,'2026-01-01')
+                self.assertEqual(len(events),1)
+                self.assertEqual(events[0]['opened'],bars[101][0])
+                self.assertEqual(events[0]['reason'],'Target')
+                self.assertEqual(archive_replay(archive,'TEST',members+['NO1','NO2'],bars,'2026-01-01'),[])
+
     def test_engine_across_worker_restart(self):
         from stream_bridge import Link
         with tempfile.TemporaryDirectory() as tmp:
@@ -439,6 +460,9 @@ run(feed,engine=True)
         self.assertEqual(now()[2][0]['reason'],'Trailing stop')
         for i in range(130):add(119,120,117,100)
         historic=replay('TEST','Small',bars,market)
+        for stage in ('Rally','Consolidation','Ready'):
+            self.assertTrue(any(t['stage']==stage and t['review']<bars[-120][0] for t in historic))
+        self.assertEqual([t for t in historic if t.get('opened')==active['opened']][0]['trail'],half['trail'])
         self.assertTrue(any(t.get('opened')==active['opened'] and t.get('reason')=='Trailing stop' for t in historic))
         from geetha import update_day
         from types import SimpleNamespace

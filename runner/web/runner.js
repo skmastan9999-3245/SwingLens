@@ -250,7 +250,7 @@ function message(title,hint,action=''){
 }
 function offline(reason){
  $('mobile').hidden=true;$('compareDesk').close()
- pastKey='';pastTrades=[];replayCache.clear();rawDesk=scanG=reviewG=null;nextG=0;latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
+ pastKey='';pastTrades=[];pastBases=[];replayCache.clear();rawDesk=scanG=reviewG=null;nextG=0;latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
  text('transport','')
  $('tracking').hidden=true
  if(reason.includes('valid pairing'))sending=null
@@ -509,7 +509,7 @@ function historyRows(s,bars,through,replay,plans,exits){
  }
  return [...trades.values()].sort((a,b)=>b.signal.localeCompare(a.signal))
 }
-let pastKey='',pastTrades=[],pastRetry=0
+let pastKey='',pastTrades=[],pastBases=[],pastRetry=0
 const replayCache=new Map()
 function verifiedTrades(symbol,records){
  const unique=new Map()
@@ -524,9 +524,9 @@ function showPast(symbol){
  if(key===pastKey&&Date.now()<pastRetry)return
  const cached=replayCache.get(key)
  if(cached&&Date.now()<cached.until){
-  pastKey=key;pastTrades=cached.items;pastRetry=cached.until;return
+  pastKey=key;pastTrades=cached.items;pastBases=cached.bases||[];pastRetry=cached.until;return
  }
- if(!pastKey.startsWith([epoch,symbol,geetha,day,''].join('|')))pastTrades=[]
+ if(!pastKey.startsWith([epoch,symbol,geetha,day,''].join('|'))){pastTrades=[];pastBases=[]}
  pastKey=key;pastRetry=Infinity
  const isG=geetha
  const path=(isG?'/api/geetha?markers=true&symbol=':'/api/chart?interval=D&entries=true&symbol=')+encodeURIComponent(symbol)
@@ -536,11 +536,13 @@ function showPast(symbol){
    const result=await api(path)
    if(pastKey!==key||isG!==geetha||symbol!==chosen)return
    const items=isG?result.records:result.replay?.exits
+   if(!paging&&(result.partial||result.replay?.partial))text('historyState','Partial replay · Waiting for aligned history')
    if(!items)throw Error()
    pastTrades=verifiedTrades(symbol,items)
-   pastRetry=Date.now()+(result.partial||!isG&&!result.replay.status?.startsWith('Model replay')?30000:300000)
+   pastBases=isG?items.filter(t=>t.s===symbol&&t.asof&&t.peak&&!t.opened):[]
+   pastRetry=Date.now()+(result.partial||result.replay?.partial||!isG&&!result.replay.status?.startsWith('Model replay')?30000:300000)
    if(replayCache.size>=80)replayCache.delete(replayCache.keys().next().value)
-   replayCache.set(key,{items:pastTrades,until:pastRetry})
+   replayCache.set(key,{items:pastTrades,bases:pastBases,until:pastRetry})
    draw()
   }catch{if(pastKey===key)pastRetry=Date.now()+120000}
  },45)
@@ -569,7 +571,7 @@ $('entries').onclick=async()=>{
    if(id!==entryRequest||!$('entryDialog').open||!geetha||s!==chosen)return
    if(data.error){text('entryScope',data.error);return}
    pastTrades=verifiedTrades(s,data.records)
-   text('entryScope',pastTrades.length+' model entries · '+data.bars[0][0]+' to '+data.bars.at(-1)[0]+' · '+(data.partial?'Partial replay · ':'')+'Nifty from '+(data.benchmarkFrom||'recent history')+' · Stages for last 120 sessions. Select a date to review.')
+   text('entryScope',pastTrades.length+' model entries · '+data.bars[0][0]+' to '+data.bars.at(-1)[0]+' · '+(data.partial?'Partial replay · ':'')+'Nifty from '+(data.benchmarkFrom||'recent history')+' · Stages across aligned history. Select a date to review.')
    draw()
    text('entryEmpty',data.records.length?'':'No qualifying pattern in the available history.')
    for(const t of data.records){
@@ -1141,7 +1143,7 @@ const canvas=$('plot').querySelector('canvas'),ctx=canvas.getContext('2d')
 let selectedExit=null,chartError='',geometry,drag=null,draft=null,mouseY=0,book=null
 const intraday=()=>/^\d+$/.test($('tf').value)
 function resetView(){
- pastKey='';pastTrades=[];reviewG=null
+ pastKey='';pastTrades=[];pastBases=[];reviewG=null
  viewId++;paging=false;retryOlder=0;oldest='';text('historyState','')
  closeInk()
  chartData=[];fetched=offset=0;fitPrice();hover=-1;editing=drag=draft=null;chartError=''
@@ -1417,7 +1419,21 @@ function chartStudies(bars,period,mode){
   studyMemo={bars,key,values:seriesValues(bars,intraday(),period,mode)}
  return studyMemo.values
 }
+// A change calculated at a daily close takes effect at the next session.
+function stopSegments(t,start,finish,pos){
+ let value=t.geetha?t.support:t.entry*.93
+ const result=[]
+ for(const [day,stop] of t.trail||[]){
+  const next=pos.get(day)+1
+  if(!Number.isFinite(next)||next>finish)continue
+  if(next>start)result.push([start,next-1,value])
+  start=Math.max(start,next);value=stop
+ }
+ result.push([start,finish,value])
+ return result
+}
 function draw(){
+ $('tradeReview').hidden=true
  const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1
  geometry=null
  if(w<110||h<95)return
@@ -1455,13 +1471,22 @@ function draw(){
  const studies=(ha||rs||mc||overlays.length)?chartStudies(all,period,$('maType').value).slice(first,first+a.length):[]
  const pastVisible=tf==='D'&&!reviewG&&$('marks').checked?verifiedTrades(r.s,[...pastTrades,...events].filter(t=>!!t.geetha===geetha)):[]
  const visible=day=>pos.has(day)&&pos.get(day)>=0&&pos.get(day)<a.length
- const historyTrade=offset>0&&!visible(r.opened)&&!visible(r.signal)&&!visible(r.setup?.asof)?
-  pastVisible.filter(t=>t.day&&(visible(t.opened)||visible(t.day))).sort((p,q)=>q.opened.localeCompare(p.opened))[0]:null
- const ex=selectedExit?.s===r.s?selectedExit:historyTrade
+ const ex=selectedExit?.s===r.s?selectedExit:null
+ const historical=ex||reviewG?[]:pastVisible.filter(t=>t.day&&t.signal!==r.signal&&t.opened<=a.at(-1)[0]&&t.day>=a[0][0])
+ const detailed=tf==='D'&&$('marks').checked
  const v=ex?.pattern?null:tradeLevels(r,r.signal?r:null,ex)
- const levels=$('marks').checked&&v?[[v.estimate?(geetha?'Pivot':'Ref'):'Entry',v.ref,'#245cb0'],[geetha?(v.estimate?'Est 2R':'Target 2R'):v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
- if(ex&&levels.length)levels.push(['Exit',ex.price,'#7848b7'])
+ const active=ex||r
+ const trades=historical.slice()
+ if(detailed&&active.opened&&active.entry&&active.opened<=a.at(-1)[0]&&(!active.day||active.day>=a[0][0]))trades.push(active)
+ const levels=$('marks').checked&&v&&(!detailed||!active.opened)&&(!offset||visible(r.signal)||visible(r.setup?.asof))?
+  [[v.estimate?(geetha?'Pivot':'Ref'):'Entry',v.ref,'#245cb0'],[geetha?(v.estimate?'Est 2R':'Target 2R'):v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
  const vals=a.flatMap(b=>[b[2],b[3]])
+ for(const t of trades){
+  const lv=tradeLevels(r,null,t)
+  vals.push(lv.ref,lv.target,t.geetha?t.support:lv.stop)
+  if(t.third)vals.push(t.third)
+  if(t.price&&t.day)vals.push(t.price)
+ }
  if($('ema').checked)vals.push(...a.map(b=>b[6]))
  if(scale===1&&(offset===0||ex||a.some(b=>b[0]===r.opened)))vals.push(...levels.map(l=>l[1]))
  for(const study of studies){
@@ -1526,8 +1551,24 @@ function draw(){
   for(let i=1;i<studies.length;i++)if(studies[i-1][key]!=null&&studies[i][key]!=null)
    line(x(i-1),y(studies[i-1][key]),x(i),y(studies[i][key]),color)
  }
- const pattern=ex||r.setup
- if($('marks').checked&&tf==='D'&&geetha&&pattern?.geetha){
+ // Consolidate successive observations of one impulse. A confirmed
+ // breakout takes priority over the earlier developing base on the chart.
+ const bases=new Map()
+ if(detailed&&geetha){
+  const add=p=>{
+   if(!p?.geetha||!p.peak||!p.start||!pos.has(p.start[0])||!pos.has(p.peak[0])||p.start[0]>a.at(-1)[0]||(p.signal||p.asof)<a[0][0])return
+   for(const [key,other] of bases){
+    if(!other.opened&&other.start[0]===p.start[0])bases.delete(key)
+   }
+   bases.set(p.peak[0],p)
+  }
+  if(!reviewG&&!ex){
+   for(const p of [...pastBases].reverse())if(p.s===r.s)add(p)
+   for(const t of pastVisible)add(t)
+  }
+  add(ex||r.setup)
+ }
+ for(const pattern of bases.values()){
   const p=pattern,px=t=>x(slotFor(t))
   const [day,low]=p.start,[top,high]=p.peak
   const left=px(day),right=px(top),last=px(p.signal||p.asof)
@@ -1553,10 +1594,10 @@ function draw(){
    measure(left,right,low,high,blue,'Rally',' · '+p.days+' bars')
    if(p.stage!=='Rally'){
     const floor=p.waves.length?Math.min(...p.waves.map(w=>w[2])):p.support
-    measure(right,last,high,floor,purple,p.waves.length?'VCP':'Base')
+    measure(right,last,high,floor,p.stage==='Consolidation'?'#ac780b':purple,p.waves.length?'VCP':'Base')
     const [anchor,resistance]=p.resistance
     const slope=(y(resistance)-y(high))/(px(anchor)-right||1)
-    const edge=Math.min(end,last+step*6)
+    const edge=Math.min(end,last+(p.day||p.asof!==r.setup?.asof?0:step*6))
     line(right,y(high),edge,y(high)+(edge-right)*slope,blue)
     for(const [from,at,price,to] of p.waves){
      const mid=px(at),bottom=y(price)+6
@@ -1571,15 +1612,10 @@ function draw(){
      }
     }
     if(p.waves.length){
-     line(px(p.waves.at(-1)[0]),y(p.pivot),Math.min(end,last+step*7),y(p.pivot),teal)
-     let prev=px(p.opened||p.signal||p.asof),stop=p.support
-     for(const [t,value] of p.trail||[]){
-      line(prev,y(stop),px(t),y(stop),'#cf4c52')
-      line(px(t),y(stop),px(t),y(value),'#cf4c52')
-      stop=value;prev=px(t)
-     }
+     line(px(p.waves.at(-1)[0]),y(p.pivot),edge,y(p.pivot),teal)
+     if(p.stage==='Ready'&&last>=0&&last<end&&step>=6)label('Pivot '+fmt(p.pivot),Math.min(last,end-105),y(p.pivot),teal)
      if(p.partial&&px(p.partial)>=0&&px(p.partial)<end)label('½ at 2R',px(p.partial),y(p.target)-15,teal)
-     if(v&&last>=0&&last<end){
+     if(v&&p===r.setup&&!p.opened&&last>=0&&last<end){
       const at=Math.min(end-116,Math.max(14,last+18))
       arrow(at,y(v.ref),y(v.target),teal)
       arrow(at+10,y(v.ref),y(v.stop),'#bc374a')
@@ -1589,8 +1625,8 @@ function draw(){
    ctx.restore()
   }
  }
- if($('marks').checked&&tf==='D'&&!geetha&&!ex?.pattern){
-  const signal=pos.get(ex?.signal||r.signal)
+ if(detailed&&!geetha&&!ex?.pattern)for(const t of [...historical,active]){
+  const signal=pos.get(t.signal)
   if(signal!=null&&signal>=0&&signal<a.length){
    const idx=signal+first
    if(idx>=26){
@@ -1683,28 +1719,71 @@ function draw(){
   ctx.fillStyle=i>=a.length?'#2866b7':'#65758b';ctx.fillText(labelText,px,h-6)
   edge=px+size+15
  })
- if($('marks').checked&&$('tf').value==='D'){
-  const trade=ex||r
-  if(!reviewG&&!selectedExit){
-   for(const t of pastVisible){
-    if(t.signal===trade.signal)continue
-    for(const [day,value,name,color,dir] of [[t.opened,t.entry,'Entry','#2557b4',1],[t.day,t.price,'Exit','#7943ae',-1]]){
-     const j=day?pos.get(day):null
-     if(j==null||j<0||j>=a.length||!Number.isFinite(value))continue
-     const px=x(j),py=Math.min(base-12,Math.max(12,y(value)))
-     line(px,py,px,py+dir*10,color)
-     line(px-4,py+dir*5,px,py,color);line(px+4,py+dir*5,px,py,color)
-     if(step>=7||hover>=0&&index(hover)===j)label(name+' '+fmt(value),px-30,Math.min(base-9,py+dir*21),color)
-     else label(name==='Entry'?'E':'X',px-8,Math.min(base-9,py+dir*21),color)
-    }
+ if(detailed){
+  const occupied=[]
+  const cursor=hover<0?-1:index(hover)
+  const blue='#235fa9',red='#be394c',green='#007e68',purple='#7546a3'
+  const stamps=[]
+  function tag(name,value,at,color){
+   const caption=name+' '+fmt(value),size=ctx.measureText(caption).width+10
+   const left=Math.max(0,Math.min(end-size,at))
+   const py=y(value)
+   for(const delta of [0,-18,18,-36,36]){
+    const top=py+delta
+    if(top<9||top>base-9||occupied.some(([x1,x2,y1])=>left<x2+3&&left+size>x1-3&&Math.abs(top-y1)<17))continue
+    occupied.push([left,left+size,top])
+    label(caption,left,top,color)
+    return
    }
   }
-  for(const [day,caption,color] of [[trade.signal,trade.pattern?'Pattern':'Signal','#7860b6'],[trade.opened,'Entry','#245cb0'],[ex?.day,'Exit','#7848b7']]){
-   const j=a.findIndex(b=>b[0]===day)
-   if(j<0)continue
-   const py=caption==='Entry'?base-13:caption==='Exit'?35:12
-   line(x(j),0,x(j),base,color,[2,5])
-   label(caption+' '+displayDate(day),x(j)-50,py,color)
+  for(const t of trades){
+   const begin=pos.get(t.opened),finish=t.day?pos.get(t.day):all.length-first-1
+   if(begin==null||finish==null||finish<begin)continue
+   const left=Math.max(1,x(begin)-step/2),right=Math.min(end,x(finish)+step/2)
+   const lv=tradeLevels(r,null,t)
+   const stops=stopSegments(t,begin,finish,pos)
+   const over=cursor>=0&&cursor>=begin&&cursor<=finish
+   const prefix=t.day?'Past ':''
+   const show=over||trades.length===1||right-left>=95
+   function level(name,value,color,dash){
+    line(left,y(value),right,y(value),color,dash)
+    if(show)stamps.push([prefix+name,value,left,color,over])
+   }
+   level('Entry',t.entry,blue,[])
+   level(t.geetha?'2R':'Target',lv.target,green,[5,3])
+   if(t.third)level('3R',t.third,green,[2,4])
+   let currentStop=stops[0][2]
+   for(const [from,to,value] of stops){
+    if(to<0||from>=a.length)continue
+    const x1=Math.max(1,x(from)-step/2),x2=Math.min(end,x(to)+step/2)
+    line(x1,y(value),x2,y(value),red)
+    if(from>begin&&from>=0)line(x1,y(currentStop),x1,y(value),red)
+    currentStop=value
+    if(show&&(!over||cursor>=from&&cursor<=to)&&(over||to>=Math.min(finish,a.length-1)))stamps.push([prefix+'SL',value,x1,red,over])
+   }
+   for(const [slot,value,color,dir] of [[begin,t.entry,blue,1],[finish,t.price,purple,-1]]){
+    if(slot<0||slot>=a.length||!Number.isFinite(value)||dir<0&&!t.day)continue
+    const px=x(slot),py=y(value)
+    line(px,py,px,py+dir*11,color)
+    line(px-4,py+dir*5,px,py,color);line(px+4,py+dir*5,px,py,color)
+    if(dir<0&&show)stamps.push(['Past Exit',value,px+5,color,over])
+   }
+   if(over){
+    const held=finish-begin+1
+    const stop=stops.find(([lo,hi])=>cursor>=lo&&cursor<=hi)[2]
+    const move=t.day?(t.price/t.entry-1)*100:null
+    const outcome=t.day?'Exit ₹'+fmt(t.price)+' · '+(t.reason||'Model exit')+' · '+(move>=0?'+':'')+move.toFixed(2)+'% price change':'Open'
+    text('tradeReview',displayDate(t.opened)+' → '+(t.day?displayDate(t.day):'Latest')+' · '+held+' bars\nEntry ₹'+fmt(t.entry)+'   SL ₹'+fmt(stop)+'   '+(t.geetha?'2R':'Target')+' ₹'+fmt(lv.target)+(t.third?'   3R ₹'+fmt(t.third):'')+'\n'+outcome)
+    $('tradeReview').style.left=hover>end/2?'10px':'auto'
+    $('tradeReview').style.right=hover>end/2?'auto':'78px'
+    $('tradeReview').hidden=false
+   }
+  }
+  stamps.sort((a,b)=>Number(b[4])-Number(a[4])).forEach(args=>tag(...args))
+  if(visible(active.signal)){
+   const at=x(pos.get(active.signal))
+   line(at,0,at,base,purple,[2,5])
+   label((active.pattern?'Pattern ':'Signal ')+displayDate(active.signal),at-50,12,purple)
   }
  }
  const used=[]
@@ -1715,7 +1794,7 @@ function draw(){
   let tag=py
   while(used.some(k=>Math.abs(k-tag)<17))tag+=17
   if(tag>base){tag=py;while(used.some(k=>Math.abs(k-tag)<17))tag-=17}
-  used.push(tag);label((historyTrade&&ex===historyTrade?'Past ':'')+title+' '+fmt(value),end-(historyTrade?135:100),tag,color)
+  used.push(tag);label(title+' '+fmt(value),end-100,tag,color)
   if(title==='Entry'||title==='Exit'){
    const day=title==='Exit'?ex.day:ex?.opened||r.opened
    const i=a.findIndex(b=>b[0].slice(0,10)===day)

@@ -332,26 +332,28 @@ def snapshot(lens):
 
 def replay(symbol,cap,bars,market):
     """Only use candles closed by each review date. Keep the last day of each stage."""
-    records=[]
+    active,_,closed=scan(symbol,cap,bars,market,window=len(bars))
+    records=[dict(p,review=p['day']) for p in closed]
+    if active:
+        records.append(dict(active,review=bars[-1][0]))
+    trades=list(records)
     previous=None
-    for end in range(max(220,len(bars)-119),len(bars)+1):
-        plan,watch,events=scan(symbol,cap,bars[:end],market)
-        event=next((e for e in events if e['day']==bars[end-1][0]),None)
-        p=event or plan or watch
+    # Reconstruct each day's stage from that prefix only. A zero window checks
+    # the current base without rescanning old breakouts on every single day.
+    for end in range(220,len(bars)+1):
+        day=bars[end-1][0]
+        if any(t['signal']<=day<=t['review'] for t in trades):
+            previous=None
+            continue
+        _,p,_=scan(symbol,cap,bars[:end],market,window=0)
         if not p:
-            previous=None;continue
-        key=(p['stage'],p.get('signal'),bool(p.get('entry')),bool(p.get('partial')),p.get('day'))
-        item=dict(p,review=bars[end-1][0])
+            previous=None
+            continue
+        key=(p['stage'],p['start'][0])
+        item=dict(p,review=day)
         if previous==key:records[-1]=item
         else:records.append(item)
         previous=key
-    # Keep recent stage transitions, but reconstruct trades across all aligned bars.
-    active,_,closed=scan(symbol,cap,bars,market,window=len(bars))
-    records=[p for p in records if not p.get('opened')]
-    for trade in closed:
-        records.append(dict(trade,review=trade['day']))
-    if active and active.get('opened'):
-        records.append(dict(active,review=bars[-1][0]))
     return sorted(records,key=lambda p:(p['review'],bool(p.get('opened'))),reverse=True)
 
 async def historical_market(lens,bars,market):
@@ -402,17 +404,15 @@ async def history(lens,s,markers=False):
         if len(b)<221:return {'error':'Need 221 or more sessions for breakout replay'}
         market=await historical_market(lens,b,market)
         cap=lens.caps.get(s,'NSE')
+        key=signature('daily-replay-v2',s,cap,b,market)
+        slot='markers:'+s
+        records=await asyncio.to_thread(lens.scans.read,slot,key)
+        if records is None:
+            records=await asyncio.to_thread(replay,s,cap,b,market)
+            await asyncio.to_thread(lens.scans.write,slot,key,records)
+        records=[p for p in records if p['review']>=shown[0][0]]
         if markers:
-            key=signature('markers-v1',s,cap,b,market)
-            slot='markers:'+s
-            trades=await asyncio.to_thread(lens.scans.read,slot,key)
-            if trades is None:
-                active,_,trades=await asyncio.to_thread(scan,s,cap,b,market,len(b))
-                if active and active.get('opened'):trades.append(active)
-                await asyncio.to_thread(lens.scans.write,slot,key,trades)
-            return dict(records=trades,partial=min(market)>b[157][0])
-        records=await asyncio.to_thread(replay,s,cap,b,market)
-        records=[p for p in records if p.get('opened',p['review'])>=shown[0][0]]
+            return dict(records=records,partial=min(market)>b[157][0])
         return dict(bars=chart_bars(shown,'D'),records=records,benchmarkFrom=min(market),
                     partial=min(market)>b[157][0])
     except Exception:return {'error':'Earlier candles unavailable. Retry after the scan finishes.'}

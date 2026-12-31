@@ -693,7 +693,7 @@ async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=
         except Exception:return {'bars':[],'error':'Could not retrieve daily history'}
     if entries and interval=='D':
         page=await lens.chart_history(symbol,lens.hist.get(symbol,[]),'D')
-        page['replay']=entry_history(lens,symbol,nse_history.cutoff(datetime.now(IST)),page['bars'])
+        page['replay']=await asyncio.to_thread(entry_history,lens,symbol,nse_history.cutoff(datetime.now(IST)),page['bars'])
         return page
     if interval in ('D','W','M'):return await lens.chart_history(symbol,lens.hist.get(symbol,[]),interval,before)
     if interval not in ('1','3','5','10','15','30','60') or not lens.api:return {'bars':[]}

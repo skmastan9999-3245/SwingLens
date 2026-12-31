@@ -73,14 +73,17 @@ def merge_history(old,new,date):
     prior.update(updated)
     return [prior[d] for d in sorted(prior)]
 
-def scan(hist,eligible,cutoff,total,events=None,*,replay=False):
+def scan(hist,eligible,cutoff,total,events=None,*,replay=False,peer_closes=None):
     # Use common trading dates and exclude today's unfinished candle.
     counts=Counter(x[0] for b in hist.values() for x in b if x[0]<=cutoff)
+    if peer_closes:
+        for series in peer_closes.values():counts.update(series.keys())
     dates=sorted(d for d,n in counts.items() if n>total*.8)
     if len(dates)<100:return [],None
     last=dates[-1]
     if any(d>last and n>10 for d,n in counts.items()):return [],None
     close={s:{x[0]:x[4] for x in b} for s,b in hist.items()}
+    if peer_closes:close.update(peer_closes)
     returns={}
     if replay:
         possible=set()
@@ -108,7 +111,6 @@ def scan(hist,eligible,cutoff,total,events=None,*,replay=False):
             peers=[r for k,r in returns[day].items() if k!=s]
             if len(peers)<.8*total or mean(peers)<.05 or sum(v>0 for v in peers)<=len(peers)/2:continue
             after=b[i+1:]
-            if replay and [x[0] for x in after[:30]]!=dates[ix+1:ix+31]:continue
             if day!=last and (not after or after[0][0]!=dates[ix+1]):continue
             entry=after[0][1] if after else None
             if entry and (abs(entry/b[i][4]-1)>.35 or (after[0][0]<=cutoff and after[0][2]==after[0][3])):continue
@@ -116,6 +118,10 @@ def scan(hist,eligible,cutoff,total,events=None,*,replay=False):
             target=round(entry*1.14,8) if entry else None
             stop=round(entry*.93,8) if entry else None
             hit=next((x for x in after[:30] if x[3]<=stop or x[2]>=target),None)
+            if replay:
+                # Missing bars after the exit cannot invalidate a closed trade.
+                horizon=after.index(hit)+1 if hit else 30
+                if [x[0] for x in after[:horizon]]!=dates[ix+1:ix+1+horizon]:continue
             if hit or sum(x[0]<=cutoff for x in after)>=30:
                 if events is not None:
                     bar=hit or after[29]
@@ -146,6 +152,29 @@ def archived_exits(symbol,bars,before):
                            price=price,reason=reason,archive=True))
     return result
 
+def archive_replay(archive,symbol,members,bars,before):
+    from contextlib import closing
+    ema=[]
+    for b in bars:ema.append(b[4] if not ema else ema[-1]+(b[4]-ema[-1])*2/21)
+    candidates=[i for i in range(99,len(bars)) if bars[i][0]<before and setup(bars,ema,i)]
+    if not candidates:return []
+    start=bars[max(0,candidates[0]-110)][0]
+    stop=bars[min(len(bars)-1,candidates[-1]+30)][0]
+    with closing(sqlite3.connect(archive.path,timeout=1)) as db:
+        # Reuse date strings across thousands of securities.
+        days={}
+        peers={}
+        for name in members:
+            if name==symbol:continue
+            rows=db.execute('SELECT day,close FROM candles WHERE symbol=? AND day BETWEEN ? AND ?', (name,start,stop))
+            peers[name]={days.setdefault(d,d):c for d,c in rows}
+    # Match the scan's breadth, alignment, entry and exit rules. The query is
+    # deliberately restricted to dates on which the chart has a candidate.
+    rows=[r for r in bars if r[0]<=stop]
+    events=[]
+    scan({symbol:rows},{symbol:True},stop,len(members),events,replay=True,peer_closes=peers)
+    return [e for e in events if e['signal']<before]
+
 def entry_history(lens,symbol,cutoff,chart=None):
     # Reconstruct older exits separately. Never inject them into the live alert queue.
     cap=lens.caps[symbol]
@@ -159,9 +188,24 @@ def entry_history(lens,symbol,cutoff,chart=None):
     bars=history[symbol]
     if not end or len(bars)<100 or bars[-1][0]!=end:
         return {'status':'Insufficient aligned daily history','exits':[]}
+    partial=False
     if chart:
-        events=archived_exits(symbol,chart,bars[99][0])+events
-    return {'status':'Model replay through '+end+' · Earlier exits use Oct 2026 membership, recent checks use current lists','exits':events}
+        earlier=archived_exits(symbol,chart,bars[99][0])
+        # Resolve additional symbols against the local NSE archive. Keep the
+        # displayed (possibly adjusted) symbol bars separate from raw peer closes.
+        old=[b[:6] for b in chart if b[0]<=through]
+        archive=getattr(lens,'archive',None)
+        partial=bool(old and old[0][0]<bars[0][0])
+        if archive and archive.path.exists() and partial:
+            try:
+                extra=archive_replay(archive,symbol,members,old,bars[99][0])
+                known=archive.prepare()
+                partial=any(not known.get(b[0]) for b in old if b[0]<bars[0][0])
+                by_signal={e['signal']:e for e in earlier+extra}
+                earlier=list(by_signal.values())
+            except sqlite3.Error:pass
+        events=earlier+events
+    return {'status':'Model replay through '+end+' · NSE replay uses current groups, bundled fallback uses Oct 2026 groups'+(' · Partial archive' if partial else ''),'exits':events,'partial':partial}
 
 def analysis(lens,symbol):
     cap=lens.caps[symbol];last=lens.sessions.get(cap)
