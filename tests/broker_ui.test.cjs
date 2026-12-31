@@ -175,3 +175,9 @@ require('./chart_update.test.cjs')
  assert(!g.geethaComplete({...done,complete:false}))
  assert.match(g.geethaMessage({status:'Nifty 50 pending'}),/Nifty 50/)
 }
+{
+ const desk=fs.readFileSync('runner/web/runner.js','utf8'),ctx={}
+ vm.runInNewContext(desk.slice(desk.indexOf('function verifiedTrades('),desk.indexOf('function showPast(')),ctx)
+ const trade={s:'TEST',signal:'2024-01-01',opened:'2024-01-02',entry:100}
+ assert.equal(ctx.verifiedTrades('TEST',[trade,trade,{s:'TEST',stage:'Ready'},{...trade,s:'OTHER'}]).length,1)
+}

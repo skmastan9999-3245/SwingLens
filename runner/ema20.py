@@ -142,7 +142,21 @@ def scan(hist,eligible,cutoff,total,events=None,*,replay=False):
             break
     return sorted(rows,key=lambda r:(r['signal'],r['s']),reverse=True),last
 
-def entry_history(lens,symbol,cutoff):
+def archived_exits(symbol,bars,before):
+    # Only replay archived model trades if the displayed prices agree.
+    archive=ROOT/'ema-replay.json'
+    if not archive.exists():return []
+    index={b[0]:b for b in bars}
+    result=[]
+    for signal,opened,day,entry,price,reason in json.loads(archive.read_text())['trades'].get(symbol,[]):
+        if signal>=before or not all(d in index for d in (signal,opened,day)):continue
+        if abs(index[opened][1]-entry)>.011:continue
+        if not index[day][3]-.011<=price<=index[day][2]+.011:continue
+        result.append(dict(s=symbol,signal=signal,opened=opened,entry=entry,day=day,
+                           price=price,reason=reason,archive=True))
+    return result
+
+def entry_history(lens,symbol,cutoff,chart=None):
     # Reconstruct older exits separately. Never inject them into the live alert queue.
     cap=lens.caps[symbol]
     members=lens.groups[cap]
@@ -156,7 +170,9 @@ def entry_history(lens,symbol,cutoff):
     bars=history[symbol]
     if not end or len(bars)<100 or bars[-1][0]!=end:
         return {'status':'Insufficient aligned daily history','exits':[]}
-    return {'status':'Model replay through '+end+' · Current index and growth lists','exits':events}
+    if chart:
+        events=archived_exits(symbol,chart,bars[99][0])+events
+    return {'status':'Model replay through '+end+' · Earlier exits use Oct 2026 membership, recent checks use current lists','exits':events}
 
 def analysis(lens,symbol):
     cap=lens.caps[symbol];last=lens.sessions.get(cap)
@@ -369,6 +385,9 @@ class Lens:
         if history[-1][0]==day:history[-1]=bar
         elif history[-1][0]<day:history.append(bar)
         else:return
+        if getattr(self,'geetha',None):
+            from geetha import update_day
+            update_day(self,s,bar)
         for row in self.rows:
             if row['s']!=s:continue
             if row['entry'] is None:

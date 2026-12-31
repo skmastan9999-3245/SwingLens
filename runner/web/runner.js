@@ -489,6 +489,34 @@ function historyRows(s,bars,through,replay,plans,exits){
  }
  return [...trades.values()].sort((a,b)=>b.signal.localeCompare(a.signal))
 }
+let pastKey='',pastTrades=[],pastRetry=0
+function verifiedTrades(symbol,records){
+ const unique=new Map()
+ for(const t of records)if(t.s===symbol&&t.opened&&t.entry>0&&!t.pattern)unique.set(t.signal,t)
+ return [...unique.values()]
+}
+function showPast(symbol){
+ if(!connected||reviewG||$('tf').value!=='D'||!$('marks').checked||!chartData.length||typeof setTimeout==='undefined')return
+ const day=rawDesk?.lens?.asof
+ if(!day||geetha&&!scanG?.asof)return
+ const key=[epoch,symbol,geetha,day,chartData[0][0]].join('|')
+ if(key===pastKey&&Date.now()<pastRetry)return
+ pastKey=key;pastTrades=[];pastRetry=Infinity
+ const isG=geetha
+ const path=(isG?'/api/geetha?symbol=':'/api/chart?interval=D&entries=true&symbol=')+encodeURIComponent(symbol)
+ setTimeout(async()=>{
+  if(pastKey!==key||symbol!==chosen||isG!==geetha||!connected||reviewG||$('tf').value!=='D'){if(pastKey===key)pastKey='';return}
+  try{
+   const result=await api(path)
+   if(pastKey!==key||isG!==geetha||symbol!==chosen)return
+   const items=isG?result.records:result.replay?.exits
+   if(!items)throw Error()
+   pastTrades=verifiedTrades(symbol,items)
+   if(result.partial||!isG&&!result.replay.status?.startsWith('Model replay'))pastRetry=Date.now()+300000
+   draw()
+  }catch{if(pastKey===key)pastRetry=Date.now()+120000}
+ },900)
+}
 function focusTrade(t,bars){
  if(book?.failed){text('notice','Save the current drawing before replay.');return}
  $('tf').value='D';$('marks').checked=true;resetView()
@@ -507,12 +535,14 @@ $('entries').onclick=async()=>{
  $('entryRows').replaceChildren();text('entryEmpty','');$('entryDialog').showModal()
  if(geetha){
   text('entryTitle',s+' · Pattern history')
-  text('entryScope','Reviewing the last 120 sessions…')
+  text('entryScope','Checking daily entries and Nifty history…')
   try{
    const data=await api('/api/geetha?symbol='+encodeURIComponent(s))
    if(id!==entryRequest||!$('entryDialog').open||!geetha||s!==chosen)return
    if(data.error){text('entryScope',data.error);return}
-   text('entryScope','Last 120 sessions · Last date of each stage · Select a date for its daily chart')
+   pastTrades=verifiedTrades(s,data.records)
+   text('entryScope',pastTrades.length+' model entries · '+data.bars[0][0]+' to '+data.bars.at(-1)[0]+' · '+(data.partial?'Partial replay · ':'')+'Nifty from '+(data.benchmarkFrom||'recent history')+' · Stages for last 120 sessions. Select a date to review.')
+   draw()
    text('entryEmpty',data.records.length?'':'No qualifying pattern in the available history.')
    for(const t of data.records){
     const row=$('entryRows').insertRow(),btn=document.createElement('button')
@@ -521,7 +551,7 @@ $('entries').onclick=async()=>{
      $('entryDialog').close();$('tf').value='D';$('marks').checked=true
      resetView();width=95;manual=true;selectG=false
      reviewG={pattern:t,bars:data.bars.filter(b=>b[0]<=t.review)}
-     selectedExit=t.day?t:null;paint()
+     selectedExit=t.day?t:null;focusDay=t.opened||t.signal||t.review;paint()
     }
     for(const v of [t.opened||'—',fmt(t.entry),fmt(t.target),fmt(t.stop),t.day||'—',t.reason||t.stage,fmt(t.price),t.partial?'½ at 2R':'—'])row.insertCell().textContent=v
    }
@@ -546,7 +576,7 @@ $('entries').onclick=async()=>{
    btn.textContent=t.signal;row.insertCell().append(btn)
    row.onclick=()=>{$('entryDialog').close();focusTrade(t,bars)}
    const mark=t.day?t.price:q?.price
-   const result=t.pattern?'Pattern only':t.reason||(t.entry?'Open':'Awaiting open')
+   const result=t.pattern?'Pattern only':(t.archive?'Replay · ':'')+(t.reason||(t.entry?'Open':'Awaiting open'))
    const move=t.entry&&mark?change({prev:t.entry,price:mark}):'—'
    for(const v of [t.opened||'—',fmt(t.entry),fmt(t.geetha?t.target:t.entry?t.entry*1.14:null),fmt(t.geetha?t.stop:t.entry?t.entry*.93:null),t.day||'—',result,fmt(t.day?t.price:null),move])row.insertCell().textContent=v
    row.lastChild.className=move.startsWith('+')?'green':move.startsWith('-')?'red':''
@@ -667,22 +697,37 @@ function track(l,now){
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
   alerts.push(e.s+' · Preview at '+time(e.tick)+' IST · ₹'+fmt(e.price)+' below EMA20 ₹'+fmt(e.ema)+' · Unconfirmed')
  }
+ function collect(l,isG){
+ const prefix=isG?'Geetha · ':'EMA20 · '
  for(const r of l.rows){
   if(r.entry?r.opened!==today:r.signal!==l.sessions[r.cap])continue
-  const key=(geetha?'geetha:':'ema20:')+r.cap+':'+r.s+':'+r.signal+(r.entry?':open':':close')
+  const key=(isG?'geetha:':'ema20:')+r.cap+':'+r.s+':'+r.signal+(r.entry?':open':':close')
   if(seen.has(key))continue
   seen.add(key)
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
-  alerts.push(r.s+' · '+(r.entry?r.opened+' open ₹'+fmt(r.entry)+' · SL ₹'+fmt(r.stop)+' · Target ₹'+fmt(r.target):r.signal+' confirmed · Awaiting open'))
+  alerts.push(prefix+r.s+' · '+(r.entry?r.opened+' open ₹'+fmt(r.entry)+' · SL ₹'+fmt(r.stop)+' · Target ₹'+fmt(r.target):r.signal+' confirmed · Awaiting open'))
  }
  for(const e of l.exits){
   if(e.day!==today)continue
-  const key=(geetha?'geetha-exit:':'exit:')+e.s+':'+e.signal
+  const key=(isG?'geetha-exit:':'exit:')+e.s+':'+e.signal
   if(seen.has(key))continue
   seen.add(key)
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
-  alerts.push(e.s+' · '+e.reason+' · Model exit ₹'+fmt(e.price))
+  alerts.push(prefix+e.s+' · '+e.reason+' · Model exit ₹'+fmt(e.price))
  }
+ if(isG)for(const r of l.rows){
+  if(r.partial!==today)continue
+  const key='geetha-half:'+r.s+':'+r.signal
+  if(seen.has(key))continue
+  seen.add(key)
+  try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
+  alerts.push(prefix+r.s+' · 2R ₹'+fmt(r.target)+' · Model half exit')
+ }
+ }
+ collect(l,geetha)
+ const raw=rawDesk?.lens
+ if(geetha&&raw)collect(raw,false)
+ else if(!geetha&&scanG?.asof&&scanG.asof===raw?.asof&&scanG.rows)collect({...scanG,sessions:raw.sessions},true)
  if(!alerts.length){
   if(now>=noticeUntil&&$('notice').textContent)text('notice','')
   return
@@ -690,7 +735,7 @@ function track(l,now){
  noticeUntil=now+25
  const body=alerts.slice(0,2).join('  /  ')+(alerts.length>2?' · +'+(alerts.length-2)+' more':'')
  text('notice',body)
- if(desktop)try{new Notification(geetha?'SwingLens · VWAP - Geetha':'SwingLens · EMA20',{body,tag:(geetha?'geetha-':'ema20-')+body.split(' ')[0]})}catch{desktop=false;labelAlerts()}
+ if(desktop)try{new Notification('SwingLens · Strategy alerts',{body,tag:(geetha?'geetha-':'ema20-')+body.split(' ')[0]})}catch{desktop=false;labelAlerts()}
 }
 
 let latestReport,lastQuality,question=0
@@ -763,7 +808,7 @@ const stages={market:'Rally',saved:'Consolidation',preview:'Ready',matches:'Brea
 let reviewG=null,geetha=false,rawDesk=null,scanG=null,nextG=0,pendingG=false,selectG=false
 try{geetha=local?.getItem('desk-strategy')==='geetha'}catch{}
 function strategyUI(){
- text('entries',geetha?'Pattern history':'Entry history')
+ text('entries',geetha?'Entries & patterns':'Entry history')
  text('historyDate',geetha?'Review date':'Signal')
  $('strategy').value=geetha?'geetha':'ema'
  $('scanG').hidden=!geetha;$('stageTabs').classList.toggle('geetha',geetha)
@@ -794,7 +839,7 @@ async function loadGeetha(){
   if(generation===epoch&&connected)scanG=data
  }catch{scanG={status:'Check connection or use Runner → Update'}}
  finally{
-  pendingG=false;nextG=Date.now()+(scanG?.busy?1800:scanG?.asof?30000:5000)
+  pendingG=false;nextG=Date.now()+(scanG?.busy?1800:scanG?.rows?.length?3000:scanG?.asof?15000:5000)
   if(geetha&&rawDesk&&connected)display(rawDesk)
  }
 }
@@ -843,6 +888,7 @@ function feedLabel(d){
 function display(d){
  rawDesk=d
  if(geetha&&d.lens?.charts)d={...d,lens:geethaLens(d.lens)}
+ else if(d.lens?.charts&&d.lens.ready&&connected&&d.lens.asof)void loadGeetha()
 
  if(d.releaseCheck?.checked&&!d.releaseCheck.pending&&$('versionNote').textContent.startsWith('Checking for a verified'))
   text('versionNote',d.releaseCheck.result==='failed'?'Release check failed':d.updateOffer?'Update ready':'Installed '+d.version+' · Last checked '+time(d.releaseCheck.checked))
@@ -1005,7 +1051,7 @@ function paint(){
   current=null;text('symbol','Market watch');text('info','');text('levels','');text('why','');$('symbol').className=''
   text('loading','Loading index members…');$('loading').hidden=false;draw();return
  }
- if(!reviewG)loadChart(chosen)
+ if(!reviewG){loadChart(chosen);showPast(chosen)}
  syncDrawings()
  current={...plan,...quote,bars:chartData.length?chartData:$('tf').value==='D'&&plan?.bars?plan.bars:[]}
  if(reviewG){
@@ -1055,7 +1101,7 @@ const canvas=$('plot').querySelector('canvas'),ctx=canvas.getContext('2d')
 let selectedExit=null,chartError='',geometry,drag=null,draft=null,mouseY=0,book=null
 const intraday=()=>/^\d+$/.test($('tf').value)
 function resetView(){
- reviewG=null
+ pastKey='';pastTrades=[];reviewG=null
  viewId++;paging=false;retryOlder=0;oldest='';text('historyState','')
  closeInk()
  chartData=[];fetched=offset=0;fitPrice();hover=-1;editing=drag=draft=null;chartError=''
@@ -1450,13 +1496,19 @@ function draw(){
     measure(right,last,high,floor,purple,p.waves.length?'VCP':'Base')
     const [anchor,resistance]=p.resistance
     const slope=(y(resistance)-y(high))/(px(anchor)-right||1)
-    const edge=Math.min(end,last+step*2)
+    const edge=Math.min(end,last+step*6)
     line(right,y(high),edge,y(high)+(edge-right)*slope,blue)
     for(const [from,at,price,to] of p.waves){
      const mid=px(at),bottom=y(price)+6
      ctx.beginPath();ctx.moveTo(px(from),bottom-16)
      ctx.quadraticCurveTo(mid,bottom+16,px(to),bottom-16)
      ctx.strokeStyle=teal;ctx.lineWidth=1.7;ctx.stroke()
+    }
+    if(p.stage==='Consolidation'){
+     for(const [price,caption,col] of [[p.pivot,'Pivot',teal],[p.support,'Base low',purple]]){
+      line(Math.max(6,right),y(price),edge,y(price),col,[3,3])
+      if(edge>0&&last<end)label(caption+' '+fmt(price),Math.min(edge,end-115),y(price),col)
+     }
     }
     if(p.waves.length){
      line(px(p.waves.at(-1)[0]),y(p.pivot),Math.min(end,last+step*7),y(p.pivot),teal)
@@ -1475,6 +1527,20 @@ function draw(){
     }
    }
    ctx.restore()
+  }
+ }
+ if($('marks').checked&&tf==='D'&&!geetha&&!ex?.pattern){
+  const signal=pos.get(ex?.signal||r.signal)
+  if(signal!=null&&signal>=0&&signal<a.length){
+   const idx=signal+first
+   if(idx>=26){
+    const baseBars=all.slice(idx-5,idx)
+    const ceiling=Math.max(...baseBars.map(b=>b[2])),floor=Math.min(...baseBars.map(b=>b[3]))
+    const left=Math.max(6,x(signal-5)-step/2),right=x(signal)-step/2
+    ctx.fillStyle='#2468ba15';ctx.fillRect(left,y(ceiling),right-left,y(floor)-y(ceiling))
+    for(const level of [ceiling,floor])line(left,y(level),right,y(level),'#476de2',[3,2])
+    if(signal>=6)line(x(Math.max(0,signal-26)),y(all[Math.max(first,idx-26)][4]),x(signal-6),y(all[idx-6][4]),'#008465')
+   }
   }
  }
  const items=$('showInk').checked&&!reviewG?[...(book?.items||[])]:[]
@@ -1558,6 +1624,20 @@ function draw(){
  })
  if($('marks').checked&&$('tf').value==='D'){
   const trade=ex||r
+  if(!reviewG&&!ex){
+   const old=verifiedTrades(r.s,[...pastTrades,...events].filter(t=>!!t.geetha===geetha))
+   for(const t of old){
+    if(t.signal===trade.signal)continue
+    for(const [day,value,name,color,dir] of [[t.opened,t.entry,'Entry','#2557b4',1],[t.day,t.price,'Exit','#7943ae',-1]]){
+     const j=day?pos.get(day):null
+     if(j==null||j<0||j>=a.length||!Number.isFinite(value))continue
+     const px=x(j),py=Math.min(base-12,Math.max(12,y(value)))
+     line(px,py,px,py+dir*10,color)
+     line(px-4,py+dir*5,px,py,color);line(px+4,py+dir*5,px,py,color)
+     if(step>=7||hover>=0&&index(hover)===j)label(name+' '+fmt(value),px-30,Math.min(base-9,py+dir*21),color)
+    }
+   }
+  }
   for(const [day,caption,color] of [[trade.signal,trade.pattern?'Pattern':'Signal','#7860b6'],[trade.opened,'Entry','#245cb0'],[ex?.day,'Exit','#7848b7']]){
    const j=a.findIndex(b=>b[0]===day)
    if(j<0)continue

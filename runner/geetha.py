@@ -113,9 +113,9 @@ def manage(plan,bars):
             p['stop']=next_stop;p['trail'].append([day,next_stop])
     return p
 
-def scan(s,cap,b,market):
+def scan(s,cap,b,market,window=WINDOW):
     events=[];active=None;watch=None
-    for i in range(max(220,len(b)-WINDOW),len(b)+1):
+    for i in range(max(220,len(b)-window),len(b)+1):
         if i<len(b) and b[i][5]<1.4*mean(x[5] for x in b[i-50:i]):continue
         setup=base(b[:i])
         if not setup or (i<len(b) and not breakout(b[i],setup)):continue
@@ -255,7 +255,10 @@ async def run(lens,state):
                 if len(extended)<220 or extended[0][0]>since:
                     state['missing']+=1;continue
                 plan,watch,events=scan(s,cap,extended,market)
-                if plan:state['rows'].append(plan)
+                if plan:
+                    state['rows'].append(plan)
+                    latest=lens.hist.get(s,[])
+                    if latest and latest[-1][0]>through:update_day(lens,s,latest[-1])
                 if watch:state['watching'].append(watch)
                 state['exits'].extend(events)
             except Pause:raise
@@ -275,6 +278,31 @@ async def run(lens,state):
         state['status']='Scan interrupted · '+type(exc).__name__+' · retry pending'
         state['retry']=time.monotonic()+120
     finally:state['busy']=False
+
+async def monitor(lens):
+    while True:
+        snapshot(lens)
+        await asyncio.sleep(15)
+
+def update_day(lens,s,bar):
+    # Use the reported opening price, never the first observed tick. Close-based
+    # exits and revised trails are computed only by the completed-session scan.
+    state=lens.geetha
+    day,o,h,l,c,v=bar
+    if not lens.ready or state.get('asof')!=lens.last or day<=lens.last:return
+    for p in list(state['rows']):
+        if p['s']!=s:continue
+        if not p.get('entry'):
+            if p['signal']!=lens.last or not p['pivot']<=o<=1.03*p['pivot'] or o<=p['support']:
+                state['rows'].remove(p);continue
+            risk=o-p['support']
+            p.update(entry=o,opened=day,stop=p['support'],target=o+2*risk,third=o+3*risk,
+                     trail=[],partial=None,age=1)
+        if l<=p['stop']:
+            state['rows'].remove(p)
+            state['exits'].insert(0,dict(p,day=day,price=min(o,p['stop']),
+                reason='Trailing stop' if p['trail'] else 'Stop'))
+        elif h>=p['target'] and not p.get('partial'):p['partial']=day
 
 def snapshot(lens):
     if not lens or not lens.ready or not lens.last or not lens.api:return {'status':'Waiting for daily history'}
@@ -303,7 +331,33 @@ def replay(symbol,cap,bars,market):
         if previous==key:records[-1]=item
         else:records.append(item)
         previous=key
-    return records[::-1]
+    # Keep recent stage transitions, but reconstruct trades across all aligned bars.
+    active,_,closed=scan(symbol,cap,bars,market,window=len(bars))
+    records=[p for p in records if not p.get('opened')]
+    for trade in closed:
+        records.append(dict(trade,review=trade['day']))
+    if active and active.get('opened'):
+        records.append(dict(active,review=bars[-1][0]))
+    return sorted(records,key=lambda p:(p['review'],bool(p.get('opened'))),reverse=True)
+
+async def historical_market(lens,bars,market):
+    # Backfill index dates only for the history view. Never modify live eligibility.
+    start=bars[157][0]  # 63 earlier sessions for the first possible breakout
+    cached=getattr(lens,'geetha_archive',{})
+    if cached and all(cached.get(d)==v for d,v in market.items()):
+        market=cached
+    while min(market)>start:
+        end=date.fromisoformat(min(market))
+        begin=end-timedelta(days=360)
+        try:
+            res=await lens.request(lens.api.history,dict(symbol='NSE:NIFTY50-INDEX',
+                resolution='D',date_format='1',range_from=str(begin),range_to=str(end),cont_flag='1'))
+            older=benchmark_rows(res,begin,end)
+            if older.get(str(end))!=market[str(end)] or min(older)>=str(end):break
+        except Exception:break
+        market=dict(sorted({**older,**market}.items()))
+        lens.geetha_archive=market
+    return market
 
 async def history(lens,s):
     from ema20 import chart_bars
@@ -320,6 +374,21 @@ async def history(lens,s):
         b=[r[:6] for r in page['bars']]
         if page['historyNote'] or not b or b[0][0]>str(date.fromisoformat(b[-1][0])-timedelta(days=364)):
             return {'error':'Insufficient aligned 52-week history'}
+        # On the oldest chart page load warm-up data only for indicator calculations.
+        shown=b
+        if b[0][0]<=str(date.fromisoformat(lens.last)-timedelta(days=5*365-10)):
+            try:
+                from ema20 import candles
+                high=date.fromisoformat(b[0][0])
+                res=await lens.request(lens.api.history,dict(symbol='NSE:'+s+'-EQ',resolution='D',
+                    date_format='1',range_from=str(high-timedelta(days=365)),range_to=str(high),cont_flag='1'))
+                warm=candles(res.get('candles',[]))
+                if warm and warm[-1]==b[0]:b=warm[:-1]+b
+            except Exception:pass
+        if len(b)<221:return {'error':'Need 221 or more sessions for breakout replay'}
+        market=await historical_market(lens,b,market)
         records=await asyncio.to_thread(replay,s,lens.caps.get(s,'NSE'),b,market)
-        return dict(bars=chart_bars(b,'D'),records=records)
+        records=[p for p in records if p.get('opened',p['review'])>=shown[0][0]]
+        return dict(bars=chart_bars(shown,'D'),records=records,benchmarkFrom=min(market),
+                    partial=min(market)>b[157][0])
     except Exception:return {'error':'Earlier candles unavailable. Retry after the scan finishes.'}

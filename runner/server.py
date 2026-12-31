@@ -192,6 +192,7 @@ async def start_services():
         hub.status='Connect FYERS';return
     hub.db=await dbcall(Database,MODE)
     tasks.append(asyncio.create_task(guard('Index scan',recover_service('History',hub.lens.run))))
+    tasks.append(asyncio.create_task(geetha.monitor(hub.lens)))
     if os.getenv('REDIS_URL'):
         import redis.asyncio as redis
         hub.redis=redis.from_url(os.environ['REDIS_URL'],decode_responses=True)
@@ -666,8 +667,9 @@ async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=
         except Pause as e:return {'bars':[],'error':str(e)}
         except Exception:return {'bars':[],'error':'Could not retrieve daily history'}
     if entries and interval=='D':
-        return {'bars':chart_bars(lens.hist.get(symbol,[]),'D'),
-                'replay':entry_history(lens,symbol,nse_history.cutoff(datetime.now(IST)))}
+        page=await lens.chart_history(symbol,lens.hist.get(symbol,[]),'D')
+        page['replay']=entry_history(lens,symbol,nse_history.cutoff(datetime.now(IST)),page['bars'])
+        return page
     if interval in ('D','W','M'):return await lens.chart_history(symbol,lens.hist.get(symbol,[]),interval,before)
     if interval not in ('1','3','5','10','15','30','60') or not lens.api:return {'bars':[]}
     now=datetime.now(IST)
