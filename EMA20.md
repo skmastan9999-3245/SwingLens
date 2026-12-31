@@ -20,3 +20,11 @@ The installed worker keeps ema20-watch.json and ema20-dual.json under %LOCALAPPD
 The exit panel shows model outcomes for recent setups and observed exits during this run. A gap can change the model exit. When a daily bar touches both levels, the daily replay assumes the stop came first. The list is reconstructed from recent history on restart and is not an account ledger.
 
 The FYERS WebSocket feeds the private worker. Java emits changed quotes in 100 ms batches. The paired UI reads a continuous authenticated local HTTP response with price changes and a full state every second. Prices within one batch can coalesce. This is not an exchange tick recorder. The browser falls back to polling on stream errors and retries automatically. The runner connection indicator describes the local link. Check the individual symbol's trade time for actual market freshness.
+
+## Chart desk
+
+Choose a symbol on the left. Star it for stream priority. Open Exits and select a record to inspect its model levels. The interval menu changes only the chart. Minute bars use recent FYERS 1-minute data aggregated from 09:15 IST, cached for 60 seconds per symbol. The latest bar may be partial. Weekly and monthly views aggregate available daily bars. A short first period or partial session can affect indicators.
+
+Drag to pan, wheel to zoom and drag the right price scale vertically to resize. Double-click for latest. Select a tool and drag a drawing. Saved drawings are private to this Windows runner and grouped by ticker and timeframe. Another paired browser checks for changes every five seconds. Check for Saved on runner before leaving. A stale edit receives a conflict. These files are not replicated to other computers.
+
+The blue footer time comes from the worker package build in UTC and is formatted in IST. It is independent of data refresh.

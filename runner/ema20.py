@@ -86,7 +86,7 @@ def scan(hist,eligible,cutoff,total,events=None):
                     bar=hit or after[29]
                     reason='Time exit' if not hit else ('Stop' if bar[3]<=stop else 'Target')
                     price=bar[4] if not hit else (min(bar[1],stop) if reason=='Stop' else max(bar[1],target))
-                    events.append(dict(s=s,signal=day,entry=entry,day=bar[0],reason=reason,price=price))
+                    events.append(dict(s=s,signal=day,entry=entry,opened=after[0][0],day=bar[0],reason=reason,price=price))
                 continue
             rows.append(dict(s=s,industry=eligible[s],signal=day,entry=entry,opened=after[0][0] if entry else None,
                 rally=round(100*(b[i-6][4]/b[i-26][4]-1),2),
@@ -97,10 +97,34 @@ def scan(hist,eligible,cutoff,total,events=None):
             break
     return sorted(rows,key=lambda r:(r['signal'],r['s']),reverse=True),last
 
+def chart_bars(source,interval):
+    result=[]
+    for stamp,o,h,l,c,v in source:
+        if interval.isdigit():
+            t=datetime.fromtimestamp(stamp,IST)
+            minute=t.hour*60+t.minute
+            if not 555<=minute<930:continue
+            start=minute-(minute-555)%int(interval)
+            label=f'{t.date()} {start//60:02}:{start%60:02}'
+            key=label
+        else:
+            label=stamp
+            key=datetime.fromisoformat(stamp).isocalendar()[:2] if interval=='W' else stamp[:7] if interval=='M' else stamp
+        if result and key==last:
+            b=result[-1];b[2]=max(b[2],h);b[3]=min(b[3],l);b[4]=c;b[5]+=v
+        else:result.append([label,o,h,l,c,v])
+        last=key
+    ema=None
+    for b in result:
+        ema=b[4] if ema is None else ema+(b[4]-ema)*2/21
+        b.append(ema)
+    return result
+
 class Pause(Exception):pass
 
 class Lens:
     def __init__(self,prime):
+        self.api=None;self.minute_cache={};self.chart_lock=asyncio.Lock()
         self.limit=5000 if prime else 100
         self.groups={};self.caps={};self.snap={};self.quote_error=''
         self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
@@ -126,7 +150,7 @@ class Lens:
         self.watch=names;self.update(self.rows)
     def record_exit(self,row,day,reason,price):
         key=(row['s'],row['signal'])
-        self.events[key]=dict(s=key[0],signal=key[1],entry=row['entry'],day=day,reason=reason,price=price)
+        self.events[key]=dict(s=key[0],signal=key[1],entry=row['entry'],opened=row.get('opened'),day=day,reason=reason,price=price)
         self.exited.add(key);self.update(self.rows)
     def update(self,rows):
         self.rows=[r for r in rows if (r['s'],r['signal']) not in self.exited]
@@ -200,10 +224,13 @@ class Lens:
             elif q:stamp=q['t'];source='Stale'
             elif self.hist.get(s):price=self.hist[s][-1][4];source='Daily bar'
             if source=='Stale':price=None
-            coverage[s]=dict(s=s,cap=self.caps.get(s),live=fresh,price=price,tick=stamp,source=source,
+            bars=self.hist.get(s,[])
+            date=datetime.fromtimestamp(stamp,IST).date().isoformat() if stamp else bars[-1][0] if bars else ''
+            prev=next((b[4] for b in reversed(bars) if b[0]<date),None)
+            coverage[s]=dict(s=s,prev=prev,cap=self.caps.get(s),live=fresh,price=price,tick=stamp,source=source,
                 stream=s in selected,match=s in matched,history=self.hist[s][-1][0] if self.hist.get(s) else None)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(rows=plans,asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,rows=plans,asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watch=[s for s in self.watch if s in self.caps],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
@@ -274,6 +301,7 @@ class Lens:
         from fyers_apiv3 import fyersModel
         app,token=os.environ['FYERS_ACCESS_TOKEN'].split(':',1)
         api=fyersModel.FyersModel(client_id=app,token=token,is_async=False,log_path=str(DATA))
+        self.api=api
         quotes=asyncio.create_task(self.snapshot_loop(api))
         try:await self.sync(api)
         finally:

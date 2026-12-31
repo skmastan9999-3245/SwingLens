@@ -1,6 +1,6 @@
 import asyncio,contextlib,functools,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets,importlib.util
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime,timedelta
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI,Request
 from fastapi.responses import HTMLResponse,Response,JSONResponse,StreamingResponse,FileResponse
@@ -9,11 +9,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
 from market_common import IST
 from storage import Database
-from ema20 import Lens
+from ema20 import Lens,chart_bars,Pause
 from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
 from broker_vault import Vault
 
 DATA.mkdir(exist_ok=True)
+BUILD=int((ROOT/'build-utc.txt').read_text()) if (ROOT/'build-utc.txt').exists() else None
 vault=Vault(DATA/'fyers-connection.dpapi')
 CFG_PATH=(DATA/'settings.json') if os.environ.get('SWING_DATA_DIR') else ROOT/'settings.json'
 CFG=json.loads((CFG_PATH if CFG_PATH.exists() else ROOT/'settings.example.json').read_text(encoding='utf-8-sig'))
@@ -72,7 +73,7 @@ class Hub:
         return row
     def snapshot(self):
         now=time.time()
-        return dict(version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
+        return dict(build=BUILD,version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
             mode=MODE,status=self.status,error=self.error,now=int(now),
             lens=self.lens.snapshot(self) if self.lens else None)
 hub=Hub()
@@ -224,7 +225,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop','/api/watch','/api/live')
+    return path in ('/api/runner','/api/control/stop','/api/watch','/api/live','/api/chart','/api/drawings')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -403,6 +404,69 @@ async def frames(source):
 async def live_prices():
     return StreamingResponse(frames(hub),media_type='application/x-ndjson',
                              headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
+def drawing_path(symbol,interval):
+    if not hub.lens or symbol not in hub.lens.caps or interval not in ('1','3','5','10','15','30','60','D','W','M'):
+        raise ValueError('Unknown chart')
+    return DATA/('draw-'+symbol.encode().hex()+'-'+interval+'.json')
+
+def read_drawing(path):
+    if not path.exists():return {'version':0,'items':[]}
+    return json.loads(path.read_text(encoding='utf-8'))
+
+@app.get('/api/drawings')
+async def drawings(symbol:str,interval:str):
+    try:return read_drawing(drawing_path(symbol,interval))
+    except (OSError,ValueError):return JSONResponse({'error':'Chart unavailable'},409)
+
+@app.post('/api/drawings')
+async def save_drawings(req:Request,symbol:str,interval:str):
+    try:
+        raw=await req.body()
+        if len(raw)>256000:return JSONResponse({'error':'Drawing limit reached'},413)
+        data=json.loads(raw)
+        path=drawing_path(symbol,interval)
+        previous=read_drawing(path)
+        if data['version']!=previous['version']:return JSONResponse(previous,409)
+        items=data['items']
+        if not isinstance(items,list) or len(items)>200:raise ValueError()
+        for item in items:
+            if item['type'] not in ('line','ray','level','date','box','fib','measure','pen','note'):raise ValueError()
+            if not isinstance(item['color'],str) or len(item['color'])!=7:raise ValueError()
+            if not isinstance(item.get('text',''),str) or len(item.get('text',''))>90:raise ValueError()
+            if not isinstance(item['points'],list) or not 1<=len(item['points'])<=1500:raise ValueError()
+            for d,p in item['points']:
+                if not isinstance(d,str) or len(d)>16 or not isinstance(p,(float,int)) or not math.isfinite(p):raise ValueError()
+        result={'version':previous['version']+1,'items':items}
+        tmp=path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');tmp.replace(path)
+        return result
+    except (OSError,ValueError,TypeError,KeyError,OverflowError):return JSONResponse({'error':'Cannot save drawings'},400)
+
+@app.get('/api/chart')
+async def daily_chart(symbol:str,interval:str='D'):
+    lens=hub.lens
+    if not lens or symbol not in lens.caps:return {'bars':[]}
+    if interval in ('D','W','M'):return {'bars':chart_bars(lens.hist.get(symbol,[]),interval)}
+    if interval not in ('1','3','5','10','15','30','60') or not lens.api:return {'bars':[]}
+    now=datetime.now(IST)
+    try:
+        async with lens.chart_lock:
+            cached=lens.minute_cache.get(symbol)
+            if not cached or time.monotonic()-cached[0]>60:
+                data=await lens.request(lens.api.history,{'symbol':'NSE:'+symbol+'-EQ','resolution':'1','date_format':'1',
+                    'range_from':str(now.date()-timedelta(days=12)),'range_to':str(now.date()),'cont_flag':'1'})
+                if data.get('s')!='ok':return {'bars':[],'error':'FYERS minute history unavailable'}
+                valid={}
+                for t,o,h,l,c,v in data.get('candles',[]):
+                    if all(math.isfinite(x) for x in (o,h,l,c,v)) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0:
+                        valid[t]=[t,o,h,l,c,v]
+                if len(lens.minute_cache)>=20:lens.minute_cache.pop(next(iter(lens.minute_cache)))
+                cached=(time.monotonic(),[valid[t] for t in sorted(valid)])
+                lens.minute_cache[symbol]=cached
+            return {'bars':chart_bars(cached[1],interval)[-900:]}
+    except Pause as e:return {'bars':[],'error':str(e)}
+    except Exception:return {'bars':[],'error':'Could not retrieve minute history'}
 
 @app.post('/api/watch')
 async def watch(req:Request):

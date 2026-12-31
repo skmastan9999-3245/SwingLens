@@ -116,6 +116,30 @@ class SmartTests(unittest.TestCase):
                     await feed.aclose()
                     self.assertFalse(h.listeners)
         asyncio.run(check())
+    def test_chart_intervals_and_saved_marks(self):
+        import server
+        from ema20 import chart_bars
+        from datetime import datetime
+        start=int(datetime(2026,12,30,9,15,tzinfo=IST).timestamp())
+        ticks=[[start+60*i,101,102+i,98,101+i,7] for i in range(6)]
+        bars=chart_bars(ticks,'5')
+        self.assertEqual(bars[0][:6],['2026-12-30 09:15',101,106,98,105,35])
+        self.assertEqual(bars[1][0],'2026-12-30 09:20')
+        self.assertEqual(len(chart_bars([['2026-12-28',100,110,95,104,10],['2026-12-29',104,111,99,108,14]],'W')),1)
+        async def check():
+            with tempfile.TemporaryDirectory() as dest,patch.object(server,'DATA',Path(dest)),patch.object(server,'MODE','fyers-smart'):
+                source=server.Hub()
+                source.lens.universe({'Small':['ABC'],'Mid':['XYZ']})
+                with patch.object(server,'hub',source):
+                    item={'type':'line','points':[['2026-12-28',100],['2026-12-29',103]],'color':'#443322'}
+                    req=AsyncMock()
+                    req.body.return_value=json.dumps({'version':0,'items':[item]}).encode()
+                    self.assertEqual((await server.save_drawings(req,'ABC','D'))['version'],1)
+                    self.assertEqual((await server.drawings('ABC','D'))['items'],[item])
+                    self.assertFalse((await server.drawings('ABC','5'))['items'])
+                    self.assertFalse((await server.drawings('XYZ','D'))['items'])
+                    self.assertEqual((await server.save_drawings(req,'ABC','D')).status_code,409)
+        asyncio.run(check())
     def test_prime_universe(self):
         async def check():
             u=Universe({"symbols":["ST0000"]},True)

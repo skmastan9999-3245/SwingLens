@@ -8,6 +8,8 @@ out=root/"desktop"/"dist"/"bootstrap";out.mkdir(parents=True,exist_ok=True)
 v=sys.argv[1];version(v)
 p=out/PAYLOAD
 with ZipFile(p,"w",ZIP_DEFLATED) as z:
+    import time
+    z.writestr('runner/build-utc.txt',str(int(time.time())))
     for directory in ["runner"]:
         for f in sorted((root/directory).rglob("*")):
             rel=f.relative_to(root)
