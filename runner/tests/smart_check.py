@@ -6,6 +6,58 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_breakout_stocks_daily_and_replay(self):
+        import breakout
+        from datetime import date,timedelta
+        rows=[]
+        def add(o,h,l,c,v=100):
+            rows.append([str(date(2025,1,1)+timedelta(days=len(rows))),o,h,l,c,v])
+        for i in range(100):add(99,100,98,99)
+        add(99,100,98,99.8)
+        soon=breakout.replay('ABC','Small',rows)[0]
+        self.assertEqual(soon['stage'],'Breakout Soon')
+        self.assertNotIn('entry',soon)
+        add(99,102,98,101.9,139)
+        self.assertIsNone(breakout.setup('ABC','Small',rows))
+        rows[-1][-1]=140
+        trigger=breakout.replay('ABC','Small',rows)[0]
+        self.assertEqual(trigger['pivot'],100)
+        self.assertEqual(trigger['stage'],'Breakout')
+        self.assertNotIn('entry',trigger)
+        add(101,104,100,103)
+        add(103,105,100,104)
+        plan=breakout.replay('ABC','Small',rows,False)[0]
+        self.assertEqual(plan['stage'],'Retest')
+        self.assertEqual((plan['entry'],plan['stop'],plan['target']),(101,98,107))
+        self.assertEqual(plan,breakout.replay('ABC','Small',rows)[0])
+        add(101,102,96,97)
+        for _ in range(130):add(99,100,98,99)
+        events=breakout.replay('ABC','Small',rows)[1]
+        event=next(p for p in events if p.get('opened'))
+        self.assertEqual(event['price'],98)
+        self.assertEqual(event['signal'],trigger['signal'])
+        self.assertEqual(event['day'],rows[104][0])
+        self.assertTrue(all(r['review']>=r['asof'] for r in events))
+
+    def test_breakout_scan_uses_closed_bars(self):
+        import breakout
+        from types import SimpleNamespace
+        async def check():
+            rows=[[f'2026-01-{i:02}',99,100,98,99,100] for i in range(1,21)]
+            rows.append(['2026-01-21',99,103,98,102,200])
+            lens=SimpleNamespace(ready=True,last='2026-01-20',geetha_generation=1,
+                caps={'TEST':'Mid','MISS':'Small'},hist={'TEST':rows})
+            state=breakout.snapshot(lens)
+            await lens.breakout_task
+            self.assertTrue(state['complete'])
+            self.assertEqual(state['missing'],1)
+            self.assertEqual(state['rows'],[])
+            lens.last='2026-01-21'
+            state=breakout.snapshot(lens)
+            await lens.breakout_task
+            self.assertEqual(state['rows'][0]['s'],'TEST')
+        asyncio.run(check())
+
     def test_ema_archive_peers_and_exit(self):
         from ema20 import archive_replay
         from nse_archive import Archive

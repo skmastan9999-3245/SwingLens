@@ -1,3 +1,4 @@
+import breakout
 import geetha
 import asyncio,contextlib,functools,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets,importlib.util
 from pathlib import Path
@@ -217,6 +218,8 @@ async def start_services():
         tasks.append(asyncio.create_task(guard('Redis',redis_loop())))
     tasks.extend([asyncio.create_task(guard('Feed',recover_service('Feed',feed_loop))),asyncio.create_task(guard('Database',persist()))])
 async def stop_services():
+    task=getattr(hub.lens,'breakout_task',None)
+    if task:task.cancel();await asyncio.gather(task,return_exceptions=True)
     task=getattr(hub.lens,'geetha_task',None)
     if task:task.cancel();await asyncio.gather(task,return_exceptions=True)
     global tasks
@@ -382,7 +385,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
+    return path in ('/api/breakout','/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -668,6 +671,11 @@ async def analyze_stock(symbol:str):
 async def catalog():
     lens=hub.lens
     return {'date':lens.directory_date,'symbols':lens.directory} if lens else {'date':'','symbols':{}}
+
+@app.get('/api/breakout')
+async def breakout_results(symbol:str='',markers:bool=False):
+    if symbol:return await breakout.history(hub.lens,symbol,markers)
+    return breakout.snapshot(hub.lens)
 
 @app.get('/api/geetha')
 async def geetha_results(symbol:str='',markers:bool=False):

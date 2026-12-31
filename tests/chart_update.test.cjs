@@ -115,6 +115,24 @@ const run=s=>vm.runInContext(s,data)
   assert(run('geometry.a.some(b=>b[4]>=geometry.price(geometry.base)&&b[4]<=geometry.price(0))'))
  }
  console.log('Date, stale price scale, historical overlays and level toggles passed')
+ elements.breakoutTab.onclick()
+ elements.vol.checked=true
+ assert.equal(elements.strategy.value,'breakout')
+ assert.equal(run('scanPath()'),'/api/breakout')
+ assert.equal(run('stages.saved'),'Breakout Soon')
+ assert.equal(run('stages.matches'),'Retest')
+ labels.length=0
+ run(`chartData=fixture;current={s:'TEST',bars:fixture}
+ pastBases=[{s:'TEST',breakout:true,stage:'Breakout Soon',kind:'Cup & handle',start:[fixture[10][0],110],peak:[fixture[100][0],200],
+   pivot:200,asof:fixture[101][0],support:193,boxHigh:200,box:fixture[96][0],tight:4,volume:2,
+   curves:[[fixture[10][0],110,fixture[40][0],140,fixture[95][0],195]],lines:[]}]
+ offset=0;width=120;draw()`)
+ assert(labels.some(s=>s==='Cup & handle'))
+ assert(labels.some(s=>s.startsWith('Resistance ')))
+ assert(labels.some(s=>s.startsWith('Vol 2.0')))
+ elements.strategy.value='ema';elements.strategy.onchange()
+ assert.equal(run('pastBases.length'),0)
+ assert.equal(run('breakout'),false)
  console.log('Drag at left boundary added earlier candles in one request, preserving zoom')
  console.log('Single-click update, version binding, cancellation, busy/reconnect, drawing hit, edit, delete and undo passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
