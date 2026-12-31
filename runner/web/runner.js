@@ -160,7 +160,30 @@ function renderTabs(){
 $('find').oninput=$('group').onchange=()=>{renderCoverage();$('all').parentNode.scrollTop=0}
 $('find').onkeydown=e=>{if(e.key==='Enter'&&$('all').firstChild)choose($('all').firstChild.dataset.s)}
 $('star').onclick=()=>chosen&&toggleWatch(chosen)
-$('rulesBtn').onclick=()=>$('help').showModal()
+$('totals').onclick=$('rulesBtn').onclick=()=>{showQuality();$('help').showModal()}
+function showQuality(){
+ const l=latestReport?.lens
+ if(!l)return
+ const q=universe.find(x=>x.s===chosen)
+ const cards=['Small','Mid'].map(cap=>{
+  const a=l.audit?.[cap],group=universe.filter(r=>r.cap===cap)
+  const live=group.filter(r=>r.live)
+  const last=Math.max(0,...live.map(r=>r.tick))
+  const el=document.createElement('section')
+  const title=document.createElement('b')
+  title.textContent=cap+' cap · '+(a?.state||'Waiting for runner data')
+  title.className=a?.state==='Scanning'?'green':''
+  el.append(title)
+  const lines=[live.length+'/'+group.length+' fresh · Latest '+(last?time(last)+' IST':'—'),
+    group.filter(r=>r.source==='Snapshot').length+' snapshots · '+group.filter(r=>r.source==='Stale').length+' stale']
+  if(a?.valid!=null)lines.push(a.valid+' valid · '+a.required+' peers required per stock',a.patterns+' price patterns · '+a.matched+' live matches')
+  for(const line of lines){const item=document.createElement('div');item.textContent=line;el.append(item)}
+  return el
+ })
+ $('quality').replaceChildren(...cards)
+ text('gate',q?[q.s+' · Intraday',q.gate||l.audit?.[q.cap]?.state||'Diagnostics require updated runner',
+  q.peerCount!=null?q.peerCount+' peers':'',q.peerGain!=null?'Average '+fmt(q.peerGain)+'% · '+q.advancing+' advancing':''].filter(Boolean).join(' · '):'')
+}
 $('hideHelp').onclick=()=>$('help').close()
 $('showReports').onclick=()=>{$('reports').showModal();renderExits(events)}
 $('hideReports').onclick=()=>$('reports').close()
@@ -261,7 +284,7 @@ function track(l,now){
   const members=universe.filter(q=>q.cap===c)
   return c+' '+members.filter(q=>q.live).length+'/'+members.length
  })
- text('totals',`${l.limit===100?'Standard':'Prime'} · ${live} fresh · ${l.subscribed}/${l.total} requested · ${snap} snapshots\n${counts.join('   ·   ')} fresh`)
+ text('totals',`${l.limit===100?'Standard':'Prime'} · ${live} fresh · ${l.subscribed}/${l.total} requested · ${snap} snapshots\n${counts.join('   ·   ')} fresh · Details ›`)
  text('dates',['Small','Mid'].map(c=>c+' daily close '+(l.sessions[c]||'pending')).join(' · '))
  renderCoverage()
  const today=new Date((now+19800)*1000).toISOString().slice(0,10)
@@ -300,7 +323,7 @@ function track(l,now){
  if(desktop)try{new Notification('SwingLens · EMA20',{body,tag:'ema20-'+body.split(' ')[0]})}catch{desktop=false;labelAlerts()}
 }
 
-let latestReport,question=0
+let latestReport,lastQuality,question=0
 function summary(d){
  const l=d.lens
  const lines=['Daily summary · '+(l.asof||'History pending')+' · '+time(d.now)+' IST']
@@ -518,6 +541,7 @@ function paint(){
  text('info',r.cap+' cap · '+stamp(r)+(plan?' · Signal '+r.signal:''))
  $('star').textContent=watch.includes(r.s)?'★':'☆'
  $('star').className=watch.includes(r.s)?'gold':''
+ if($('help').open&&lastQuality!==latestReport){lastQuality=latestReport;showQuality()}
  text('why',plan?`${r.s} · ${r.industry} · Close ₹${fmt(r.close)} below EMA20 ₹${fmt(r.ema)} · Prior rally +${fmt(r.rally)}% · Five-day range ${fmt(r.spread)}% · Peers +${fmt(r.peer)}% · ${fmt(r.breadth)}% advanced`:r.s+' · '+(scanReady?'No active plan':'Checking daily history'))
  const past=selectedExit?.s===r.s?selectedExit:null
  const v=tradeLevels(r,plan,past)

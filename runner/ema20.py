@@ -28,14 +28,21 @@ def candles(rows):
         out[day]=[day,o,h,l,c,v]
     return [out[d] for d in sorted(out)]
 
-def setup(b,ema,i):
-    # i is a completed signal day. Five consolidation sessions end at i-1.
+def pattern_blocker(b,ema,i):
+    # Use the same checks for completed closes and provisional ticks.
     k=i-6
-    return (i>=99 and b[k][4]>b[k-20][4] and ema[k]>ema[k-5]
-            and max(x[2] for x in b[k+1:i])/min(x[3] for x in b[k+1:i])<=1.08
-            and abs(b[i-1][4]/b[k][4]-1)<=.03
-            and b[i-1][4]>ema[i-1] and b[i][4]<ema[i]
-            and all(abs(b[j][4]/b[j-1][4]-1)<=.35 for j in range(i-53,i+1)))
+    if i<99:return 'Needs 100 candles'
+    if not b[k][4]>b[k-20][4]:return 'No prior 20-session rally'
+    if not ema[k]>ema[k-5]:return 'EMA20 was not rising'
+    if not max(x[2] for x in b[k+1:i])/min(x[3] for x in b[k+1:i])<=1.08:return 'Five-session range exceeds 8%'
+    if not abs(b[i-1][4]/b[k][4]-1)<=.03:return 'Consolidation drift exceeds 3%'
+    if not b[i-1][4]>ema[i-1]:return 'Previous close was not above EMA20'
+    if not b[i][4]<ema[i]:return 'Waiting for price below EMA20'
+    if not all(abs(b[j][4]/b[j-1][4]-1)<=.35 for j in range(i-53,i+1)):return 'Price gap exceeds 35%'
+    return None
+
+def setup(b,ema,i):
+    return pattern_blocker(b,ema,i) is None
 
 def merge_history(old,new,date):
     # Require matching overlap before mixing two price bases.
@@ -149,40 +156,66 @@ def chart_bars(source,interval):
         b.append(ema)
     return result
 
-def live_candidates(hist, groups, sessions, coverage, now):
+def live_candidates(hist, groups, sessions, coverage, now, audit=None):
     """One provisional close per symbol. Do not change the history or trade plans."""
     today=str(now.date())
-    if now.weekday()>4 or not 555<=now.hour*60+now.minute<930:return {}
+    if audit is None:audit={}
+    if now.weekday()>4 or not 555<=now.hour*60+now.minute<930:
+        for cap in groups:audit[cap]={'state':'Outside preview hours'}
+        return {}
     prices={s:r['price'] for s,r in coverage.items() if r.get('source') in ('Live','Snapshot')
         and r.get('tick') and r.get('price') and 0<=now.timestamp()-r['tick']<=(60 if r['source']=='Live' else 120)
         and str(datetime.fromtimestamp(r['tick'],IST).date())==today}
     out={}
     for cap,names in groups.items():
+        info=audit[cap]={'state':'Waiting for recent daily close'}
         last=sessions.get(cap)
         if not last or last>=today or (now.date()-datetime.fromisoformat(last).date()).days>5:continue
         counts=Counter(x[0] for s in names for x in hist.get(s,[])[-56:] if x[0]<=last)
         dates=sorted(d for d,n in counts.items() if n>len(names)*.8)[-54:]
+        info['state']='History dates incomplete'
         if len(dates)!=54 or dates[-1]!=last:continue
         returns={}; candidates={}
+        required=math.ceil(.8*len(names))
         for s in names:
-            if s not in prices:continue
+            q=coverage[s]
+            if s not in prices:
+                q['gate']='Waiting for a recent quote';continue
             b=hist.get(s,[])
             if b and b[-1][0]==today:b=b[:-1]
-            if len(b)<20 or [x[0] for x in b[-20:]]!=dates[-20:]:continue
+            if len(b)<20 or [x[0] for x in b[-20:]]!=dates[-20:]:
+                q['gate']='20-session history incomplete';continue
             price=prices[s]
-            if abs(price/b[-1][4]-1)>.35 or any(abs(b[j][4]/b[j-1][4]-1)>.35 for j in range(-19,0)):continue
+            if abs(price/b[-1][4]-1)>.35 or any(abs(b[j][4]/b[j-1][4]-1)>.35 for j in range(-19,0)):
+                q['gate']='Price gap exceeds 35%';continue
             returns[s]=price/b[-20][4]-1
-            if (s not in GROWTH or len(b)<99 or [x[0] for x in b[-54:]]!=dates
-                or coverage[s]['source']!='Live'):continue
+            if s not in GROWTH:
+                q['gate']='Outside the growth list';continue
+            if q['source']!='Live':
+                q['gate']='Needs a live trade';continue
+            if len(b)<99 or [x[0] for x in b[-54:]]!=dates:
+                q['gate']='History too short or dates missing';continue
             ema=[b[0][4]]
             for bar in b[1:]:ema.append(ema[-1]+2/21*(bar[4]-ema[-1]))
             ema.append(ema[-1]+2/21*(price-ema[-1]))
-            if setup(b+[[today,None,None,None,price,None]],ema,len(b)):
-                candidates[s]=ema[-1]
+            reason=pattern_blocker(b+[[today,None,None,None,price,None]],ema,len(b))
+            if reason:q['gate']=reason
+            else:candidates[s]=ema[-1]
+        info.update(state='Scanning' if len(returns)>required else 'Insufficient peer data',
+                    valid=len(returns),required=required,patterns=len(candidates),matched=0)
         for s,level in candidates.items():
             peers=[r for k,r in returns.items() if k!=s]
-            if len(peers)>=.8*len(names) and mean(peers)>=.05 and sum(r>0 for r in peers)>len(peers)/2:
+            q=coverage[s]
+            q['peerCount']=len(peers)
+            if len(peers)<required:q['gate']='Insufficient peer coverage';continue
+            avg=mean(peers);up=sum(r>0 for r in peers)
+            q.update(peerGain=round(100*avg,3),advancing=up)
+            if avg<.05:q['gate']='Peer gain below 5%'
+            elif up<=len(peers)/2:q['gate']='No advancing majority'
+            else:
+                q['gate']='Preview matched · Wait for close'
                 out[s]=level
+                info['matched']+=1
     return out
 
 class Pause(Exception):pass
@@ -326,12 +359,15 @@ class Lens:
             coverage[s]=dict(s=s,prev=prev,cap=self.caps.get(s),live=fresh,price=price,tick=stamp,source=source,
                 stream=s in selected,match=s in matched,history=self.hist[s][-1][0] if self.hist.get(s) else None)
         clock=datetime.fromtimestamp(now,IST)
+        audit={}
         if self.ready and not self.error and not getattr(hub,'error',''):
-            self.preview=live_candidates(self.hist,self.groups,self.sessions,coverage,clock)
-        else:self.preview={}
+            self.preview=live_candidates(self.hist,self.groups,self.sessions,coverage,clock,audit)
+        else:
+            self.preview={}
+            audit={cap:{'state':'Feed error' if self.error or getattr(hub,'error','') else 'Loading history'} for cap in self.groups}
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if s in self.caps],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],

@@ -61,11 +61,16 @@ class Cases(unittest.IsolatedAsyncioTestCase):
     hist['ABB']=bars([100+min(i,100)*.5 for i in range(106)])
     groups={'Small':list(hist)}; sessions={'Small':dates[-1]}
     prices={s:dict(tick=live.timestamp(),source='Live',price=206 if s!='ABB' else 147) for s in hist}
-    def candidates():return live_candidates(hist,groups,sessions,prices,live)
+    audit={}
+    def candidates():return live_candidates(hist,groups,sessions,prices,live,audit)
     initial=candidates()
     self.assertIn('ABB',initial)
+    self.assertEqual(audit['Small']['matched'],1)
+    self.assertEqual(prices['ABB']['peerCount'],10)
+    self.assertEqual(audit['Small']['required'],9)
     prices['ABB']['price']=151
     self.assertFalse(candidates())
+    self.assertEqual(prices['ABB']['gate'],'Waiting for price below EMA20')
     prices['ABB']['price']=147
     self.assertEqual(candidates(),initial)
     self.assertEqual(len(hist['ABB']),106)
@@ -76,6 +81,8 @@ class Cases(unittest.IsolatedAsyncioTestCase):
     prices['ABB']['source']='Live'
     for s in ('1','2','3'):prices[s]['tick']-=150
     self.assertFalse(candidates())
+    self.assertEqual(audit['Small']['state'],'Insufficient peer data')
+    self.assertEqual(prices['ABB']['gate'],'Insufficient peer coverage')
 
  async def test_notification(self):
     with tempfile.TemporaryDirectory() as tmp:

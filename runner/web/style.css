@@ -57,3 +57,8 @@ dialog{border:1px solid var(--line);width:min(780px,94vw);border-radius:9px;padd
 #levels .stage{color:#1d549a;background:#e6f1ff;border-radius:4px}
 #levels .red{background:#fff1f1}
 #levels .green{background:#e2f8f0}
+#totals{background:#f5f9ff;text-align:left;border:0;border-top:1px solid #d9e5f2;cursor:pointer;color:#2b4d73}
+#totals:hover{background:#e4efff}
+#quality{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px}
+#quality section{background:#f3f7fc;padding:12px;border-radius:8px;font-size:12px;line-height:1.8}
+#gate{color:#184e8b;font-weight:600}
