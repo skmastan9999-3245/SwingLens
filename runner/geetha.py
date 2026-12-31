@@ -1,0 +1,232 @@
+"""VWAP - Geetha. Daily VCP model, isolated from EMA20 and order routing."""
+import asyncio
+import math
+import time
+from datetime import date, datetime, timedelta
+from statistics import mean
+from market_common import IST
+
+NAME='VWAP - Geetha'
+WINDOW=60
+
+def base(b):
+    """Completed bars strictly before the breakout. Return actual chart anchors."""
+    if len(b)<80:return
+    # Find the most recent impulse high followed by a flag or a wider VCP.
+    hi=max(range(len(b)-45,len(b)-5),key=lambda i:b[i][2])
+    peak=b[hi]
+    if max(x[2] for x in b[-5:])>peak[2]*1.03:return
+    start=min(range(hi-32,hi),key=lambda i:b[i][3])
+    rally=peak[2]/b[start][3]-1
+    if rally<.15:return
+    waves=b[hi:]
+    size=len(waves)
+    n=3 if size>=12 else 2
+    parts=[waves[i*size//n:(i+1)*size//n] for i in range(n)]
+    lows=[min(p,key=lambda x:x[3]) for p in parts]
+    highs=[max(p,key=lambda x:x[2]) for p in parts]
+    ranges=[h[2]/l[3]-1 for h,l in zip(highs,lows)]
+    selling=[mean(x[5] for x in ([r for r in p if r[4]<r[1]] or p)) for p in parts]
+    average=mean(x[5] for x in b[-50:])
+    tight=b[-3:]
+    pivot=max(x[2] for x in b[-5:])
+    support=min(x[3] for x in b[-5:])
+    if not (average>0 and .02<=1-min(x[3] for x in lows)/peak[2]<=.30
+            and ranges[-1]<ranges[0]*.8 and ranges[-1]<=.1
+            and all(y<x for x,y in zip(selling,selling[1:]))
+            and mean(x[5] for x in tight)<.8*average
+            and max(x[2]/x[3]-1 for x in tight)<=.045
+            and b[-1][4]>=.95*pivot and .90*pivot<=support<pivot
+            and not any(x[4]<x[1] and x[5]>=1.4*average for x in b[-5:])):return
+    return dict(pivot=pivot,support=support,rally=rally*100,days=hi-start,
+        start=[b[start][0],b[start][3]],peak=[peak[0],peak[2]],
+        waves=[[p[0][0],l[0],l[3],p[-1][0]] for p,l in zip(parts,lows)],
+        pullback=100*(1-min(x[3] for x in lows)/peak[2]),avg=average,
+        preferred=lows[-1][3]>lows[0][3] and peak[2]>max(x[2] for x in b[start-3:hi]),
+        dry=mean(x[5] for x in tight)/average)
+
+def forming(b):
+    """Early stages describe price action only. They are not entries."""
+    if len(b)<80:return
+    i=max(range(len(b)-45,len(b)),key=lambda i:b[i][2])
+    j=min(range(i-32,i),key=lambda j:b[j][3])
+    peak,start=b[i],b[j]
+    rally=peak[2]/start[3]-1
+    leg=b[i:]
+    pull=1-min(x[3] for x in leg)/peak[2]
+    if rally<.15 or pull>.30:return
+    if len(leg)<=5 and b[-1][4]>=.93*peak[2] and b[-1][4]>b[-11][4]:
+        stage='Rally'
+    elif len(leg)>=6 and .02<=pull and b[-1][4]>=.80*peak[2]:
+        stage='Consolidation'
+    else:return
+    pivot=max(x[2] for x in leg[-5:])
+    return dict(stage=stage,asof=b[-1][0],rally=100*rally,days=i-j,start=[start[0],start[3]],
+        peak=[peak[0],peak[2]],pullback=100*pull,pivot=pivot,support=min(x[3] for x in leg),
+        dry=mean(x[5] for x in b[-3:])/mean(x[5] for x in b[-50:]),waves=[])
+
+def trend(b,market):
+    if len(b)<220:return
+    last=b[-1][0]
+    since=str(date.fromisoformat(last)-timedelta(days=364))
+    if b[0][0]>since or last not in market:return
+    # Reject gaps in the benchmark comparison and insufficient listing history.
+    dates=[d for d in market if d<=last]
+    if len(dates)<64 or [x[0] for x in b[-64:]]!=dates[-64:]:return
+    c=[r[4] for r in b]
+    dma=[mean(c[-n:]) for n in (50,150,200)]
+    index=[market[d] for d in dates]
+    rs=100*(c[-1]/c[-64]-index[-1]/index[-64])
+    high=max(x[2] for x in b if x[0]>since)
+    if (c[-1]>dma[0]>dma[1]>dma[2]>mean(c[-220:-20]) and c[-1]>=.75*high
+            and rs>0 and index[-1]>mean(index[-50:])>mean(index[-60:-10])):
+        return dict(dma=dma,rs=rs,high52=high)
+
+def breakout(bar,p):
+    _,o,h,l,c,v=bar
+    return p['pivot']<c<=1.03*p['pivot'] and c>o and c-l>=.7*(h-l) and v>=1.4*p['avg']
+
+def manage(plan,bars):
+    """Every revised stop applies from the following session, never retroactively."""
+    p=dict(plan)
+    if not bars:return p
+    entry=bars[0][1]
+    if not p['pivot']<=entry<=1.03*p['pivot']:return None
+    risk=entry-p['support']
+    if risk<=0:return None
+    p.update(entry=entry,opened=bars[0][0],stop=p['support'],target=entry+2*risk,
+             third=entry+3*risk,trail=[],partial=None)
+    for i,(day,o,h,l,c,v) in enumerate(bars):
+        p['age']=i+1
+        if l<=p['stop']:
+            p.update(day=day,price=min(o,p['stop']),reason='Trailing stop' if p['trail'] else 'Stop')
+            break
+        if not p['partial'] and h>=p['target']:
+            p['partial']=day
+        if c<p['pivot']:
+            p.update(day=day,price=c,reason='Failed breakout');break
+        if i==2 and not p['partial'] and max(r[4] for r in bars[:3])<=max(entry,p['close']):
+            p.update(day=day,price=c,reason='No follow-through');break
+        next_stop=max(p['stop'],entry if p['partial'] else 0,
+                      min(x[3] for x in bars[i-2:i+1]) if i>=2 else 0)
+        if next_stop>p['stop']:
+            p['stop']=next_stop;p['trail'].append([day,next_stop])
+    return p
+
+def scan(s,cap,b,market):
+    events=[];active=None;watch=None
+    for i in range(max(220,len(b)-WINDOW),len(b)+1):
+        if i<len(b) and b[i][5]<1.4*mean(x[5] for x in b[i-50:i]):continue
+        setup=base(b[:i])
+        if not setup or (i<len(b) and not breakout(b[i],setup)):continue
+        checks=trend(b[:i+1],market)
+        if not checks:continue
+        p=dict(s=s,cap=cap,geetha=True,**setup,**checks)
+        if i==len(b):
+            watch=dict(p,stage='Ready',asof=b[-1][0]);break
+        if events and b[i][0]<=events[-1]['day']:continue
+        p.update(stage='Breakout',signal=b[i][0],close=b[i][4],volume=b[i][5]/p['avg'])
+        trade=manage(p,b[i+1:])
+        if not trade:continue
+        if 'day' in trade:events.append(trade)
+        else:active=trade;break
+    if not active and not watch:
+        early=forming(b)
+        metrics=trend(b,market)
+        if early and metrics:
+            watch=dict(s=s,cap=cap,geetha=True,preferred=False,**early,**metrics)
+    for p in [active,watch,*events]:
+        if not p:continue
+        start,high=p['peak']
+        # Upper envelope from the impulse high to a later wick. The horizontal
+        # five-bar pivot remains independent of this visual guide.
+        leg=[r for r in b if start<r[0]<=p.get('asof',p.get('signal')) and r[0]!=p.get('signal')]
+        anchor=max(enumerate(leg,1),key=lambda z:(z[1][2]-high)/z[0])[1] if leg else None
+        p['resistance']=[anchor[0],anchor[2]] if anchor else p['peak']
+    return active,watch,events
+
+async def run(lens,state):
+    through=state['asof']
+    try:
+        end=date.fromisoformat(through)
+        result=await lens.request(lens.api.history,dict(symbol='NSE:NIFTY50-INDEX',resolution='D',
+            date_format='1',range_from=str(end-timedelta(days=360)),range_to=through,cont_flag='0'))
+        if result.get('s')!='ok':raise ValueError()
+        market=dict(sorted((str(datetime.fromtimestamp(r[0],IST).date()),r[4])
+                     for r in result['candles'] if math.isfinite(r[4]) and r[4]>0))
+        if through not in market or len(market)<125:raise ValueError()
+        lens.geetha_market=market
+        state['status']='Scanning contractions'
+        for s,cap in list(lens.caps.items()):
+            if lens.last!=through:return
+            state['done']+=1
+            b=[r for r in lens.hist.get(s,[]) if r[0]<=through]
+            if len(b)<160 or b[-1][0]!=through:
+                state['missing']+=1;continue
+            # Avoid an additional history request for every member of both indices.
+            if not forming(b) and not any(base(b[:i]) for i in range(len(b),len(b)-WINDOW-1,-1)
+                       if i==len(b) or b[i][5]>=1.4*mean(x[5] for x in b[i-50:i])):continue
+            page=await lens.chart_history(s,b,'D',b[0][0])
+            extended=[r[:6] for r in page['bars']]
+            if page['historyNote'] or extended[0][0]>str(end-timedelta(days=364)):
+                state['missing']+=1;continue
+            plan,watch,events=scan(s,cap,extended,market)
+            if plan:state['rows'].append(plan)
+            if watch:state['watching'].append(watch)
+            state['exits'].extend(events)
+            await asyncio.sleep(0)
+        state['watching'].sort(key=lambda p:(p['preferred'],p['rs']),reverse=True)
+        state['exits'].sort(key=lambda p:p['day'],reverse=True)
+        state['status']='Scan complete'
+        if state['missing']:state['retry']=time.monotonic()+900
+    except Exception:
+        state['status']='Nifty or FYERS history unavailable · retrying'
+        state['retry']=time.monotonic()+120
+    finally:state['busy']=False
+
+def snapshot(lens):
+    if not lens or not lens.ready or not lens.last or not lens.api:return {'status':'Waiting for daily history'}
+    state=getattr(lens,'geetha',{})
+    if state.get('asof')!=lens.last or state.get('retry',float('inf'))<=time.monotonic():
+        old=getattr(lens,'geetha_task',None)
+        if old:old.cancel()
+        state=lens.geetha=dict(status='Checking Nifty 50',asof=lens.last,done=0,total=len(lens.caps),
+            missing=0,busy=True,rows=[],watching=[],exits=[])
+        lens.geetha_task=asyncio.create_task(run(lens,state))
+    return state
+
+def replay(symbol,cap,bars,market):
+    """Only use candles closed by each review date. Keep the last day of each stage."""
+    records=[]
+    previous=None
+    for end in range(max(220,len(bars)-119),len(bars)+1):
+        plan,watch,events=scan(symbol,cap,bars[:end],market)
+        event=next((e for e in events if e['day']==bars[end-1][0]),None)
+        p=event or plan or watch
+        if not p:
+            previous=None;continue
+        key=(p['stage'],p.get('signal'),bool(p.get('entry')),bool(p.get('partial')),p.get('day'))
+        item=dict(p,review=bars[end-1][0])
+        if previous==key:records[-1]=item
+        else:records.append(item)
+        previous=key
+    return records[::-1]
+
+async def history(lens,s):
+    from ema20 import chart_bars
+    if not lens or not lens.known(s) or not lens.api:return {'error':'Select a known NSE symbol'}
+    snapshot(lens)
+    market=getattr(lens,'geetha_market',{})
+    if not market or lens.last not in market:return {'error':'Waiting for aligned Nifty history. Retry shortly.'}
+    try:
+        source=lens.hist.get(s) or lens.extra_history.get(s,(0,[]))[1]
+        if not source and s not in lens.caps:source=await lens.history(lens.api,s,datetime.now(IST))
+        source=[r for r in source if r[0]<=lens.last]
+        if not source:return {'error':'Daily history unavailable'}
+        page=await lens.chart_history(s,source,'D',source[0][0])
+        b=[r[:6] for r in page['bars']]
+        if page['historyNote'] or not b or b[0][0]>str(date.fromisoformat(b[-1][0])-timedelta(days=364)):
+            return {'error':'Insufficient aligned 52-week history'}
+        records=await asyncio.to_thread(replay,s,lens.caps.get(s,'NSE'),b,market)
+        return dict(bars=chart_bars(b,'D'),records=records)
+    except Exception:return {'error':'Earlier candles unavailable. Retry after the scan finishes.'}

@@ -116,6 +116,61 @@ class SmartTests(unittest.TestCase):
                     await feed.aclose()
                     self.assertFalse(h.listeners)
         asyncio.run(check())
+    def test_geetha_lifecycle(self):
+        from geetha import scan,manage,trend,base,breakout,forming
+        bars=[];market={}
+        def add(c,hi,lo,vol=100,o=None):
+            i=len(bars)
+            day=str((datetime(2025,1,1)+timedelta(days=i)).date())
+            market[day]=1000+i*.2
+            bars.append([day,c-.1 if o is None else o,hi,lo,c,vol])
+        for i in range(380):
+            c=50+i*.1
+            add(c,c+1,c-1)
+        for i in range(16):
+            c=89+i*1.8
+            add(c,c+1,c-1)
+        self.assertEqual(forming(bars)['stage'],'Rally')
+        for v in [(117,120,114,180),(109,117,107,140),(106,110,104,130),(111,113,105,120),
+                  (113,115,109,90),(110,114,108,80),(113,115,110,70),(114,116,112,60),
+                  (115,116,113,40),(114,116,113,45),(115,116,114,38),(115,116,114,35)]:
+            add(*v,o=v[0]+.2)
+        self.assertEqual(forming(bars)['stage'],'Consolidation')
+        self.assertIsNone(trend(bars,{}))
+        self.assertIsNone(trend(bars[-220:],market))
+        self.assertIsNone(trend(bars,{d:2000-v for d,v in market.items()}))
+        def now():return scan('TEST','Small',bars,market)
+        waiting=now()[1]
+        self.assertEqual(waiting['stage'],'Ready')
+        self.assertEqual(waiting['pivot'],116)
+        self.assertEqual(len(waiting['waves']),3)
+        self.assertIsNone(base(bars[:-1]+[bars[-1][:5]+[300]]))
+        add(118,118.2,115,180,115)
+        self.assertFalse(breakout(bars[-1][:5]+[50],waiting))
+        pending=now()[0]
+        self.assertEqual(pending['stage'],'Breakout')
+        self.assertNotIn('entry',pending)
+        self.assertIsNone(manage(pending,[['gap',130,140,125,135,50]]))
+        add(119,120,117,140,118)
+        active=now()[0]
+        self.assertEqual(active['entry'],118)
+        self.assertEqual(active['target'],130)
+        add(130,131,118,140,119)
+        half=now()[0]
+        self.assertEqual(half['partial'],bars[-1][0])
+        self.assertEqual(half['stop'],118)
+        from geetha import replay
+        records=replay('TEST','Small',bars,market)
+        self.assertEqual({p['stage'] for p in records},{'Rally','Consolidation','Ready','Breakout'})
+        self.assertTrue(all(p.get('signal',p['review'])<=p['review'] for p in records))
+        self.assertTrue(all('entry' not in p for p in records if p['stage']!='Breakout'))
+        add(124,125,116,80,121)
+        self.assertEqual(now()[2][0]['reason'],'Trailing stop')
+        stopped=manage(pending,[['gap',118,140,100,115,90]])
+        self.assertEqual(stopped['reason'],'Stop')
+        self.assertFalse(stopped['partial'])
+        self.assertEqual(manage(pending,[['day',118,120,114,115,80]])['reason'],'Failed breakout')
+        self.assertEqual(manage(pending,[['day',118,120,117,118,90]]*3)['reason'],'No follow-through')
     def test_chart_pages_keep_strategy_history_intact(self):
         from ema20 import Lens
         from types import SimpleNamespace

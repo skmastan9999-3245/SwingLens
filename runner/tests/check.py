@@ -59,6 +59,8 @@ with tempfile.TemporaryDirectory() as temp:
         with remote('/api/runner?desk=1') as response:
             assert json.load(response)['dashboardActive']
         assert json.loads(get('/api/runner'))["dashboardActive"]
+        with remote('/api/geetha') as response:
+            assert 'Waiting' in json.load(response)['status']
         def change_policy(value,token):
             req=urllib.request.Request(url+'/api/control/automatic',data=json.dumps(dict(enabled=value)).encode(),
                 headers={'Origin':hosted,'X-SwingLens-Bridge':token,'Content-Type':'application/json'})

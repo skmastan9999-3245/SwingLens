@@ -193,3 +193,11 @@ body.chartMax #workspace .heading,body.chartMax #workspace .plan{padding:6px 14p
 #inkSave{background:#155ed0;color:white}
 #inkDelete{color:#b62538}
 #inkDelete:hover{background:#ffebee}
+
+.strategyRow{display:flex;gap:10px;align-items:center;padding:0 12px 9px;background:#f6f9fd;color:#435875;font-size:13px}
+#strategy{flex:1;font-weight:600;color:#153e76}
+#scanG{padding:6px 12px;background:#e6f6f1;color:#006a59;font-size:12px}
+
+#stageTabs.geetha{display:grid;grid-template-columns:1fr 1fr}
+#stageTabs.geetha button{padding:7px 3px}
+@media(max-width:740px){aside:has(#stageTabs.geetha){min-height:380px}}
