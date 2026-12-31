@@ -35,7 +35,19 @@ def setup(b,ema,i):
             and b[i-1][4]>ema[i-1] and b[i][4]<ema[i]
             and all(abs(b[j][4]/b[j-1][4]-1)<=.35 for j in range(i-53,i+1)))
 
-def scan(hist,eligible,cutoff,total):
+def merge_history(old,new,date):
+    # Require matching overlap before mixing two price bases.
+    first=str(date-timedelta(days=345))
+    if not old:return new
+    if not new or new[-1][0]<old[-1][0]:return None
+    prior={b[0]:b for b in old if b[0]>=first}
+    updated={b[0]:b for b in new}
+    shared=set(prior)&set(updated)
+    if not shared or any(prior[d]!=updated[d] for d in shared):return None
+    prior.update(updated)
+    return [prior[d] for d in sorted(prior)]
+
+def scan(hist,eligible,cutoff,total,events=None):
     # Use common trading dates and exclude today's unfinished candle.
     counts=Counter(x[0] for b in hist.values() for x in b if x[0]<=cutoff)
     dates=sorted(d for d,n in counts.items() if n>total*.8)
@@ -44,7 +56,7 @@ def scan(hist,eligible,cutoff,total):
     if any(d>last and n>10 for d,n in counts.items()):return [],None
     close={s:{x[0]:x[4] for x in b} for s,b in hist.items()}
     returns={}
-    for i in range(max(20,len(dates)-30),len(dates)):
+    for i in range(max(20,len(dates)-31),len(dates)):
         ds=dates[i-20:i+1]
         returns[ds[-1]]={s:m[ds[-1]]/m[ds[0]]-1 for s,m in close.items()
             if all(d in m for d in ds) and all(abs(m[d]/m[p]-1)<=.35 for p,d in zip(ds,ds[1:]))}
@@ -54,7 +66,7 @@ def scan(hist,eligible,cutoff,total):
         if not b or last not in close[s]:continue
         ema=[]
         for x in b:ema.append(x[4] if not ema else ema[-1]+2/21*(x[4]-ema[-1]))
-        for i in range(max(99,len(b)-31),len(b)):
+        for i in range(max(99,len(b)-32),len(b)):
             day=b[i][0]
             if day not in returns or not setup(b,ema,i):continue
             ix=dates.index(day)
@@ -65,10 +77,17 @@ def scan(hist,eligible,cutoff,total):
             if day!=last and (not after or after[0][0]!=dates[ix+1]):continue
             entry=after[0][1] if after else None
             if entry and (abs(entry/b[i][4]-1)>.35 or (after[0][0]<=cutoff and after[0][2]==after[0][3])):continue
-            if sum(x[0]<=cutoff for x in after)>=30:continue
+
             target=round(entry*1.14,8) if entry else None
             stop=round(entry*.93,8) if entry else None
-            if any(x[3]<=stop or x[2]>=target for x in after):continue
+            hit=next((x for x in after[:30] if x[3]<=stop or x[2]>=target),None)
+            if hit or sum(x[0]<=cutoff for x in after)>=30:
+                if events is not None:
+                    bar=hit or after[29]
+                    reason='Time exit' if not hit else ('Stop' if bar[3]<=stop else 'Target')
+                    price=bar[4] if not hit else (min(bar[1],stop) if reason=='Stop' else max(bar[1],target))
+                    events.append(dict(s=s,signal=day,entry=entry,day=bar[0],reason=reason,price=price))
+                continue
             rows.append(dict(s=s,industry=eligible[s],signal=day,entry=entry,opened=after[0][0] if entry else None,
                 rally=round(100*(b[i-6][4]/b[i-26][4]-1),2),
                 spread=round(100*(max(x[2] for x in b[i-5:i])/min(x[3] for x in b[i-5:i])-1),2),
@@ -89,11 +108,30 @@ class Lens:
         self.selected=[];self.rows=[];self.names=[];self.done=0;self.last=None
         self.status='Loading Smallcap 250 + Midcap 150';self.error='';self.ready=False
         self.cache=DATA/'ema20-dual.json'
-        self.exited=set();self.hist={}
+        self.exited=set();self.hist={};self.events={}
+        self.watch_path=DATA/'ema20-watch.json'
+        try:
+            saved=json.loads(self.watch_path.read_text())
+            self.watch=list(dict.fromkeys(x for x in saved if isinstance(x,str) and SYMBOL.fullmatch(x)))[:400] if isinstance(saved,list) else []
+        except (OSError,ValueError):self.watch=[]
+    def set_watch(self,symbol,add):
+        if not isinstance(symbol,str) or type(add)!=bool or symbol not in self.caps:raise ValueError('Select a current index member.')
+        names=[x for x in self.watch if x in self.caps]
+        if add and symbol not in names:
+            if len(names)>=self.limit:raise ValueError('Your stream watchlist is full.')
+            names.append(symbol)
+        if not add:names=[x for x in names if x!=symbol]
+        tmp=self.watch_path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(names));tmp.replace(self.watch_path)
+        self.watch=names;self.update(self.rows)
+    def record_exit(self,row,day,reason,price):
+        key=(row['s'],row['signal'])
+        self.events[key]=dict(s=key[0],signal=key[1],entry=row['entry'],day=day,reason=reason,price=price)
+        self.exited.add(key);self.update(self.rows)
     def update(self,rows):
         self.rows=[r for r in rows if (r['s'],r['signal']) not in self.exited]
         # Fill unused stream slots evenly from both groups. Only matches are trade plans.
-        priority=[r['s'] for r in self.rows]
+        priority=[s for s in self.watch if s in self.caps]+[r['s'] for r in self.rows]
         self.selected=list(dict.fromkeys(priority+self.names))[:self.limit]
     def universe(self,groups):
         if set(groups['Small']) & set(groups['Mid']):raise ValueError('Overlapping constituents')
@@ -105,9 +143,11 @@ class Lens:
         rows=[];self.sessions={};self.unavailable=[]
         for cap,names in self.groups.items():
             history={s:self.hist[s] for s in names if self.hist.get(s)}
-            matches,last=scan(history,GROWTH,cutoff,len(names))
+            events=[]
+            matches,last=scan(history,GROWTH,cutoff,len(names),events)
             if not last or (today-datetime.fromisoformat(last).date()).days>5:
                 self.unavailable.append(cap);continue
+            for e in events:self.events.setdefault((e['s'],e['signal']),e)
             self.sessions[cap]=last
             rows.extend(dict(r,cap=cap) for r in matches)
         self.last=max(self.sessions.values(),default=None)
@@ -131,7 +171,9 @@ class Lens:
                     self.exited.add((s,row['signal']));self.update(self.rows);return
                 row.update(entry=o,opened=day,target=round(o*1.14,8),stop=round(o*.93,8))
             if l<=row['stop'] or h>=row['target']:
-                self.exited.add((s,row['signal']));self.update(self.rows);return
+                if l<=row['stop']:self.record_exit(row,day,'Stop',min(o,row['stop']))
+                else:self.record_exit(row,day,'Target',max(o,row['target']))
+                return
             bars=row['bars']
             if bars[-1][0]==day:bars.pop()
             else:row['age']+=1
@@ -141,7 +183,8 @@ class Lens:
         for row in self.rows:
             if row['s']==s and row['entry'] and datetime.fromtimestamp(t,IST).date().isoformat()>=row['opened']:
                 if price<=row['stop'] or price>=row['target']:
-                    self.exited.add((s,row['signal']));self.update(self.rows)
+                    self.record_exit(row,datetime.fromtimestamp(t,IST).date().isoformat(),
+                                     'Stop' if price<=row['stop'] else 'Target',price)
                 break
     def snapshot(self,hub):
         now=time.time();coverage={};selected=set(self.selected)
@@ -162,6 +205,8 @@ class Lens:
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
         return dict(rows=plans,asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
+                    watch=[s for s in self.watch if s in self.caps],
+                    exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
                     coverage=list(coverage.values()),sessions=self.sessions,unavailable=self.unavailable,
                     quoteError=self.quote_error,checked=self.checked)
     async def request(self,fn,data):
@@ -211,11 +256,20 @@ class Lens:
             except Pause as e:self.quote_error=str(e)
             except Exception:self.quote_error='Snapshot refresh interrupted. Retrying.'
             await asyncio.sleep(max(2,60-(time.monotonic()-start)))
-    async def history(self,api,s,now):
+    async def history(self,api,s,now,old=None):
         date=now.date()
+        start=date-timedelta(days=345)
+        if old:start=max(start,datetime.fromisoformat(old[-1][0]).date()-timedelta(days=10))
         res=await self.request(api.history,{'symbol':'NSE:'+s+'-EQ','resolution':'D','date_format':'1',
-            'range_from':str(date-timedelta(days=345)),'range_to':str(date),'cont_flag':'1'})
-        return candles(res.get('candles',[])) if res.get('s')=='ok' else []
+            'range_from':str(start),'range_to':str(date),'cont_flag':'1'})
+        if res.get('s')!='ok':return []
+        fresh=candles(res.get('candles',[]))
+        if not fresh:return []
+        merged=merge_history(old,fresh,date)
+        if merged is None:
+            full=await self.history(api,s,now)
+            return full if full and full[-1][0]>=old[-1][0] else []
+        return merged
     async def run(self):
         from fyers_apiv3 import fyersModel
         app,token=os.environ['FYERS_ACCESS_TOKEN'].split(':',1)
@@ -235,25 +289,28 @@ class Lens:
                 if phase!=key:
                     self.ready=False;self.done=0;self.error='';self.status='Checking both indices'
                     self.sessions={};self.last=None;self.unavailable=[];self.checked=0
-                    self.groups={};self.names=[];self.hist={};self.update([])
+                    self.groups={};self.caps={};self.names=[];self.hist={};self.update([])
                     try:cached=json.loads(self.cache.read_text())
                     except (OSError,ValueError):cached={}
                     if cached.get('date')==str(day):groups=cached['groups']
                     else:groups={cap:await asyncio.to_thread(constituents,cap) for cap in LISTS}
                     self.universe(groups)
-                    history=cached.get('hist',{}) if cached.get('cutoff')==cutoff else {}
+                    prior=cached.get('hist',{})
+                    history=prior if cached.get('cutoff')==cutoff else {}
+                    if cached.get('cutoff')!=cutoff and day.weekday()==0:prior={}
                     self.hist={s:b for s,b in history.items() if s in self.caps and b}
                     key=phase;retry=0
                 if time.time()>=retry:
                     self.status='Checking daily candles';self.done=len(self.hist)
                     for i,s in enumerate(self.names):
                         if s in self.hist:continue
-                        bars=await self.history(api,s,now)
-                        if bars:self.hist[s]=bars
+                        bars=await self.history(api,s,now,prior.get(s))
+                        if bars and (not prior.get(s) or bars[-1][0]>=prior[s][-1][0]):self.hist[s]=bars
                         self.done=len(self.hist)
                         if i%20==19 or i==len(self.names)-1:
                             tmp=self.cache.with_suffix('.tmp')
-                            tmp.write_text(json.dumps(dict(date=str(day),cutoff=cutoff,groups=self.groups,hist=self.hist)))
+                            completed={k:[x for x in v if x[0]<=cutoff] for k,v in self.hist.items()}
+                            tmp.write_text(json.dumps(dict(date=str(day),cutoff=cutoff,groups=self.groups,hist=completed)))
                             tmp.replace(self.cache)
                     retry=time.time()+900
                 self.evaluate(cutoff,day)
@@ -268,7 +325,7 @@ class Lens:
                     for row in list(self.rows):
                         # Streamed plans already have day OHLC. Reserve quota for broad quotes.
                         if row['entry'] and self.hist[row['s']][-1][0]==str(day) and row['s'] in self.selected:continue
-                        s=row['s'];bars=await self.history(api,s,now)
+                        s=row['s'];bars=await self.history(api,s,now,[b for b in self.hist[s] if b[0]<=cutoff])
                         if bars and bars[-1][0]>=self.hist[s][-1][0]:
                             if bars[-1][0]==self.hist[s][-1][0] and bars[-1][5]<self.hist[s][-1][5]:continue
                             self.hist[s]=bars

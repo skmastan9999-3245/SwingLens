@@ -221,7 +221,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop')
+    return path in ('/api/runner','/api/control/stop','/api/watch')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -369,6 +369,16 @@ async def broker_forget():
         vault.forget()
         return {'mode':MODE}
     except ValueError as e:return JSONResponse({'error':str(e)},409)
+@app.post('/api/watch')
+async def watch(req:Request):
+    try:
+        body=await req.json()
+        if not hub.lens or not hub.lens.names:return JSONResponse({'error':'Wait for both indices to load.'},409)
+        hub.lens.set_watch(body['symbol'],body['add'])
+        return {'watch':hub.lens.watch}
+    except (TypeError,ValueError,KeyError):return JSONResponse({'error':'Check symbol or watchlist capacity.'},400)
+    except OSError:return JSONResponse({'error':'Cannot save watchlist on this PC.'},500)
+
 @app.get('/api/runner')
 async def snapshot():
     return hub.snapshot()

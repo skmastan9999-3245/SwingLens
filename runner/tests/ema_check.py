@@ -1,7 +1,9 @@
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from ema20 import scan,Lens
+from ema20 import scan,Lens,merge_history
+from tempfile import TemporaryDirectory
+from datetime import date
 def check():
     def bar(i,p):return [str(i+1000),p,p+1,p-1,p,100]
     rising=[bar(i,100+i) for i in range(135)]
@@ -17,11 +19,16 @@ def check():
     live.daily_tick('TEST',1800000001,150,151,138,140,110)
     assert not live.selected
     stock.append(bar(107,150))
+    extended={str(j):rising+[bar(135,235),bar(136,236)] for j in range(10)}
+    extended['TEST']=stock+[bar(i,150) for i in range(108,137)]
+    events=[]
+    scan(extended,{'TEST':'Power'},'1136',11,events)
+    assert events[0]['reason']=='Time exit' and events[0]['day']=='1136'
     row=run(1106)[0]
     assert row['entry']==150 and row['target']==171 and row['stop']==139.5
     feed=Lens(False);feed.update([row]);assert feed.selected==['TEST']
     feed.tick('TEST',1800000000,171)
-    assert not feed.selected
+    assert not feed.selected and feed.events['TEST','1106']['reason']=='Target'
     stock[-1][3]=139
     assert not run(1106)
     stock[-1][3]=149
@@ -50,6 +57,24 @@ def check():
     assert grid['S200']['source']=='Stale' and grid['S200']['price'] is None
     prime=Lens(True);prime.universe(groups)
     assert len(set(prime.selected))==400
+    with TemporaryDirectory() as tmp:
+        from unittest.mock import patch
+        with patch('ema20.DATA',Path(tmp)):
+            a=Lens(False);a.universe(groups);a.set_watch('M149',True)
+            b=Lens(False);b.universe(groups)
+            assert b.watch==['M149'] and b.selected[0]=='M149' and len(b.selected)==100
+            b.set_watch('M149',False)
+            assert not Lens(False).watch
+            try:b.set_watch('UNKNOWN',True)
+            except ValueError:pass
+            else:raise AssertionError('Unknown ticker accepted')
+    old=[['2026-12-28',11,12,10,11,50],['2026-12-29',12,13,11,12,110]]
+    new=[old[-1],['2026-12-30',13,14,12,13,120]]
+    day=date(2026,12,30)
+    assert merge_history(old,new,day)==old+new[1:]
+    assert merge_history(old,new[1:],day) is None
+    assert merge_history(old,[old[1][:4]+[11,110],new[-1]],day) is None
+    print('Watch persistence, incremental history and correction fallback passed')
     print('Dual-cap stream selection and snapshot freshness passed')
     print('Small-cap breadth, close, open, stop, target and subscription checks passed')
 if __name__=='__main__':check()

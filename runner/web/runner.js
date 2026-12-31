@@ -35,13 +35,17 @@ function offline(reason){
  text('state','Runner offline');text('feed','');text('updated','Daily signals · IST')
  message('Pair your Windows runner',reason,'pair')
 }
-async function api(path,method='GET'){
+async function api(path,method='GET',payload){
  const headers={}
  if(hosted){
   const k=pair.get();if(!k)throw Error('Open the paired dashboard from SwingLens on your PC, then connect FYERS.')
   headers['X-SwingLens-Bridge']=k
  }
- const r=await fetch(base+path,{method,headers,cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(3500)})
+ if(payload){
+  headers['Content-Type']='application/json'
+  if(!hosted)headers['X-SwingLens']='1'
+ }
+ const r=await fetch(base+path,{method,headers,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(3500)})
  if(!r.ok)throw Error('Open the paired dashboard from the Windows runner again.')
  return r.json()
 }
@@ -50,7 +54,45 @@ $('stop').onclick=async()=>{
  $('menu').open=false
  try{await api('/api/control/stop','POST');epoch++;offline('Runner stopped.')}catch{ text('state','Stop the runner from the Windows app.') }
 }
-let universe=[],desktop=false
+let universe=[],desktop=false,watch=[],saving=false
+$('browse').onclick=()=>{$('coverage').open=true;$('find').focus()}
+async function toggleWatch(symbol){
+ if(saving)return
+ saving=true;text('watchError','')
+ try{
+  const d=await api('/api/watch','POST',{symbol,add:!watch.includes(symbol)})
+  watch=d.watch;renderWatch();renderCoverage()
+ }catch{text('watchError','Could not save. Check connection and watchlist limit.')}
+ finally{saving=false}
+}
+function renderWatch(){
+ const map=new Map(universe.map(r=>[r.s,r]))
+ const items=watch.map(s=>map.get(s)).filter(Boolean)
+ text('watchTitle',`Watchlist · ${items.length} saved · ${items.filter(x=>x.live).length} live`)
+ const root=$('watchPrices')
+ if(root.children.length!==items.length)root.replaceChildren(...items.map(()=>{
+  const btn=document.createElement('button')
+  btn.append(document.createElement('span'),document.createElement('small'))
+  return btn
+ }))
+ items.forEach((r,i)=>{
+  const btn=root.children[i]
+  btn.title='Remove '+r.s+' from watchlist'
+  btn.onclick=()=>toggleWatch(r.s)
+  btn.firstChild.textContent='★ '+r.s+'  '+(r.price==null?'—':'₹'+fmt(r.price))+'   ×'
+  btn.lastChild.textContent=r.source+' '+(r.tick?time(r.tick):r.history||'')
+  btn.className=r.live?'green':''
+ })
+}
+function renderExits(events){
+ text('exitTitle','Recent model exits · '+events.length)
+ if(!$('exitLog').open)return
+ $('exitRows').replaceChildren(...events.map(e=>{
+  const tr=document.createElement('tr')
+  for(const v of [e.s,e.signal,fmt(e.entry),e.day,e.reason,fmt(e.price)])tr.insertCell().textContent=v
+  return tr
+ }))
+}
 const seen=new Set()
 try{desktop=local?.getItem('ema-desktop')==='on'&&window.Notification?.permission==='granted'}catch{}
 function labelAlerts(){text('alerts',desktop?'Mute desktop alerts':'Enable desktop alerts')}
@@ -70,20 +112,24 @@ function renderCoverage(){
  const body=$('all')
  if(body.rows.length!==list.length)body.replaceChildren(...list.map(()=>{
   const tr=document.createElement('tr')
-  for(let i=0;i<5;i++)tr.insertCell()
+  for(let i=0;i<6;i++)tr.insertCell()
+  tr.cells[0].append(document.createElement('button'))
   return tr
  }))
  list.forEach((r,i)=>{
   const cells=body.rows[i].cells
+  const star=cells[0].firstChild,active=watch.includes(r.s)
+  star.textContent=active?'★':'☆';star.setAttribute('aria-pressed',String(active))
+  star.setAttribute('aria-label','Watch '+r.s);star.onclick=()=>toggleWatch(r.s)
   const fields=[r.s,r.cap,fmt(r.price),r.source,r.tick?time(r.tick):r.history||'—']
-  fields.forEach((v,j)=>{if(cells[j].textContent!==v)cells[j].textContent=v})
-  cells[3].className=r.live?'green':r.source==='Stale'?'red':''
+  fields.forEach((v,j)=>{if(cells[j+1].textContent!==v)cells[j+1].textContent=v})
+  cells[4].className=r.live?'green':r.source==='Stale'?'red':''
  })
 }
 $('coverage').ontoggle=$('find').oninput=$('group').onchange=renderCoverage
 function track(l,now){
  $('tracking').hidden=false
- universe=l.coverage
+ universe=l.coverage;watch=l.watch;renderWatch();renderExits(l.exits)
  const live=universe.filter(x=>x.live).length,snap=universe.filter(x=>x.source==='Snapshot').length
  text('totals',`Coverage · ${l.limit===100?'Standard':'Prime'} · ${universe.length} stocks · ${l.subscribed} streams requested · ${live} live · ${snap} snapshots · ${universe.length-live-snap} other`)
  text('dates',['Small','Mid'].map(c=>c+' daily close '+(l.sessions[c]||'pending')).join(' · '))
@@ -98,6 +144,14 @@ function track(l,now){
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
   alerts.push(r.s+' · '+(r.entry?r.opened+' open ₹'+fmt(r.entry)+' · SL ₹'+fmt(r.stop)+' · Target ₹'+fmt(r.target):r.signal+' confirmed · Awaiting open'))
  }
+ for(const e of l.exits){
+  if(e.day!==today)continue
+  const key='exit:'+e.s+':'+e.signal
+  if(seen.has(key))continue
+  seen.add(key)
+  try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
+  alerts.push(e.s+' · '+e.reason+' · Model exit ₹'+fmt(e.price))
+ }
  if(!alerts.length)return
  const body=alerts.slice(0,2).join('  /  ')+(alerts.length>2?' · +'+(alerts.length-2)+' more':'')
  text('notice',body)
@@ -105,11 +159,11 @@ function track(l,now){
 }
 
 function display(d){
- $('tracking').hidden=true
+ $('tracking').hidden=!d.lens||!Array.isArray(d.lens.watch)
  connected=true;text('runner','Runner paired ▾');$('stop').disabled=false
  text('feed','');text('updated','Runner '+d.version+' · IST')
  const l=d.lens
- if(d.strategy!=='ema20-small-v1'||(l&&!Array.isArray(l.coverage))){
+ if(d.strategy!=='ema20-small-v1'||(l&&!Array.isArray(l.watch))){
   connected=false;status('Update runner');text('state','Runner update required')
   return message('Update the Windows runner','Stop the old runner, then choose Run / auto-update. Select Simulated replay on legacy launchers and sign in here after the update.','pair')
  }
@@ -140,7 +194,7 @@ function paint(){
  current=rows.find(r=>r.s===chosen)
  if(!current)return
  text('count',rows.length)
- const key=JSON.stringify([chosen,rows.map(r=>[r.s,r.tick,r.price,r.entry,r.live,r.source,r.signal,r.cap])])
+ const key=JSON.stringify([chosen,rows.map(r=>[r.s,r.tick,r.price,r.entry,r.live,r.source,r.signal,r.cap,r.age])])
  if(previous!==key){
   previous=key
   $('rows').replaceChildren(...rows.map(r=>{
@@ -153,6 +207,7 @@ function paint(){
    for(const field of ['price','entry','target','stop']){
     const td=tr.insertCell();td.textContent=fmt(r[field]);td.className=field==='target'?'green':field==='stop'?'red':''
    }
+   tr.insertCell().textContent=r.entry?'Day '+r.age+'/30':'Pending'
    return tr
   }))
  }

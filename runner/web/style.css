@@ -11,3 +11,11 @@
 #tracking p,#dates{color:#536984;font-size:13px}
 #notice{flex:1;min-width:170px}
 #all tr{cursor:auto}
+
+#watchPrices{display:flex;gap:8px;overflow-x:auto}
+#watchPrices button{flex:none;text-align:left;background:#f7faff;margin-bottom:6px}
+#watchPrices small{display:block;letter-spacing:0;font-weight:400}
+#all button{padding:2px 8px;font-size:18px}
+#all button[aria-pressed=true]{color:#ae6200;background:#fff7db}
+#exitLog{margin-top:6px}
+#watchError:empty{display:none}

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=dual1"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=watch1"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><details id="menu"><summary id="runner">Runner ▾</summary><div><a href="swinglens-hybrid://start">Start / pair runner</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases" target="_blank" rel="noopener">Windows downloads ↗</a><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect">Connect FYERS</button></div></header>
@@ -8,17 +8,20 @@
 <div class="strip"><span id="state" role="status">Checking your runner…</span><span id="feed"></span></div>
 <section id="tracking" class="card" hidden>
 <div class="notice"><span id="notice" role="status">Alerts appear here after a confirmed close or an opening price.</span><button id="alerts">Enable desktop alerts</button></div>
+<div class="filters"><button id="browse">☆ Choose stocks</button><span id="watchTitle"></span><span id="watchError" role="status" class="red"></span></div>
+<div id="watchPrices"></div>
 <details id="coverage"><summary id="totals">Coverage</summary>
 <div class="filters"><input type="search" id="find" aria-label="Find symbol" placeholder="Search stocks"><select id="group" aria-label="Index"><option value="">Both indices</option><option value="Small">Smallcap 250</option><option value="Mid">Midcap 150</option></select><span id="dates"></span></div>
-<div class="prices"><table><thead><tr><th>Symbol</th><th>Cap</th><th>Price ₹</th><th>Source</th><th>As of IST</th></tr></thead><tbody id="all"></tbody></table></div>
-<p>Live shows fresh trades. Snapshot time is the quote fetch time. Daily bars can include today’s unfinished candle. A dash means no current price.</p></details></section>
+<div class="prices"><table><thead><tr><th>Watch</th><th>Symbol</th><th>Cap</th><th>Price ₹</th><th>Source</th><th>As of IST</th></tr></thead><tbody id="all"></tbody></table></div>
+<p>Select a star to prioritize its stream. Watchlist first, then EMA20 matches, then other stocks. Changing subscriptions briefly reconnects the feed. Live shows fresh trades. Snapshot time is the quote fetch time. Daily bars can include today’s unfinished candle. A dash means no current price.</p></details>
+<details id="exitLog"><summary id="exitTitle">Recent exits</summary><div class="prices"><table><thead><tr><th>Stock</th><th>Signal</th><th>Entry ₹</th><th>Exit day</th><th>Reason</th><th>Model exit ₹</th></tr></thead><tbody id="exitRows"></tbody></table></div><p>Up to 50 recent exits from qualifying setups. Daily bars assume the stop first when both levels were hit. Live alerts require the paired page. These prices are estimates.</p></details></section>
 <section id="empty" class="card"><div class="icon"><svg viewBox="0 0 64 44" width="60" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 9v27m16-32v33m16-25v29m14-38v25"/><path fill="#e4f2ff" d="M6 16h8v13H6zm16-6h8v14h-8zm16 10h8v14h-8zM52 7h8v13h-8z"/></svg></div>
 <h2 id="title">Checking connection</h2><p id="hint"></p><div id="actions"><a class="primary" href="swinglens-hybrid://start">Start &amp; pair runner ↗</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v3.0.0/SwingLensHybridSetup.exe">Download Windows runner</a></div><button id="login" hidden>Connect FYERS</button></section>
 <section id="workspace" hidden>
-<article class="card"><h2>Matching stocks <b id="count"></b></h2><div class="scroll"><table><thead><tr><th>Stock</th><th>Price ₹</th><th>Entry ₹</th><th>Target ₹</th><th>SL ₹</th></tr></thead><tbody id="rows"></tbody></table></div></article>
+<article class="card"><h2>Matching stocks <b id="count"></b></h2><div class="scroll"><table><thead><tr><th>Stock</th><th>Price ₹</th><th>Entry ₹</th><th>Target ₹</th><th>SL ₹</th><th>Time exit</th></tr></thead><tbody id="rows"></tbody></table></div></article>
 <article class="card chart"><div class="intro"><h2 id="symbol"></h2><div><button id="minus" aria-label="Zoom out">−</button> <button id="plus" aria-label="Zoom in">+</button></div></div>
 <p id="info"></p><details><summary>Why it matched</summary><p id="why"></p></details><div id="levels"></div><div id="plot"><canvas></canvas></div><div id="ohlc"></div></article></section>
 <details class="rulesInfo"><summary>How stocks qualify</summary><p>Only stocks in our September 2026 growth industry list can qualify. Checks use completed daily candles after 15:50 IST. Keep the paired page open for alerts. Other stocks in the same cap group must average at least +5% over 20 sessions with more than half advancing. The stock needs a positive 20-session rally and rising EMA20, followed by five sessions within an 8% range and ±3% drift. The first daily close crossing below EMA20 qualifies. No sector boom or volume filter.</p><p>Entry uses the next session’s open, never the signal close. Plans leave the list at the stop, target or 30th session close. All matching plans are shown independently. No orders are placed.</p></details>
 <footer><span id="updated">Daily signals · IST</span><span>Read-only · Model levels, not fills</span></footer></main>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener">Open private FYERS setup ↗</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=dual1"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=watch1"></script></body></html>
