@@ -66,3 +66,18 @@ def release_status(current, floor):
     if current != floor:
         return f"Running {current} after rollback. Version {floor} did not finish startup. See runner.log."
     return f"Running verified {current}. Up to date."
+
+
+def claim_launcher(acquire, installing, ready, stop, pause=time.sleep, attempts=120):
+    # Only an explicit installer handoff may ask the paired worker to exit.
+    requested=False
+    for attempt in range(attempts+1):
+        try:
+            acquire()
+            return True
+        except OSError:
+            if not installing or attempt==attempts:return False
+        if not requested and attempt%4==0 and ready():
+            stop()
+            requested=True
+        pause(.5)

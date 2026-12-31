@@ -110,6 +110,25 @@ jobs:
           & $iscc desktop/SwingLensHybrid.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-FileHash desktop/dist/SwingLensHybridSetup.exe -Algorithm SHA256
+      - name: Verify upgrade with the previous launcher locked
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'SwingLens Upgrade Test'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $file = Join-Path $root 'SwingLensLauncher.exe'
+          Copy-Item desktop/dist/SwingLensLauncher.exe $file
+          $setup = (Resolve-Path desktop/dist/SwingLensHybridSetup.exe).Path
+          $lock = [System.IO.File]::Open($file,'Open','Read','Read')
+          try {
+            foreach ($n in 1,2) {
+              $argsList = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOLAUNCH=1 /DIR="' + $root + '"'
+              $run = Start-Process $setup -ArgumentList $argsList -Wait -PassThru
+              if ($run.ExitCode -ne 0) { throw "Upgrade failed ($($run.ExitCode))" }
+              $slot = Join-Path $root "versions/$env:SWING_VERSION-$n"
+              if (!(Test-Path "$slot/SwingLensLauncher.exe") -or !(Test-Path "$slot/bootstrap/hybrid-manifest.json")) { throw "Incomplete slot $n" }
+              if ($n -eq 1) { $lock.Dispose(); $lock = [System.IO.File]::Open("$slot/SwingLensLauncher.exe",'Open','Read','Read') }
+            }
+          } finally { $lock.Dispose() }
       - name: Attest exact installer
         id: attest_installer
         uses: actions/attest-build-provenance@v3

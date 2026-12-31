@@ -116,4 +116,22 @@ class TestUpdate(unittest.TestCase):
   bad=good.replace(REPO_ID,'invalid')
   with patch('attestation.subprocess.run',return_value=SimpleNamespace(returncode=0,stdout=bad)):
    with self.assertRaises(ValueError):verify_file(p,p,p,p)
+class LauncherUpgrade(unittest.TestCase):
+ def test_handoff(self):
+  from maintenance import claim_launcher
+  from unittest.mock import Mock
+  busy=Mock(side_effect=OSError())
+  stop=Mock()
+  self.assertFalse(claim_launcher(busy,False,lambda:True,stop))
+  self.assertFalse(claim_launcher(busy,True,lambda:False,stop,lambda _:None,5))
+  stop.assert_not_called()
+  acquire=Mock(side_effect=[OSError(),OSError(),None])
+  self.assertTrue(claim_launcher(acquire,True,lambda:True,stop,lambda _:None))
+  stop.assert_called_once()
+ def test_install_layout(self):
+  script=Path(__file__).with_name('SwingLensHybrid.iss').read_text()
+  self.assertNotIn(r'{app}\SwingLensLauncher.exe',script)
+  self.assertEqual(script.count(r'{app}\{code:InstallSlot}'),6)
+  self.assertIn('Parameters: "--installed"',script)
+
 if __name__=='__main__':unittest.main()

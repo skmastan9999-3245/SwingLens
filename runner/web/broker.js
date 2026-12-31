@@ -41,10 +41,17 @@ function resetLogin(){
  setPrepared(false);by('login').hidden=true;by('login').removeAttribute('href');by('result').value=''
  feedback('authFeedback','Prepare login first, then paste the full result URL.')
 }
+function verified(){
+ if(window.parent!==window)window.parent.postMessage({type:'swinglens-quote-verified'},HOSTED)
+}
+by('login').onclick=()=>{
+ say('FYERS opens separately. Copy the full address from the result tab and return here.')
+ by('result').focus()
+}
 async function prepare(body){
  resetLogin()
  const d=await call('auth/start',body)
- if(d.resumed){say('Today’s saved session and market quote verified. Feed started. No repeat login needed.');await loadSaved();return}
+ if(d.resumed){say('Today’s saved session and market quote verified. Feed started. No repeat login needed.');await loadSaved();verified();return}
  const u=new URL(d.login_url);if(u.origin!=='https://api-t1.fyers.in'||u.pathname!=='/api/v3/generate-authcode')throw Error('Unexpected login URL.')
  by('login').href=u.href;by('login').hidden=false;setPrepared(true)
  by('appSecret').placeholder='Prepared securely; secret cleared'
@@ -79,7 +86,7 @@ by('complete').onclick=()=>act(async()=>{
  setPrepared(false);by('login').hidden=true;by('login').removeAttribute('href');by('appSecret').placeholder='Enter secret for a fresh login'
  const d=await call('auth/complete',{redirect_url})
  await loadSaved();const message='✓ FYERS authorization and quote verified. '+(d.saved?'Connection saved securely on this PC. ':'')+(d.warning||'Waiting for live exchange ticks.')
- feedback('authFeedback',message,d.warning?'info':'success');say(message)
+ feedback('authFeedback',message,d.warning?'info':'success');say(message);if(!d.warning)verified()
 },'authFeedback')
 by('disconnect').onclick=()=>act(async()=>{await call('disconnect',{});resetLogin();await loadSaved();say('Live feed disconnected.')})
 async function status(){

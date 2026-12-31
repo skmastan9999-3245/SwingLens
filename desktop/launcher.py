@@ -3,7 +3,7 @@ from pathlib import Path
 import mmap,hashlib,json,os,secrets,shutil,subprocess,sys,time
 import urllib.request,webbrowser
 from update import Updater,atomic_json
-from maintenance import progress_window,approved_update,connect_dashboard,release_status
+from maintenance import claim_launcher,progress_window,approved_update,connect_dashboard,release_status
 HOSTED="https://swinglens-two.vercel.app"
 LOCAL="http://127.0.0.1:8765"
 STATE=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"SwingLensHybrid"
@@ -45,14 +45,22 @@ def request_stop():
 lock=(STATE/"launcher.lock").open("a+b")
 if os.name=="nt":
     import msvcrt
-    lock.seek(0);lock.write(b"0");lock.flush();lock.seek(0)
-    try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
-    except OSError:
-        # Re-opening a shortcut must never start another worker or browser
-        # while the first launch is still booting.
-        if key_status():
-            # Concurrent shortcut clicks coalesce into the original startup.
-            if not (STATE/"updates.log").exists() or "[DONE]" in (STATE/"updates.log").read_text(encoding="utf8"):
+    def acquire():
+        # Locking past EOF works on Windows. Writing a byte first can itself fail
+        # when a running launcher already holds the byte-range lock.
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+    installing=sys.argv[1:]==['--installed']
+    if not claim_launcher(acquire,installing,key_status,request_stop):
+        if installing:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0,
+                'Setup finished, but the previous launcher is still busy. Restart Windows, then open SwingLens Hybrid from Start.',
+                'SwingLens | Restart required',48)
+        elif key_status():
+            if any(arg.startswith('swinglens-hybrid:') for arg in sys.argv[1:]):
+                open_ui()
+            elif not (STATE/"updates.log").exists() or "[DONE]" in (STATE/"updates.log").read_text(encoding="utf8"):
                 connect_dashboard(key_status,open_ui)
         sys.exit(0)
 

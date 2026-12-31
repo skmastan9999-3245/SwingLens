@@ -48,7 +48,20 @@ $('setup').onclose=()=>$('broker').removeAttribute('src')
 function status(label,ok=false){
  text('connect',label);$('connect').classList.toggle('ok',ok)
 }
+window.addEventListener('message',e=>{
+ if(e.origin!==(base||location.origin)||e.source!==$('broker').contentWindow||
+    e.data?.type!=='swinglens-quote-verified'||!$('setup').open||!$('broker').src.includes('/broker?'))return
+ $('setup').close()
+})
+$('retry').onclick=()=>{retryAt=0;location.reload()}
 function message(title,hint,action=''){
+ const paired=connected,login=action==='login'
+ $('repair').hidden=$('launchRunner').hidden=paired||!hosted
+ $('retry').hidden=paired
+ $('runnerStep').className=paired?'ready':'attention'
+ $('brokerStep').className=paired?'attention':''
+ text('runnerHint',paired?'Paired on this PC':hosted&&!pair.get()?'Pairing required':'Connection unavailable')
+ text('brokerHint',login?'Ready to sign in':paired?'Checking session':'Waiting for runner')
  $('liveLog').close();$('liveNotice').hidden=true;selectedExit=null
  $('workspace').hidden=true;$('empty').hidden=false
  $('login').hidden=action!=='login'
@@ -62,7 +75,10 @@ function offline(reason){
  $('tracking').hidden=true
  connected=false;$('connect').hidden=true;$('upgrade').hidden=$('review').hidden=true;text('runner','Runner offline ▾');$('stop').disabled=true
  text('state','Runner offline');text('feed','');text('updated','Daily signals · IST')
- message('Waiting for your runner',reason)
+ const unpaired=hosted&&(!pair.get()||reason.includes('valid pairing'))
+ message(unpaired?'Pair this browser':'Reconnect your runner',unpaired?
+  'Open SwingLens Hybrid on this PC. The runner will pair this browser and return you to your dashboard.':
+  'Start SwingLens Hybrid on this PC. We’ll reconnect automatically when the runner responds.')
 }
 async function api(path,method='GET',payload){
  const headers={}
@@ -509,7 +525,7 @@ function display(d){
    return message('Restoring FYERS',d.status)
   }
   status('Connect FYERS');text('state',d.status)
-  return message('Connect FYERS to scan both indices','Your runner is paired. Use your saved FYERS app or sign in once on this PC.','login')
+  return message('Connect your FYERS account','The runner is ready. Use your saved connection or sign in on a separate tab. Your dashboard stays open.','login')
  }
  const error=d.error||l.error||l.watchError
  rows=l.rows;scanReady=l.ready;track(l,d.now)
@@ -578,7 +594,7 @@ async function poll(){
  try{
   const d=await api('/api/runner?desk=1')
   if(version===epoch){display(d);text('transport','1s refresh · Retrying stream')}
- }catch(e){if(version===epoch)offline(e.name==='Error'?e.message:'Reconnecting on this PC. Allow local network access if your browser asks.')}
+ }catch(e){if(version===epoch)offline(e.status===403?'Needs valid pairing':'Runner unavailable')}
  setTimeout(poll,1000)
 }
 async function loadChart(s){

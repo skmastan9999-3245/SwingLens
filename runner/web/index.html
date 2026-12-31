@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk8"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk9"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><button id="review" hidden>Review update</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -33,8 +33,29 @@
 <div id="notice" role="status"></div>
 </section>
 </section>
-<section id="empty" class="card"><div class="icon"><svg viewBox="0 0 64 44" width="60" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 9v27m16-32v33m16-25v29m14-38v25"/><path fill="#e4f2ff" d="M6 16h8v13H6zm16-6h8v14h-8zm16 10h8v14h-8zM52 7h8v13h-8z"/></svg></div>
-<h2 id="title">Checking connection</h2><p id="hint"></p><button id="login" hidden>Connect FYERS</button></section>
+<section id="empty" class="card">
+<div class="connectCard">
+<div class="connectCopy">
+<div class="overline">SWINGLENS &nbsp; / &nbsp; MARKET DATA</div>
+<h2 id="title">Checking connection</h2>
+<p id="hint">Looking for the Windows runner on this PC…</p>
+<div class="connectionActions">
+<a id="launchRunner" hidden href="swinglens-hybrid://open" class="primary">Open Windows runner ↗</a>
+<button id="login" hidden>Connect FYERS</button>
+<button id="retry" hidden>Retry now</button>
+</div>
+<div id="repair" hidden><a id="getInstaller" href="https://github.com/skmastan9999-3245/SwingLens/releases" rel="noopener noreferrer" target="_blank">Windows installer ↗</a>
+<details><summary>Setup or connection failed?</summary>
+<p>For error 5, cancel the old setup. Use the latest installer without uninstalling. If Windows still blocks it, restart Windows and try again.</p>
+<p>If the runner is installed, open SwingLens Hybrid from Start. Allow local network access for this site when prompted.</p></details></div>
+</div>
+<div class="pipeline">
+<div class="overline">CONNECTION STATUS</div>
+<div><i></i><span>Dashboard<small>Browser ready</small></span></div>
+<div id="runnerStep"><i></i><span>Windows runner<small id="runnerHint">Checking this PC</small></span></div>
+<div id="brokerStep"><i></i><span>FYERS<small id="brokerHint">Waiting for runner</small></span></div>
+<div><i></i><span>EMA20 alerts<small>Start after price and history checks</small></span></div>
+</div></div></section>
 
 <footer><span id="build"></span><span id="state" role="status">Checking runner…</span><span id="feed"></span><span id="transport"></span><span id="updated"></span></footer>
 </main>
@@ -56,5 +77,5 @@
 <div id="quick"><button>Daily summary</button><button>Analyse selected</button><button>Health check</button><button>Signals</button><button>Help</button></div>
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
-<dialog id="setup"><div class="intro"><a id="local" target="_top" rel="noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk8"></script></body></html>
+<dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk9"></script></body></html>

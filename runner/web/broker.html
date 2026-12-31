@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FYERS connection · SwingLens</title><link rel="stylesheet" href="/ui/broker.css"></head><body>
 <main class="broker-shell">
 <div class="broker-heading"><div><span class="eyebrow">PRIVATE BROKER CONNECTION</span><h1>Connect FYERS</h1><p>Read-only market data · One login per day · Credentials stay on this PC.</p></div><span class="pill" id="feedState">Checking runner</span></div>
-<div class="flow-note"><strong>Save once. Login daily.</strong> SwingLens can remember your verified app securely on this Windows account, reuse today’s verified token and guide a fresh daily FYERS login.</div>
+<div class="flow-note"><strong>Keep this tab open.</strong> Sign in on the FYERS tab, then return here to finish. An active saved session skips this step.</div>
 <p id="brokerStatus" class="status" role="status">Ready. Start with your FYERS App ID and Secret.</p>
 <div class="broker-grid"><section class="card">
 <h2><span class="step">1</span> Connect your app</h2><label>Market data plan<select id="plan"><option value="fyers-smart">Standard · 100 streams + snapshots</option><option value="fyers-prime">Prime · Stream both indices</option></select></label><p class="small">Select your existing FYERS plan. This does not purchase Prime.</p><div id="savedConnection" hidden><p id="savedSummary"></p><button id="resume" class="primary">Connect saved FYERS app</button><button id="usePrime" hidden>Use my active Prime subscription</button><button id="change">Change app</button><button id="forget" class="danger">Forget saved connection</button></div><div id="newApp"><p>Use your FYERS non-trading app with Market Data permission.</p>
@@ -9,16 +9,16 @@
 <label>App secret<input id="appSecret" type="password" aria-describedby="secretFeedback" autocomplete="off" placeholder="Enter securely on this PC"></label><p id="secretFeedback" class="field-feedback" role="status">Enter your FYERS API Secret Key. Your App Secret itself is never saved.</p>
 
 <p class="small">Register this exact redirect URL in the FYERS API dashboard:</p><code class="redirect-url">https://trade.fyers.in/api-login/redirect-uri/index.html</code>
-<p class="small"><a href="https://fyers.in/web/api-dashboard/user-apps" target="_top" rel="noopener noreferrer">Manage your FYERS app</a></p>
+<p class="small"><a href="https://fyers.in/web/api-dashboard/user-apps" target="_blank" rel="noopener noreferrer">Manage your FYERS app</a></p>
 <label id="rememberRow" class="remember"><input id="remember" type="checkbox" checked> Remember this verified app and today’s access token on this Windows account</label><p class="small" id="vaultNote">Encrypted with Windows current-user protection. Your actual App Secret, password, PIN, and TOTP are not saved.</p><button id="begin" class="primary">Prepare login</button></div>
 <h2 class="step-next"><span class="step">2</span> Login on FYERS</h2>
 <p>Open the official FYERS site and complete your normal login and 2FA. Never enter your broker password or PIN in SwingLens.</p>
-<a id="login" class="primary link" target="_top" rel="noopener noreferrer" hidden>Open FYERS login</a>
+<a id="login" class="primary link" target="_blank" rel="noopener noreferrer" hidden>Open FYERS in new tab ↗</a>
 <p id="loginHint" class="small">Prepare login first to enable this link.</p>
 </section>
 <section class="card">
-<h2><span class="step">3</span> Paste the browser address</h2>
-<p>After FYERS login, copy the <strong>entire address bar URL</strong> with Ctrl+L, then Ctrl+C. Return to SwingLens in this tab using Back or the dashboard address, reopen Connect FYERS and paste it below. Do not copy the token displayed on the page.</p>
+<h2><span class="step">3</span> Finish in SwingLens</h2>
+<p>After FYERS login, copy the <strong>entire address bar URL</strong> with Ctrl+L, then Ctrl+C. Switch back to the original SwingLens tab and paste it below. Do not copy the token displayed on the page.</p>
 <label>Full FYERS result URL<input id="result" type="password" aria-describedby="authFeedback" autocomplete="off" placeholder="Paste the full browser address" disabled></label>
 <button id="complete" class="primary" disabled>Connect &amp; verify market data</button><p id="authFeedback" class="field-feedback" role="status">Prepare login first, then paste the full result URL.</p>
 <p class="small">That's it. SwingLens exchanges the code and checks a real market quote before starting the feed. Do not share the result URL or secret in chat.</p>

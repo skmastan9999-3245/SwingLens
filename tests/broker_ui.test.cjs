@@ -24,11 +24,15 @@ vm.runInNewContext(src,ctx)
  ids.result.value='https://trade.fyers.in/api-login/redirect-uri/index.html?auth_code=fixture&state=fixture';await ids.complete.onclick()
  assert(reqs.some(r=>r.path.endsWith('/complete')));assert(ids.complete.disabled);assert.equal(ids.result.value,'');assert.match(ids.authFeedback.textContent,/quote verified/)
  for(const file of ['index.html','runner.js','broker.html','notifications.html']){
-  assert.doesNotMatch(fs.readFileSync('runner/web/'+file,'utf8'),/target=["']_blank|window[.]open[(]|swinglens-hybrid:|Update the Windows runner/)
+  const page=fs.readFileSync('runner/web/'+file,'utf8')
+  assert.doesNotMatch(page,/window[.]open[(]|Update the Windows runner/)
+  for(const link of page.matchAll(/<a [^>]*target="_blank"[^>]*>/g))assert.match(link[0],/rel="noopener noreferrer"/)
+  if(file!=='index.html')assert.doesNotMatch(page,/swinglens-hybrid:/)
  }
  const empty=fs.readFileSync('runner/web/index.html','utf8').split('<section id="empty"')[1].split('</section>')[0]
  assert.doesNotMatch(empty,/Download Windows runner|Start &amp; pair/)
- assert.match(html,/id="login"[^>]*target="_top"/)
+ assert.match(html,/id="login"[^>]*target="_blank" rel="noopener noreferrer"/)
+ assert.match(empty,/href="swinglens-hybrid:\/\/open"/)
  await ids.usePrime.onclick()
  assert(reqs.some(r=>r.path.endsWith('/start')&&r.body.use_saved&&r.body.mode==='fyers-prime'))
  const pending={...ctx,fetch:async()=>({ok:true,json:async()=>({pendingLogin:true})})}
@@ -36,7 +40,7 @@ vm.runInNewContext(src,ctx)
  await vm.runInNewContext('loadSaved()',pending)
  assert.equal(ids.complete.disabled,false)
  assert.match(ids.authFeedback.textContent,/finish this login/)
- console.log('Same-tab navigation and pending FYERS login recovery passed')
+ console.log('Separate-tab login and pending FYERS login recovery passed')
  console.log('FYERS guided login UI: one URL input, correct order and local credential clearing passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
 
