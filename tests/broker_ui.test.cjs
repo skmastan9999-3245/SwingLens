@@ -145,3 +145,21 @@ vm.runInNewContext(src,ctx)
  menu.open=true;listeners.blur();assert(!menu.open)
  console.log('Projection, MACD, custom moving averages, saved comparison layout and menu dismissal passed')
 }
+{
+ const source=fs.readFileSync('scripts/dashboard-refresh.js','utf8')
+ let clock=0,refresh,reloads=0,open=false,server='a'.repeat(24)
+ const state={Date:{now:()=>clock},full:false,draft:null,drag:null,editing:null,saving:false,savingPolicy:false,
+   sending:false,book:{},latestReport:{},connected:true,local:{getItem:()=>true},
+   session:{getItem(){return this.val},setItem(k,v){this.val=v}},location:{reload(){reloads++}},
+   setInterval(fn){refresh=fn},document:{addEventListener(){},querySelector(q){return q.startsWith('meta')?{content:'a'.repeat(24)}:open}},
+   AbortSignal,fetch:async()=>({ok:true,json:async()=>({build:server})})}
+ vm.runInNewContext(source,state)
+ ;(async()=>{
+   clock=30000;await refresh();assert.equal(reloads,0)
+   server='b'.repeat(24);open=true;await refresh();assert.equal(reloads,0)
+   open=false;state.book.writing=true;await refresh();assert.equal(reloads,0)
+   state.book.writing=false;state.latestReport.maintenanceBusy=true;await refresh();assert.equal(reloads,0)
+   state.latestReport.maintenanceBusy=false;await refresh();await refresh();assert.equal(reloads,1)
+   console.log('Idle refresh and unsaved edits, login, dialog and reload-loop protection passed')
+ })().catch(e=>{console.error(e);process.exitCode=1})
+}
