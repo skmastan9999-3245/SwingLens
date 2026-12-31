@@ -74,3 +74,32 @@ class Vault:
     def forget(self):
         try:self.path.unlink(missing_ok=True)
         except OSError:raise ValueError('Cannot remove the saved FYERS connection.') from None
+
+# Personal chart preferences use the same Windows user scope as broker credentials.
+# Non-Windows development runners retain their existing JSON preference format.
+def private_path(path):
+    return path.with_suffix('.dpapi') if sys.platform=='win32' else path
+
+def save_preferences(path,value):
+    target=private_path(path)
+    raw=json.dumps(value,separators=(',',':')).encode()
+    if target!=path:raw=dpapi(raw,True)
+    fd,tmp=tempfile.mkstemp(dir=target.parent,suffix='.tmp')
+    try:
+        with os.fdopen(fd,'wb') as f:
+            f.write(raw);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,target)
+        if target!=path:path.unlink(missing_ok=True)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+def read_preferences(path,default):
+    target=private_path(path)
+    if target.exists():
+        raw=target.read_bytes()
+        return json.loads(dpapi(raw,False) if target!=path else raw)
+    if target!=path and path.exists():
+        data=json.loads(path.read_bytes())
+        save_preferences(path,data)
+        return data
+    return default

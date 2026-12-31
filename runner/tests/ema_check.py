@@ -11,6 +11,11 @@ def check():
     series={str(j):rising[:107] for j in range(10)}
     series['TEST']=stock
     def run(cutoff):return scan(series,{'TEST':'Power'},str(cutoff),11)[0]
+    from ema20 import analysis
+    sample=Lens(False);sample.groups={'Small':list(series)};sample.hist=series
+    sample.caps={'TEST':'Small'};sample.sessions={'Small':'1106'}
+    checks=analysis(sample,'TEST')
+    assert checks['price']==147 and dict(checks['checks'])['First close below EMA20']
     assert not run(1105)
     assert run(1106)[0]['entry'] is None
     live=Lens(False);live.last='1106';live.hist={'TEST':stock.copy()};live.update(run(1106))

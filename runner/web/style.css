@@ -32,3 +32,8 @@ dialog{border:1px solid var(--line);width:min(780px,94vw);border-radius:9px;padd
 
 #build{display:inline-block;color:#1554ab;background:#e9f2ff;border-left:3px solid #297ae1;border-radius:3px;padding:4px 8px;font-weight:600}
 #ohlc{white-space:pre-wrap}footer{padding:4px 12px}
+
+#agentBtn{color:#225cb6;background:#f0f6ff;font-weight:600}
+#quick,#ask{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+#answer{padding:16px;background:#f6f9fd;white-space:pre-line;line-height:1.75;min-height:130px;margin-top:14px;border-radius:6px}
+#command{flex:1;min-width:120px}#ask button{color:white;background:#2669ce}

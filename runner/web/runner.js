@@ -30,6 +30,7 @@ function message(title,hint,action=''){
  universe=[];events=[];watch=[];chosen='';chartData=[];manual=false;renderCoverage();text('notice','');$('reports').close();$('help').close()
 }
 function offline(reason){
+ latestReport=null;$('agent').close()
  text('transport','')
  $('tracking').hidden=true
  connected=false;status('Connect FYERS');text('runner','Runner offline ▾');$('stop').disabled=true
@@ -191,7 +192,74 @@ function track(l,now){
  if(desktop)try{new Notification('SwingLens · EMA20',{body,tag:'ema20-'+body.split(' ')[0]})}catch{desktop=false;labelAlerts()}
 }
 
+let latestReport,question=0
+function summary(d){
+ const l=d.lens
+ const lines=['Daily summary · '+(l.asof||'History pending')+' · '+time(d.now)+' IST']
+ for(const cap of ['Small','Mid']){
+  const stocks=l.coverage.filter(r=>r.cap===cap)
+  const live=stocks.filter(r=>r.live),known=live.filter(r=>r.prev&&r.price)
+  lines.push(cap+' cap · '+stocks.length+' stocks · '+live.length+' live · '+stocks.filter(r=>r.source==='Snapshot').length+' snapshots')
+  if(known.length)lines.push('Live vs previous close · '+known.filter(r=>r.price>r.prev).length+' up · '+known.filter(r=>r.price<r.prev).length+' down · '+known.filter(r=>r.price===r.prev).length+' flat')
+ }
+ const pending=l.rows.filter(r=>!r.entry)
+ const today=new Date((d.now+19800)*1000).toISOString().slice(0,10)
+ lines.push(l.ready?'Awaiting open · '+(pending.map(r=>r.s).join(', ')||'None'):'Daily checks incomplete')
+ lines.push(l.rows.filter(r=>r.entry).length+' open plans · '+l.exits.filter(e=>e.day===today).length+' model exits today')
+ return lines.join('\n')
+}
+function health(d){
+ const l=d.lens
+ const lines=[d.status,l.status+' · '+l.done+'/'+l.total+' histories',l.subscribed+' requested · '+l.coverage.filter(r=>r.live).length+' fresh trades']
+ for(const cap of ['Small','Mid']){
+  const group=l.coverage.filter(r=>r.cap===cap),last=l.sessions[cap]
+  const missing=group.filter(r=>!r.history||(last&&r.history<last))
+  lines.push(cap+' cap · '+(last||'Pending')+' · '+missing.length+' missing or behind '+missing.slice(0,6).map(r=>r.s).join(', '))
+ }
+ if(l.total!==400)lines.push('Expected 400 index members. Currently loaded '+l.total+' EQ symbols.')
+ const delayed=l.coverage.filter(r=>l.watch.includes(r.s)&&!r.live)
+ if(delayed.length)lines.push('Watchlist without fresh trades · '+delayed.map(r=>r.s).join(', '))
+ lines.push(d.error,l.error,l.quoteError,l.watchError,...(d.recoveries||[]).map(([t,m])=>time(t)+' '+m))
+ return lines.filter(Boolean).join('\n')
+}
+const commandHelp=()=>'Try “daily summary”, “health check”, “signals”, “watchlist”, “exits” or “analyse selected”.\nUse a loaded symbol with “analysis”, “విశ్లేషణ”, “chart 5m” or “చార్ట్ 15m”.\nExample · '+(chosen||'SYMBOL')+' analysis\nThis assistant supports these local commands only.'
+async function answer(input){
+ const seq=++question,d=latestReport,q=input.trim().toLowerCase()
+ const reply=s=>{if(seq===question)text('answer',s)}
+ if(!d?.lens||!connected)return reply('Connect FYERS to inspect the local feed.')
+ if(/help|సహాయం/.test(q))return reply(commandHelp())
+ if(/summary|overview|సారాంశం|సమ్మరీ|సమరీ/.test(q))return reply(summary(d))
+ if(/health|status|connection|హెల్త్|స్టేటస్|డేటా/.test(q))return reply(health(d))
+ if(/orders?|buy|sell|కొను|అమ్ము/.test(q))return reply('Read-only. No orders are placed.')
+ if(/watchlist|watch list|వాచ్/.test(q))return reply(universe.filter(r=>watch.includes(r.s)).map(r=>r.s+' · '+fmt(r.price)+' · '+stamp(r)).join('\n')||'No saved stocks. Select ☆ in All.')
+ if(/exits?|ఎగ్జిట్/.test(q))return reply(events.slice(0,15).map(e=>e.day+' · '+e.s+' · '+e.reason+' ₹'+fmt(e.price)).join('\n')||'No recent model exits.')
+ if(/signals?|setups?|సిగ్నల్|సెటప్/.test(q))return reply(rows.map(r=>r.s+' · '+r.signal+' · '+(r.entry?'Entry ₹'+fmt(r.entry)+' · Target ₹'+fmt(r.target)+' · SL ₹'+fmt(r.stop):'Awaiting open')).join('\n')||(scanReady?'No active setups. Use Analyse selected for the daily checks.':'Waiting for completed history.'))
+ const words=q.toUpperCase().split(/[\s,?!]+/)
+ const r=universe.find(x=>words.includes(x.s))||(/selected|ఈ స్టాక్|^analysis$|^analyse$/.test(q)&&universe.find(x=>x.s===chosen))
+ if(!r)return reply('Choose a loaded ticker.\n'+commandHelp())
+ if(/chart|చార్ట్/.test(q)){
+  const unit=q.match(/\b(1|3|5|10|15|30|60)\s*(?:min|m)\b/)
+  const tf=unit?.[1]||(/weekly|1w/.test(q)?'W':/monthly/.test(q)?'M':/1h/.test(q)?'60':'D')
+  $('tf').value=tf;resetView();choose(r.s);$('agent').close();return
+ }
+ reply('Checking completed candles…')
+ try{
+  const data=await api('/api/analysis?symbol='+encodeURIComponent(r.s))
+  if(data.error)return reply(data.error)
+  const plan=rows.find(x=>x.s===r.s)
+  reply([r.s+' · '+stamp(r)+' · '+fmt(r.price),data.day+' close ₹'+fmt(data.price)+' · EMA20 ₹'+fmt(data.ema),
+    ...data.checks.map(([label,ok])=>(ok?'✓ ':'× ')+label),
+    plan?'Active signal '+plan.signal+(plan.entry?' · Entry ₹'+fmt(plan.entry)+' · SL ₹'+fmt(plan.stop)+' · Target ₹'+fmt(plan.target):' · Awaiting open'):'No active plan. The scanner also checks for missing dates and price gaps.'
+  ].join('\n'))
+ }catch{reply('Update the runner or check the connection.')}
+}
+$('agentBtn').onclick=()=>{$('agent').showModal();answer('daily summary');$('command').focus()}
+$('hideAgent').onclick=()=>$('agent').close()
+$('ask').onsubmit=e=>{e.preventDefault();answer($('command').value)}
+for(const btn of $('quick').children)btn.onclick=()=>answer(btn.textContent)
+
 function display(d){
+ latestReport=d
  $('tracking').hidden=!d.lens||!Array.isArray(d.lens.watch)
  connected=true;text('runner','Runner paired ▾');$('stop').disabled=false
  text('feed','');text('updated','')
@@ -202,10 +270,14 @@ function display(d){
   return message('Update the Windows runner','Stop the old runner, then choose Run / auto-update. Select Simulated replay on legacy launchers and sign in here after the update.','pair')
  }
  if(!l){
+  if(/Verifying|Retrying/.test(d.status)){
+   status('Reconnecting…');text('state',d.status)
+   return message('Restoring FYERS',d.status)
+  }
   status('Connect FYERS');text('state',d.status)
   return message('Connect FYERS to scan both indices','Your runner is paired. Use your saved FYERS app or sign in once on this PC.','login')
  }
- const error=d.error||l.error
+ const error=d.error||l.error||l.watchError
  rows=l.rows;scanReady=l.ready;track(l,d.now)
  status(error?'Check FYERS':'FYERS connected',!error)
  text('state',error||l.status+' · '+l.done+' / '+(l.total||400)+' histories')

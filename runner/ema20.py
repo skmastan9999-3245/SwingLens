@@ -97,6 +97,33 @@ def scan(hist,eligible,cutoff,total,events=None):
             break
     return sorted(rows,key=lambda r:(r['signal'],r['s']),reverse=True),last
 
+def analysis(lens,symbol):
+    cap=lens.caps[symbol];last=lens.sessions.get(cap)
+    bars=[b for b in lens.hist.get(symbol,[]) if last and b[0]<=last]
+    if len(bars)<100 or bars[-1][0]!=last:
+        return {'error':'Need at least 100 daily bars and the latest confirmed close.'}
+    ema=[]
+    for b in bars:ema.append(b[4] if not ema else ema[-1]+(b[4]-ema[-1])*2/21)
+    i=len(bars)-1;k=i-6;peers=[]
+    dates=[x[0] for x in bars[-21:]]
+    for s in lens.groups[cap]:
+        if s==symbol:continue
+        recent=[b for b in lens.hist.get(s,[])[-25:] if b[0]<=last][-21:]
+        if [b[0] for b in recent]!=dates:continue
+        if any(abs(b[4]/a[4]-1)>.35 for a,b in zip(recent,recent[1:])):continue
+        peers.append(recent[-1][4]/recent[0][4]-1)
+    checks=[
+        ('Growth list',symbol in GROWTH),
+        ('20-session rally',bars[k][4]>bars[k-20][4]),
+        ('Rising EMA20',ema[k]>ema[k-5]),
+        ('Five-day range ≤8%',max(b[2] for b in bars[k+1:i])/min(b[3] for b in bars[k+1:i])<=1.08),
+        ('Drift within ±3%',abs(bars[i-1][4]/bars[k][4]-1)<=.03),
+        ('First close below EMA20',bars[-2][4]>ema[-2] and bars[-1][4]<ema[-1]),
+        ('Peer coverage ≥80%',len(peers)>=.8*len(lens.groups[cap])),
+        ('Peer gain ≥5%',bool(peers) and mean(peers)>=.05),
+        ('Majority advancing',sum(x>0 for x in peers)>len(peers)/2)]
+    return dict(day=last,price=bars[-1][4],ema=ema[-1],checks=checks)
+
 def chart_bars(source,interval):
     result=[]
     for stamp,o,h,l,c,v in source:
@@ -134,10 +161,13 @@ class Lens:
         self.cache=DATA/'ema20-dual.json'
         self.exited=set();self.hist={};self.events={}
         self.watch_path=DATA/'ema20-watch.json'
+        from broker_vault import read_preferences
+        self.watch_error=''
         try:
-            saved=json.loads(self.watch_path.read_text())
+            saved=read_preferences(self.watch_path,[])
             self.watch=list(dict.fromkeys(x for x in saved if isinstance(x,str) and SYMBOL.fullmatch(x)))[:400] if isinstance(saved,list) else []
-        except (OSError,ValueError):self.watch=[]
+        except (OSError,ValueError):
+            self.watch=[];self.watch_error='Cannot open watchlist on this Windows account.'
     def set_watch(self,symbol,add):
         if not isinstance(symbol,str) or type(add)!=bool or symbol not in self.caps:raise ValueError('Select a current index member.')
         names=[x for x in self.watch if x in self.caps]
@@ -145,8 +175,9 @@ class Lens:
             if len(names)>=self.limit:raise ValueError('Your stream watchlist is full.')
             names.append(symbol)
         if not add:names=[x for x in names if x!=symbol]
-        tmp=self.watch_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(names));tmp.replace(self.watch_path)
+        from broker_vault import save_preferences
+        if self.watch_error:raise ValueError(self.watch_error)
+        save_preferences(self.watch_path,names)
         self.watch=names;self.update(self.rows)
     def record_exit(self,row,day,reason,price):
         key=(row['s'],row['signal'])
@@ -232,7 +263,7 @@ class Lens:
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
         return dict(charts=True,rows=plans,asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
-                    watch=[s for s in self.watch if s in self.caps],
+                    watchError=self.watch_error,watch=[s for s in self.watch if s in self.caps],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
                     coverage=list(coverage.values()),sessions=self.sessions,unavailable=self.unavailable,
                     quoteError=self.quote_error,checked=self.checked)

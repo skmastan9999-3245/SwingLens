@@ -28,3 +28,9 @@ Choose a symbol on the left. Star it for stream priority. Open Exits and select 
 Drag to pan, wheel to zoom and drag the right price scale vertically to resize. Double-click for latest. Select a tool and drag a drawing. Saved drawings are private to this Windows runner and grouped by ticker and timeframe. Another paired browser checks for changes every five seconds. Check for Saved on runner before leaving. A stale edit receives a conflict. These files are not replicated to other computers.
 
 The blue footer time comes from the worker package build in UTC and is formatted in IST. It is independent of data refresh.
+
+## Runner assistant
+
+Assistant opens an on-demand summary, health report, signal list and completed-session analysis. The local command matcher understands selected English and Telugu keywords, including ticker plus chart 5m, ticker plus విశ్లేషణ, summary and health check. It sends no prompts to third parties and never orders. The current checklist describes the last completed candle, which can differ from an older active signal. Alerts require the paired page.
+
+On Windows the current user's DPAPI protects the FYERS app digest and verified session, watchlist and drawings. Prior watchlist and drawing JSON files migrate on access or startup. Historical prices and public market caches are separate. Keep the same Windows profile. Linux development uses JSON for preferences and cannot persist broker credentials. The worker retries transient network verification failures and has bounded service recovery. Daily FYERS 2FA is still required after 06:30 IST. A broker disconnect clears the saved token. Browser pairing has a separate 12-hour lifetime.

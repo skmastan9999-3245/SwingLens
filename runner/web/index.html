@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk2"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk3"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
-<div class="right"><button id="showReports">Exits</button><button id="alerts">Enable alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><a href="swinglens-hybrid://start">Start / pair runner</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases" target="_blank" rel="noopener">Windows downloads ↗</a><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect">Connect FYERS</button></div></header>
+<div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Enable alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><a href="swinglens-hybrid://start">Start / pair runner</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases" target="_blank" rel="noopener">Windows downloads ↗</a><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect">Connect FYERS</button></div></header>
 
 <main>
 <section id="tracking" hidden>
@@ -44,5 +44,10 @@
 <p>Watchlist shares have first priority for live streaming. Snapshot prices refresh periodically. A daily bar may be unfinished. Check the source and timestamp under each stock.</p>
 <p>Only stocks in our September 2026 growth industry list can qualify. Checks use completed daily candles after 15:50 IST. Keep the paired page open for alerts. Other stocks in the same cap group must average at least +5% over 20 sessions with more than half advancing. The stock needs a positive 20-session rally and rising EMA20, followed by five sessions within an 8% range and ±3% drift. The first daily close crossing below EMA20 qualifies. No sector boom or volume filter.</p><p>Entry uses the next session’s open, never the signal close. Plans leave the list at the stop, target or 30th session close. All matching plans are shown independently. No orders are placed.</p>
 <p>Model entry at the next open · Target +14% · Stop −7% · Exit after 30 sessions.</p></dialog>
+<dialog id="agent"><div class="intro"><h2>Runner assistant</h2><button id="hideAgent">Close ×</button></div>
+<p>Local rules · Market data only · No orders</p>
+<div id="quick"><button>Daily summary</button><button>Analyse selected</button><button>Health check</button><button>Signals</button><button>Help</button></div>
+<div id="answer" role="status"></div>
+<form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener">Open private FYERS setup ↗</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk2"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk3"></script></body></html>

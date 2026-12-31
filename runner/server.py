@@ -9,9 +9,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from feeds import ROOT,DATA,kite_map,demo,replay_file,fyers,symbols
 from market_common import IST
 from storage import Database
-from ema20 import Lens,chart_bars,Pause
+from ema20 import Lens,chart_bars,Pause,analysis
 from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBACK,MODES,APP,safe_text
-from broker_vault import Vault
+from broker_vault import Vault,read_preferences,save_preferences,daily_expiry
 
 DATA.mkdir(exist_ok=True)
 BUILD=int((ROOT/'build-utc.txt').read_text()) if (ROOT/'build-utc.txt').exists() else None
@@ -29,6 +29,7 @@ async def dbcall(fn,*args):return await asyncio.get_running_loop().run_in_execut
 
 class Hub:
     def __init__(self):
+        self.expires=daily_expiry();self.recoveries=collections.deque(maxlen=10)
         self.bars=collections.defaultdict(lambda:collections.deque(maxlen=400))
         self.quotes={};self.alerts=collections.deque(maxlen=120);self.reports={}
         self.pending=[];self.signals={};self.last=0;self.count=0;self.late=False
@@ -73,7 +74,7 @@ class Hub:
         return row
     def snapshot(self):
         now=time.time()
-        return dict(build=BUILD,version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
+        return dict(recoveries=list(self.recoveries),build=BUILD,version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
             mode=MODE,status=self.status,error=self.error,now=int(now),
             lens=self.lens.snapshot(self) if self.lens else None)
 hub=Hub()
@@ -154,14 +155,14 @@ async def start_services():
     if not hub.lens:
         hub.status='Connect FYERS';return
     hub.db=await dbcall(Database,MODE)
-    tasks.append(asyncio.create_task(guard('Index scan',hub.lens.run())))
+    tasks.append(asyncio.create_task(guard('Index scan',recover_service('History',hub.lens.run))))
     if os.getenv('REDIS_URL'):
         import redis.asyncio as redis
         hub.redis=redis.from_url(os.environ['REDIS_URL'],decode_responses=True)
         await hub.redis.ping()
         hub.channel='swing:'+MODE+':'+os.urandom(8).hex()
         tasks.append(asyncio.create_task(guard('Redis',redis_loop())))
-    tasks.extend([asyncio.create_task(guard('Feed',feed_loop())),asyncio.create_task(guard('Database',persist()))])
+    tasks.extend([asyncio.create_task(guard('Feed',recover_service('Feed',feed_loop))),asyncio.create_task(guard('Database',persist()))])
 async def stop_services():
     global tasks
     for task in tasks:task.cancel()
@@ -197,26 +198,78 @@ async def switch_mode(mode,token=None):
                 else:os.environ.pop('FYERS_ACCESS_TOKEN',None)
                 hub=Hub();await start_services()
                 raise ValueError('Feed switch failed. Previous feed restored.') from None
+def transient(error):
+    msg=str(error)
+    return any(part in msg for part in ('could not reach','HTTP 5','HTTP 429','code -429','unexpected response','valid market quote'))
+
 async def restore():
-    try:
+    delay=5
+    while MODE=='replay':
         async with broker_lock:
-            record=vault.read()
-            token=vault.active_token(record)
-            if token and MODE=='replay':
+            if MODE!='replay' or auth.pending:return
+            try:
+                record=vault.read()
+                token=vault.active_token(record)
+                if not token:
+                    if record:hub.status='FYERS sign-in required · Saved app ready'
+                    return
                 hub.status='Verifying saved FYERS session'
                 await asyncio.to_thread(verify_market_token,record['app_id'],token)
+                if not vault.active_token(record):
+                    hub.status='Daily FYERS sign-in required';return
                 await switch_mode(record['mode'],record['app_id']+':'+token)
-    except Exception:
-        hub.status='Saved session unavailable. Connect FYERS.'
+                return
+            except ValueError as exc:
+                if not transient(exc):
+                    hub.status='Saved session unavailable. Connect FYERS.'
+                    return
+                wait=600 if '429' in str(exc) else delay
+                hub.status=f'FYERS unavailable · Retrying saved session in {wait}s'
+            except Exception:
+                hub.status='Could not start the saved feed. Check FYERS setup.'
+                return
+        await asyncio.sleep(wait)
+        delay=min(delay*2,120)
+
+async def monitor_session():
+    while True:
+        await asyncio.sleep(10)
+        if MODE not in MODES or time.time()<hub.expires:continue
+        async with broker_lock:
+            if MODE not in MODES or time.time()<hub.expires:continue
+            try:
+                await switch_mode('replay')
+                hub.status='Daily FYERS sign-in required · 06:30 IST reset'
+                vault.clear_token()
+            except ValueError:hub.status='Session expired. Reconnect FYERS.'
+
+async def recover_service(name,make):
+    owner=hub
+    for attempt in range(5):
+        if owner is not hub:return
+        try:
+            await make()
+            raise RuntimeError('Unexpected stop')
+        except Exception:
+            if attempt==4:raise
+            delay=5*2**attempt
+            if name=='Feed':owner.feed_state([],f'FYERS reconnecting in {delay}s')
+            else:owner.lens.error=f'History sync interrupted · Retrying in {delay}s'
+            owner.recoveries.append([int(time.time()),f'{name} interrupted · retry in {delay}s'])
+            await asyncio.sleep(delay)
 
 @contextlib.asynccontextmanager
 async def life(app):
+    if sys.platform=='win32':
+        for path in DATA.glob('draw-*.json'):
+            try:read_preferences(path,None)
+            except (OSError,ValueError):hub.status='Check chart storage permissions'
     await start_services()
-    saved=asyncio.create_task(restore())
+    saved=asyncio.create_task(restore());expiry=asyncio.create_task(monitor_session())
     try:yield
     finally:
-        saved.cancel()
-        await asyncio.gather(saved,return_exceptions=True)
+        saved.cancel();expiry.cancel()
+        await asyncio.gather(saved,expiry,return_exceptions=True)
         auth.clear()
         await stop_services()
         os.environ.pop('FYERS_ACCESS_TOKEN',None)
@@ -225,7 +278,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop','/api/watch','/api/live','/api/chart','/api/drawings')
+    return path in ('/api/runner','/api/control/stop','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -306,7 +359,8 @@ async def broker_start(req:Request):
             if token:
                 try:
                     await asyncio.to_thread(verify_market_token,saved['app_id'],token)
-                except ValueError:
+                except ValueError as exc:
+                    if transient(exc):raise ValueError('FYERS unavailable. Saved session retained. Retry shortly.')
                     vault.clear_token()
                 else:
                     await switch_mode(mode,saved['app_id']+':'+token)
@@ -411,8 +465,7 @@ def drawing_path(symbol,interval):
     return DATA/('draw-'+symbol.encode().hex()+'-'+interval+'.json')
 
 def read_drawing(path):
-    if not path.exists():return {'version':0,'items':[]}
-    return json.loads(path.read_text(encoding='utf-8'))
+    return read_preferences(path,{'version':0,'items':[]})
 
 @app.get('/api/drawings')
 async def drawings(symbol:str,interval:str):
@@ -438,10 +491,15 @@ async def save_drawings(req:Request,symbol:str,interval:str):
             for d,p in item['points']:
                 if not isinstance(d,str) or len(d)>16 or not isinstance(p,(float,int)) or not math.isfinite(p):raise ValueError()
         result={'version':previous['version']+1,'items':items}
-        tmp=path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');tmp.replace(path)
+        save_preferences(path,result)
         return result
     except (OSError,ValueError,TypeError,KeyError,OverflowError):return JSONResponse({'error':'Cannot save drawings'},400)
+
+@app.get('/api/analysis')
+async def analyze_stock(symbol:str):
+    lens=hub.lens
+    if not lens or symbol not in lens.caps:return {'error':'Select a current member.'}
+    return analysis(lens,symbol)
 
 @app.get('/api/chart')
 async def daily_chart(symbol:str,interval:str='D'):

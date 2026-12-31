@@ -80,6 +80,13 @@ class VaultTest(unittest.TestCase):
  def test_real_current_user_dpapi(self):
   from broker_vault import Vault
   with tempfile.TemporaryDirectory() as d:
+   from broker_vault import read_preferences,save_preferences
+   old=Path(d)/'watch.json'
+   old.write_text('["WATCHTEST"]')
+   self.assertEqual(read_preferences(old,[]),['WATCHTEST'])
+   self.assertFalse(old.exists())
+   self.assertNotIn(b'WATCHTEST',old.with_suffix('.dpapi').read_bytes())
+   self.assertEqual(read_preferences(old,[]),['WATCHTEST'])
    p=Path(d)/'windows-vault';v=Vault(p);v.save('TEST-100','b'*64,'fyers-smart','fixture-token')
    self.assertNotIn(b'fixture-token',p.read_bytes());self.assertEqual(v.read()['token'],'fixture-token')
    p.write_bytes(p.read_bytes()[:-1]+bytes([p.read_bytes()[-1]^1]))
@@ -121,6 +128,15 @@ class ModeSwitchTest(unittest.IsolatedAsyncioTestCase):
    result=await server.broker_start(req)
    verify.assert_called_once_with('TEST-100','fixture-token');switch.assert_awaited_once_with('fyers-smart','TEST-100:fixture-token')
    self.assertTrue(result['resumed']);self.assertNotIn('fixture-token',json.dumps(result))
+ async def test_restore_retries_network_failure(self):
+  import server
+  from unittest.mock import patch,AsyncMock,MagicMock
+  v=MagicMock();v.read.return_value={'app_id':'TEST-100','mode':'fyers-smart'};v.active_token.return_value='fixture'
+  with patch.object(server,'MODE','replay'),patch.object(server,'vault',v),patch.object(server,'auth',server.AuthFlow()),patch.object(server,'hub',server.Hub()),patch.object(server,'verify_market_token',side_effect=[ValueError('could not reach FYERS'),None]),patch.object(server,'switch_mode',AsyncMock()) as switch,patch.object(server.asyncio,'sleep',AsyncMock()) as sleep:
+   await server.restore()
+   sleep.assert_awaited_once_with(5)
+   switch.assert_awaited_once_with('fyers-smart','TEST-100:fixture')
+   v.clear_token.assert_not_called()
  async def test_switch_rollback(self):
   import server,os
   from unittest.mock import patch,AsyncMock
