@@ -82,6 +82,25 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(run('chartData.length'),240)
  assert.match(run('geometry.a[0][0]'),/^2025-/)
  assert.equal(run('width'),75)
+ assert.equal(run("displayDate('2026-07-14')"),'14-07-2026')
+ assert.equal(run("chartTime('2026-07-14 09:15')"),'14-07-2026 09:15 IST')
+ const labels=[]
+ graphics.fillText=s=>labels.push(s)
+ elements.marks.checked=true
+ run("manualRange=[275,457];draw()")
+ assert.equal(run('manualRange'),null)
+ assert.match(elements.ohlc.textContent,/^\d{2}-\d{2}-\d{4}/)
+ run("pastTrades=[{s:'TEST',signal:chartData[60][0],opened:chartData[61][0],entry:161,price:185,day:chartData[85][0]}];offset=115;draw()")
+ assert(labels.some(s=>s.startsWith('Past Entry')))
+ assert(labels.some(s=>s.startsWith('Past Exit')))
+ for(const state of [false,true,false,true]){
+  elements.marks.checked=state
+  run('manualRange=[275,457]')
+  elements.marks.onchange()
+  assert.equal(run('manualRange'),null)
+  assert(run('geometry.a.some(b=>b[4]>=geometry.price(geometry.base)&&b[4]<=geometry.price(0))'))
+ }
+ console.log('Date, stale price scale, historical overlays and level toggles passed')
  console.log('Drag at left boundary added earlier candles in one request, preserving zoom')
  console.log('Single-click update, version binding, cancellation, busy/reconnect, drawing hit, edit, delete and undo passed')
 })().catch(e=>{console.error(e);process.exitCode=1})

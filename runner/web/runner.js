@@ -1,5 +1,10 @@
 'use strict'
-const $=id=>document.getElementById(id),text=(id,t)=>$(id).textContent=t
+// Internal bar and drawing keys remain ISO. Only display strings change.
+function displayDate(t){
+ return typeof t==='string'?t.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,'$3-$2-$1'):t
+}
+function chartTime(t){return displayDate(t)+(t?.length>10?' IST':'')}
+const $=id=>document.getElementById(id),text=(id,t)=>$(id).textContent=displayDate(t)
 const hosted=location.origin==='https://swinglens-two.vercel.app'
 const base=hosted?'http://127.0.0.1:8765':''
 const fmt=x=>x==null?'—':x.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})
@@ -245,7 +250,7 @@ function message(title,hint,action=''){
 }
 function offline(reason){
  $('mobile').hidden=true;$('compareDesk').close()
- rawDesk=scanG=reviewG=null;nextG=0;latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
+ pastKey='';pastTrades=[];replayCache.clear();rawDesk=scanG=reviewG=null;nextG=0;latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
  text('transport','')
  $('tracking').hidden=true
  if(reason.includes('valid pairing'))sending=null
@@ -302,7 +307,7 @@ function stamp(r){
  const date=r.tick?new Date((r.tick+19800)*1000).toISOString().slice(0,10):''
  const today=latestReport?.now?new Date((latestReport.now+19800)*1000).toISOString().slice(0,10):''
  const old=r.source==='Daily bar'&&r.history&&today&&r.history<today
- return (old?'Prior bar':r.source)+' '+(r.tick?(date!==today?date+' ':'')+time(r.tick):r.history||'')
+ return displayDate((old?'Prior bar':r.source)+' '+(r.tick?(date!==today?date+' ':'')+time(r.tick):r.history||''))
 }
 function choose(s,exit=null){
  if(reviewG)resetView()
@@ -494,6 +499,7 @@ function historyRows(s,bars,through,replay,plans,exits){
  return [...trades.values()].sort((a,b)=>b.signal.localeCompare(a.signal))
 }
 let pastKey='',pastTrades=[],pastRetry=0
+const replayCache=new Map()
 function verifiedTrades(symbol,records){
  const unique=new Map()
  for(const t of records)if(t.s===symbol&&t.opened&&t.entry>0&&!t.pattern)unique.set(t.signal,t)
@@ -505,9 +511,14 @@ function showPast(symbol){
  if(!day||geetha&&!scanG?.asof)return
  const key=[epoch,symbol,geetha,day,chartData[0][0]].join('|')
  if(key===pastKey&&Date.now()<pastRetry)return
- pastKey=key;pastTrades=[];pastRetry=Infinity
+ const cached=replayCache.get(key)
+ if(cached&&Date.now()<cached.until){
+  pastKey=key;pastTrades=cached.items;pastRetry=cached.until;return
+ }
+ if(!pastKey.startsWith([epoch,symbol,geetha,day,''].join('|')))pastTrades=[]
+ pastKey=key;pastRetry=Infinity
  const isG=geetha
- const path=(isG?'/api/geetha?symbol=':'/api/chart?interval=D&entries=true&symbol=')+encodeURIComponent(symbol)
+ const path=(isG?'/api/geetha?markers=true&symbol=':'/api/chart?interval=D&entries=true&symbol=')+encodeURIComponent(symbol)
  setTimeout(async()=>{
   if(pastKey!==key||symbol!==chosen||isG!==geetha||!connected||reviewG||$('tf').value!=='D'){if(pastKey===key)pastKey='';return}
   try{
@@ -516,10 +527,12 @@ function showPast(symbol){
    const items=isG?result.records:result.replay?.exits
    if(!items)throw Error()
    pastTrades=verifiedTrades(symbol,items)
-   if(result.partial||!isG&&!result.replay.status?.startsWith('Model replay'))pastRetry=Date.now()+300000
+   pastRetry=Date.now()+(result.partial||!isG&&!result.replay.status?.startsWith('Model replay')?30000:300000)
+   if(replayCache.size>=80)replayCache.delete(replayCache.keys().next().value)
+   replayCache.set(key,{items:pastTrades,until:pastRetry})
    draw()
   }catch{if(pastKey===key)pastRetry=Date.now()+120000}
- },900)
+ },45)
 }
 function focusTrade(t,bars){
  if(book?.failed){text('notice','Save the current drawing before replay.');return}
@@ -550,14 +563,14 @@ $('entries').onclick=async()=>{
    text('entryEmpty',data.records.length?'':'No qualifying pattern in the available history.')
    for(const t of data.records){
     const row=$('entryRows').insertRow(),btn=document.createElement('button')
-    btn.textContent=t.review;row.insertCell().append(btn)
+    btn.textContent=displayDate(t.review);row.insertCell().append(btn)
     row.onclick=()=>{
      $('entryDialog').close();$('tf').value='D';$('marks').checked=true
      resetView();width=95;manual=true;selectG=false
      reviewG={pattern:t,bars:data.bars.filter(b=>b[0]<=t.review)}
      selectedExit=t.day?t:null;focusDay=t.opened||t.signal||t.review;paint()
     }
-    for(const v of [t.opened||'—',fmt(t.entry),fmt(t.target),fmt(t.stop),t.day||'—',t.reason||t.stage,fmt(t.price),t.partial?'½ at 2R':'—'])row.insertCell().textContent=v
+    for(const v of [t.opened||'—',fmt(t.entry),fmt(t.target),fmt(t.stop),t.day||'—',t.reason||t.stage,fmt(t.price),t.partial?'½ at 2R':'—'])row.insertCell().textContent=displayDate(v)
    }
   }catch{if(id===entryRequest)text('entryScope','Waiting for runner history. Retry shortly.')}
   return
@@ -577,12 +590,12 @@ $('entries').onclick=async()=>{
   text('entryEmpty',records.length?'':bars.length<100?'At least 100 daily candles are required.':'No matching signals in the available history.')
   for(const t of records){
    const row=$('entryRows').insertRow(),btn=document.createElement('button')
-   btn.textContent=t.signal;row.insertCell().append(btn)
+   btn.textContent=displayDate(t.signal);row.insertCell().append(btn)
    row.onclick=()=>{$('entryDialog').close();focusTrade(t,bars)}
    const mark=t.day?t.price:q?.price
    const result=t.pattern?'Pattern only':(t.archive?'Replay · ':'')+(t.reason||(t.entry?'Open':'Awaiting open'))
    const move=t.entry&&mark?change({prev:t.entry,price:mark}):'—'
-   for(const v of [t.opened||'—',fmt(t.entry),fmt(t.geetha?t.target:t.entry?t.entry*1.14:null),fmt(t.geetha?t.stop:t.entry?t.entry*.93:null),t.day||'—',result,fmt(t.day?t.price:null),move])row.insertCell().textContent=v
+   for(const v of [t.opened||'—',fmt(t.entry),fmt(t.geetha?t.target:t.entry?t.entry*1.14:null),fmt(t.geetha?t.stop:t.entry?t.entry*.93:null),t.day||'—',result,fmt(t.day?t.price:null),move])row.insertCell().textContent=displayDate(v)
    row.lastChild.className=move.startsWith('+')?'green':move.startsWith('-')?'red':''
   }
  }catch{if(id===entryRequest)text('entryScope','Daily history unavailable. Check the runner and try again.')}
@@ -593,7 +606,7 @@ function renderExits(events){
  $('exitRows').replaceChildren(...events.map(e=>{
   const tr=document.createElement('tr')
   tr.onclick=()=>{$('reports').close();focusTrade(e)}
-  for(const v of [e.s,e.signal,e.opened||'—',fmt(e.entry),e.day,e.reason,fmt(e.price)])tr.insertCell().textContent=v
+  for(const v of [e.s,e.signal,e.opened||'—',fmt(e.entry),e.day,e.reason,fmt(e.price)])tr.insertCell().textContent=displayDate(v)
   return tr
  }))
 }
@@ -670,7 +683,7 @@ function liveAlerts(l){
    if(!j){
     if(!td.firstChild)td.append(document.createElement('button'))
     td.firstChild.textContent=s
-   }else if(td.textContent!==v)td.textContent=v
+   }else if(td.textContent!==displayDate(v))td.textContent=displayDate(v)
    td.className=j===5?'green':j===6?'red':''
   })
   tr.onclick=()=>{$('liveLog').close();if(exit)focusTrade(exit);else choose(s)}
@@ -1094,7 +1107,7 @@ function paint(){
   $('levels').replaceChildren(...fields.map((value,i)=>{
    const a=document.createElement('span')
    a.className=['stage','','green','red',value.includes('-')?'red':'green'][i]
-   a.textContent=value;return a
+   a.textContent=displayDate(value);return a
   }))
  }else text('levels',external?(watch.includes(r.s)?'Watch only · Outside EMA20 universe':'☆ Add to watchlist to request live ticks'):scanReady?'No active signal':'Checking history…')
  $('loading').hidden=!!r.bars.length
@@ -1248,7 +1261,8 @@ for(const id of [...switches,'maPeriod','maType','future','kind','scaleMode'])$(
   $('customMA').checked=true
  }
  if(id==='future')offset=0
- if(id==='scaleMode')fitPrice()
+ if(id==='scaleMode'||id==='marks')fitPrice()
+ if(id==='marks'&&$('marks').checked)showPast(chosen)
  if(id==='lockInk'||id==='showInk')cancelDrawing()
  rememberChart();draw()
 }
@@ -1372,6 +1386,14 @@ function liveBar(r){
   if(offset>0)offset++
  }
 }
+let studyMemo
+function chartStudies(bars,period,mode){
+ const tail=bars.at(-1)
+ const key=[period,mode,intraday(),bars.length,...tail].join('|')
+ if(studyMemo?.bars!==bars||studyMemo.key!==key)
+  studyMemo={bars,key,values:seriesValues(bars,intraday(),period,mode)}
+ return studyMemo.values
+}
 function draw(){
  const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1
  geometry=null
@@ -1400,15 +1422,19 @@ function draw(){
  const pos=new Map(all.map((b,i)=>[b[0],i-first]))
  let future=all.at(-1)[0]
  for(let i=0;i<empty;i++){future=nextSlot(future,tf);pos.set(future,dates.length);dates.push(future)}
- const projected=empty?'≈ '+dates.at(-1)+' · Estimated dates':''
+ const projected=empty?'≈ '+chartTime(dates.at(-1))+' · Estimated dates':''
  if($('rightSpace').textContent!==projected)text('rightSpace',projected)
  const ha=$('kind').value==='Heikin Ashi',area=$('kind').value==='Area'
  const overlays=[['ema50','#a252a0','EMA50'],['sma200','#65758b','SMA200'],['vwap','#db831e','VWAP']].filter(([key])=>$(key).checked)
  if($('bands').checked)overlays.push(['upper','#38a7b0','BB+'],['lower','#38a7b0','BB−'],['average','#477482','Basis'])
  const period=Math.min(500,Math.max(2,Math.round(Number($('maPeriod').value)||9)))
  if($('customMA').checked)overlays.push(['ma','#0b849a',$('maType').value+period])
- const studies=(ha||rs||mc||overlays.length)?seriesValues(all,intraday(),period,$('maType').value).slice(first,first+a.length):[]
- const ex=selectedExit?.s===r.s?selectedExit:null
+ const studies=(ha||rs||mc||overlays.length)?chartStudies(all,period,$('maType').value).slice(first,first+a.length):[]
+ const pastVisible=tf==='D'&&!reviewG&&$('marks').checked?verifiedTrades(r.s,[...pastTrades,...events].filter(t=>!!t.geetha===geetha)):[]
+ const visible=day=>pos.has(day)&&pos.get(day)>=0&&pos.get(day)<a.length
+ const historyTrade=offset>0&&!visible(r.opened)&&!visible(r.signal)&&!visible(r.setup?.asof)?
+  pastVisible.filter(t=>t.day&&(visible(t.opened)||visible(t.day))).sort((p,q)=>q.opened.localeCompare(p.opened))[0]:null
+ const ex=selectedExit?.s===r.s?selectedExit:historyTrade
  const v=ex?.pattern?null:tradeLevels(r,r.signal?r:null,ex)
  const levels=$('marks').checked&&v?[[v.estimate?(geetha?'Pivot':'Ref'):'Entry',v.ref,'#245cb0'],[geetha?(v.estimate?'Est 2R':'Target 2R'):v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
  if(ex&&levels.length)levels.push(['Exit',ex.price,'#7848b7'])
@@ -1420,8 +1446,15 @@ function draw(){
   for(const [key] of overlays)if(study[key]!=null)vals.push(study[key])
  }
  const log=$('scaleMode').value==='log'
- const valid=log?vals.filter(v=>v>0):vals
- const {y,price}=priceTransform(Math.min(...valid),Math.max(...valid),log,base,scale,manualRange)
+ const valid=vals.filter(v=>Number.isFinite(v)&&(!log||v>0))
+ const low=Math.min(...valid),high=Math.max(...valid)
+ let transform=priceTransform(low,high,log,base,scale,manualRange)
+ // A fixed price pan can become unrelated to the next set of visible candles.
+ if(!a.some(b=>transform.y(b[2])<=base&&transform.y(b[3])>=0)){
+  fitPrice()
+  transform=priceTransform(low,high,log,base,1,null)
+ }
+ const {y,price}=transform
  const index=px=>Math.max(0,Math.min(slots-1,Math.floor((px-6)/step)))
  let shape=null
  geometry={price,index,step,a,end,base,dates,handles:[],shapes:[],first,slots}
@@ -1620,17 +1653,17 @@ function draw(){
  }
  let edge=-100
  dates.forEach((t,i)=>{
-  const labelText=intraday()?(i&&dates[i-1].slice(0,10)===t.slice(0,10)?t.slice(11):t.slice(5,10)+' '+t.slice(11)):t.slice(2)
-  const px=Math.max(2,x(i)-23)
-  if(px<edge||px+70>end&&i<a.length)return
+  const labelText=intraday()&&i&&dates[i-1].slice(0,10)===t.slice(0,10)?t.slice(11):displayDate(t)
+  if(x(i)+2<edge)return
+  const size=ctx.measureText(labelText).width,px=Math.max(2,x(i)-size/2)
+  if(px<edge||px+size>end)return
   ctx.fillStyle=i>=a.length?'#2866b7':'#65758b';ctx.fillText(labelText,px,h-6)
-  edge=px+ctx.measureText(labelText).width+15
+  edge=px+size+15
  })
  if($('marks').checked&&$('tf').value==='D'){
   const trade=ex||r
-  if(!reviewG&&!ex){
-   const old=verifiedTrades(r.s,[...pastTrades,...events].filter(t=>!!t.geetha===geetha))
-   for(const t of old){
+  if(!reviewG&&!selectedExit){
+   for(const t of pastVisible){
     if(t.signal===trade.signal)continue
     for(const [day,value,name,color,dir] of [[t.opened,t.entry,'Entry','#2557b4',1],[t.day,t.price,'Exit','#7943ae',-1]]){
      const j=day?pos.get(day):null
@@ -1639,6 +1672,7 @@ function draw(){
      line(px,py,px,py+dir*10,color)
      line(px-4,py+dir*5,px,py,color);line(px+4,py+dir*5,px,py,color)
      if(step>=7||hover>=0&&index(hover)===j)label(name+' '+fmt(value),px-30,Math.min(base-9,py+dir*21),color)
+     else label(name==='Entry'?'E':'X',px-8,Math.min(base-9,py+dir*21),color)
     }
    }
   }
@@ -1647,7 +1681,7 @@ function draw(){
    if(j<0)continue
    const py=caption==='Entry'?base-13:caption==='Exit'?35:12
    line(x(j),0,x(j),base,color,[2,5])
-   label(caption+' '+day.slice(5),x(j)-33,py,color)
+   label(caption+' '+displayDate(day),x(j)-50,py,color)
   }
  }
  const used=[]
@@ -1658,7 +1692,7 @@ function draw(){
   let tag=py
   while(used.some(k=>Math.abs(k-tag)<17))tag+=17
   if(tag>base){tag=py;while(used.some(k=>Math.abs(k-tag)<17))tag-=17}
-  used.push(tag);label(title+' '+fmt(value),end-100,tag,color)
+  used.push(tag);label((historyTrade&&ex===historyTrade?'Past ':'')+title+' '+fmt(value),end-(historyTrade?135:100),tag,color)
   if(title==='Entry'||title==='Exit'){
    const day=title==='Exit'?ex.day:ex?.opened||r.opened
    const i=a.findIndex(b=>b[0].slice(0,10)===day)
@@ -1669,14 +1703,14 @@ function draw(){
  if(py>=0&&py<base){line(0,py,end,py,lc,[2,4]);label(fmt(last[4]),end,py,lc)}
  const i=hover<0?a.length-1:index(hover),b=a[i]
  if(hover>=0){
-  line(x(i),0,x(i),bottom,'#8192a8',[3,3]);label((b?'':'≈ ')+dates[i],x(i)-36,h-10,'#44536b')
+  line(x(i),0,x(i),bottom,'#8192a8',[3,3]);label((b?'':'≈ ')+chartTime(dates[i]),x(i)-44,h-10,'#44536b')
   if(mouseY<base){line(0,mouseY,end,mouseY,'#8192a8',[3,3]);label(fmt(price(mouseY)),end,mouseY,'#44536b')}
  }
- if(!b){text('ohlc',dates[i]+' · Projected time only · No market data');return}
+ if(!b){text('ohlc',chartTime(dates[i])+' · Projected time only · No market data');return}
  const extras=overlays.map(([key,,name])=>name+' '+fmt(studies[i][key]))
  if(mc)extras.push('MACD '+fmt(studies[i].macd)+' / '+fmt(studies[i].signal)+' / '+fmt(studies[i].hist))
  if(rs)extras.push('RSI '+fmt(studies[i].rsi))
- text('ohlc',b[0]+'   O '+fmt(b[1])+'   H '+fmt(b[2])+'   L '+fmt(b[3])+'   C '+fmt(b[4])+($('vol').checked?'   Vol '+b[5].toLocaleString('en-IN'):'')+($('ema').checked?'   EMA20 '+fmt(b[6]):'')+(b[7]?' · Partial':'')+(ha?' · Raw OHLC':'')+'   '+extras.join('   '))
+ text('ohlc',chartTime(b[0])+'   O '+fmt(b[1])+'   H '+fmt(b[2])+'   L '+fmt(b[3])+'   C '+fmt(b[4])+($('vol').checked?'   Vol '+b[5].toLocaleString('en-IN'):'')+($('ema').checked?'   EMA20 '+fmt(b[6]):'')+(b[7]?' · Partial':'')+(ha?' · Raw OHLC':'')+'   '+extras.join('   '))
 }
 function point(e){
  const i=geometry.index(e.offsetX),bar=geometry.a[i]
@@ -1802,9 +1836,12 @@ canvas.onpointermove=e=>{
   if(drag.axis){manualRange=null;scale=Math.min(10,Math.max(.1,drag.scale*Math.exp((mouseY-drag.y)/130)))}
   else{
    offset=drag.requested=drag.offset+(hover-drag.x)/geometry.step
-   if(hover>drag.x&&geometry.first<=8)extendLeft(false,drag)
+   if(hover>drag.x&&geometry.first<=Math.max(8,Math.floor(width*.4)))extendLeft(false,drag)
    const dy=(mouseY-drag.y)/geometry.base
-   if(Math.abs(mouseY-drag.y)>6||drag.moved){
+   if(!drag.direction)drag.direction=Math.abs(hover-drag.x)>=Math.abs(mouseY-drag.y)?'time':'price'
+   if(drag.direction==='time'){
+    manualRange=null
+   }else if(Math.abs(mouseY-drag.y)>6||drag.moved){
     drag.moved=true
     const delta=(drag.top-drag.low)*dy
     manualRange=$('scaleMode').value==='log'?[drag.low,drag.top].map(v=>v*Math.pow(drag.top/drag.low,dy)):[drag.low+delta,drag.top+delta]

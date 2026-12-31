@@ -373,7 +373,7 @@ async def historical_market(lens,bars,market):
         lens.geetha_archive=market
     return market
 
-async def history(lens,s):
+async def history(lens,s,markers=False):
     from ema20 import chart_bars
     if not lens or not lens.known(s) or not lens.api:return {'error':'Select a known NSE symbol'}
     snapshot(lens)
@@ -401,7 +401,17 @@ async def history(lens,s):
             except Exception:pass
         if len(b)<221:return {'error':'Need 221 or more sessions for breakout replay'}
         market=await historical_market(lens,b,market)
-        records=await asyncio.to_thread(replay,s,lens.caps.get(s,'NSE'),b,market)
+        cap=lens.caps.get(s,'NSE')
+        if markers:
+            key=signature('markers-v1',s,cap,b,market)
+            slot='markers:'+s
+            trades=await asyncio.to_thread(lens.scans.read,slot,key)
+            if trades is None:
+                active,_,trades=await asyncio.to_thread(scan,s,cap,b,market,len(b))
+                if active and active.get('opened'):trades.append(active)
+                await asyncio.to_thread(lens.scans.write,slot,key,trades)
+            return dict(records=trades,partial=min(market)>b[157][0])
+        records=await asyncio.to_thread(replay,s,cap,b,market)
         records=[p for p in records if p.get('opened',p['review'])>=shown[0][0]]
         return dict(bars=chart_bars(shown,'D'),records=records,benchmarkFrom=min(market),
                     partial=min(market)>b[157][0])

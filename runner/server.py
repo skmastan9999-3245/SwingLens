@@ -660,8 +660,8 @@ async def catalog():
     return {'date':lens.directory_date,'symbols':lens.directory} if lens else {'date':'','symbols':{}}
 
 @app.get('/api/geetha')
-async def geetha_results(symbol:str=''):
-    if symbol:return await geetha.history(hub.lens,symbol)
+async def geetha_results(symbol:str='',markers:bool=False):
+    if symbol:return await geetha.history(hub.lens,symbol,markers)
     return geetha.snapshot(hub.lens)
 
 @app.get('/api/chart')
