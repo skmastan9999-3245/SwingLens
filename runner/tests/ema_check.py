@@ -28,5 +28,28 @@ def check():
     assert not scan(series,{},'1106',11)[0]
     for j in range(10):series[str(j)]=[bar(i,100) for i in range(107)]
     assert not run(1106)
+    groups={'Small':['S'+str(i) for i in range(250)],'Mid':['M'+str(i) for i in range(150)]}
+    feed=Lens(False);feed.universe(groups)
+    assert len(feed.selected)==100 and feed.selected[:2]==['S0','M0']
+    feed.update([dict(s='M149',signal='2026-12-30')])
+    assert feed.selected[0]=='M149' and len(set(feed.selected))==100
+    import time
+    now=int(time.time())
+    batch=['S'+str(i) for i in range(200,250)]
+    response={'d':[dict(s='ok',n='NSE:'+s+'-EQ',v={'lp':101}) for s in batch+['M0']]}
+    assert feed.accept_quotes(response,batch,now)==50 and 'M0' not in feed.snap
+    class Hub:
+        quotes={'M149':dict(t=now,price=150)}
+        active={'M149'}
+        def quote_view(self,*args):return {'fresh':True}
+    feed.snap['S200']=(101,now-121)
+    view=feed.snapshot(Hub())
+    grid={x['s']:x for x in view['coverage']}
+    assert len(grid)==400 and view['rows'][0]['live']
+    assert grid['S249']['source']=='Snapshot' and not grid['S249']['live']
+    assert grid['S200']['source']=='Stale' and grid['S200']['price'] is None
+    prime=Lens(True);prime.universe(groups)
+    assert len(set(prime.selected))==400
+    print('Dual-cap stream selection and snapshot freshness passed')
     print('Small-cap breadth, close, open, stop, target and subscription checks passed')
 if __name__=='__main__':check()

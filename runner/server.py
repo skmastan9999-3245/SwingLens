@@ -150,7 +150,7 @@ async def start_services():
     if not hub.lens:
         hub.status='Connect FYERS';return
     hub.db=await dbcall(Database,MODE)
-    tasks.append(asyncio.create_task(guard('Smallcap scan',hub.lens.run())))
+    tasks.append(asyncio.create_task(guard('Index scan',hub.lens.run())))
     if os.getenv('REDIS_URL'):
         import redis.asyncio as redis
         hub.redis=redis.from_url(os.environ['REDIS_URL'],decode_responses=True)
@@ -296,6 +296,8 @@ async def broker_start(req:Request):
         if r.get('use_saved') is True:
             saved=vault.read()
             if not saved:raise ValueError('No saved FYERS app. Enter your App ID and Secret.')
+            mode=r.get('mode',saved['mode'])
+            if mode not in ('fyers-smart','fyers-prime'):raise ValueError('Choose Standard or Prime.')
             token=vault.active_token(saved)
             if token:
                 try:
@@ -303,10 +305,11 @@ async def broker_start(req:Request):
                 except ValueError:
                     vault.clear_token()
                 else:
-                    await switch_mode(saved['mode'],saved['app_id']+':'+token)
+                    await switch_mode(mode,saved['app_id']+':'+token)
+                    if mode!=saved['mode']:vault.save(saved['app_id'],saved['digest'],mode,token)
                     auth.clear()
                     return {'resumed':True,'mode':MODE}
-            url=auth.begin_digest(saved['app_id'],saved['digest'],RECOMMENDED,saved['mode'])
+            url=auth.begin_digest(saved['app_id'],saved['digest'],RECOMMENDED,mode)
             auth.pending['remember']=True
         else:
             if r.get('remember') is True and not vault.available:raise ValueError('Windows credential storage is unavailable on this device.')

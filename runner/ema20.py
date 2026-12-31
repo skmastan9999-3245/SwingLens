@@ -7,12 +7,14 @@ from feeds import DATA, ROOT
 from market_common import IST,SYMBOL
 
 GROWTH=json.loads((ROOT/'growth.json').read_text())
-LIST='https://www.niftyindices.com/IndexConstituent/ind_niftysmallcap250list.csv'
-def constituents():
+LISTS={'Small':('smallcap250',250),'Mid':('midcap150',150)}
+def constituents(cap):
+    code,size=LISTS[cap]
+    LIST=f'https://www.niftyindices.com/IndexConstituent/ind_nifty{code}list.csv'
     with urllib.request.urlopen(urllib.request.Request(LIST,headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as res:
         rows=csv.DictReader(io.StringIO(res.read(300000).decode('utf-8-sig')))
         names={r['Symbol'].strip() for r in rows if r.get('Series','EQ').strip()=='EQ'}
-    if not 240<=len(names)<=255 or not all(SYMBOL.fullmatch(s) for s in names):
+    if not size-10<=len(names)<=size+5 or not all(SYMBOL.fullmatch(s) for s in names):
         raise ValueError('Incomplete index')
     return sorted(names)
 
@@ -68,6 +70,9 @@ def scan(hist,eligible,cutoff,total):
             stop=round(entry*.93,8) if entry else None
             if any(x[3]<=stop or x[2]>=target for x in after):continue
             rows.append(dict(s=s,industry=eligible[s],signal=day,entry=entry,opened=after[0][0] if entry else None,
+                rally=round(100*(b[i-6][4]/b[i-26][4]-1),2),
+                spread=round(100*(max(x[2] for x in b[i-5:i])/min(x[3] for x in b[i-5:i])-1),2),
+                breadth=round(100*sum(v>0 for v in peers)/len(peers),2),peer=round(mean(peers)*100,2),
                 target=target,stop=stop,age=len(after),close=b[i][4],ema=ema[i],
                 bars=[[*x,ema[j]] for j,x in enumerate(b) if j>=len(b)-75]))
             break
@@ -77,17 +82,42 @@ class Pause(Exception):pass
 
 class Lens:
     def __init__(self,prime):
-        self.limit=250 if prime else 100
+        self.limit=5000 if prime else 100
+        self.groups={};self.caps={};self.snap={};self.quote_error=''
+        self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
+        self.sessions={};self.unavailable=[];self.checked=0
         self.selected=[];self.rows=[];self.names=[];self.done=0;self.last=None
-        self.status='Loading Smallcap 250';self.error='';self.ready=False
-        self.cache=DATA/'ema20-daily.json'
+        self.status='Loading Smallcap 250 + Midcap 150';self.error='';self.ready=False
+        self.cache=DATA/'ema20-dual.json'
         self.exited=set();self.hist={}
     def update(self,rows):
         self.rows=[r for r in rows if (r['s'],r['signal']) not in self.exited]
-        self.selected=[r['s'] for r in self.rows[:self.limit]]
+        # Fill unused stream slots evenly from both groups. Only matches are trade plans.
+        priority=[r['s'] for r in self.rows]
+        self.selected=list(dict.fromkeys(priority+self.names))[:self.limit]
+    def universe(self,groups):
+        if set(groups['Small']) & set(groups['Mid']):raise ValueError('Overlapping constituents')
+        self.groups=groups
+        self.caps={s:cap for cap,names in groups.items() for s in names}
+        self.names=[names[i] for i in range(max(map(len,groups.values()))) for names in groups.values() if i<len(names)]
+        self.snap={};self.update([])
+    def evaluate(self,cutoff,today):
+        rows=[];self.sessions={};self.unavailable=[]
+        for cap,names in self.groups.items():
+            history={s:self.hist[s] for s in names if self.hist.get(s)}
+            matches,last=scan(history,GROWTH,cutoff,len(names))
+            if not last or (today-datetime.fromisoformat(last).date()).days>5:
+                self.unavailable.append(cap);continue
+            self.sessions[cap]=last
+            rows.extend(dict(r,cap=cap) for r in matches)
+        self.last=max(self.sessions.values(),default=None)
+        self.ready=bool(self.sessions)
+        self.update(sorted(rows,key=lambda x:x['signal'],reverse=True))
+
     def daily_tick(self,s,t,o,h,l,c,v):
         day=datetime.fromtimestamp(t,IST).date().isoformat()
-        if not self.last or day<=self.last or s not in self.hist or s not in self.selected:return
+        last=self.sessions.get(self.caps.get(s),self.last)
+        if not last or day<=last or not self.hist.get(s) or s not in self.selected:return
         if not (0<l<=min(o,c)<=max(o,c)<=h and v>0):return
         bar=[day,o,h,l,c,v]
         history=self.hist[s]
@@ -114,75 +144,135 @@ class Lens:
                     self.exited.add((s,row['signal']));self.update(self.rows)
                 break
     def snapshot(self,hub):
-        now=time.time();plans=[]
-        for r in self.rows:
-            q=hub.quotes.get(r['s'])
-            fresh=q and r['s'] in hub.active and hub.quote_view(r['s'],q,now)['fresh']
-            plans.append({**r,'live':bool(fresh),'price':q['price'] if fresh else None,'tick':q['t'] if q else None})
+        now=time.time();coverage={};selected=set(self.selected)
+        matched={r['s'] for r in self.rows}
+        for s in dict.fromkeys(self.names+list(matched)):
+            q=hub.quotes.get(s)
+            fresh=bool(q and s in selected and s in hub.active and hub.quote_view(s,q,now)['fresh'])
+            snap=self.snap.get(s)
+            price=None;stamp=None;source='Waiting'
+            if fresh:price,stamp,source=q['price'],q['t'],'Live'
+            elif snap and (not q or snap[1]>q['t']):
+                price,stamp=snap;source='Snapshot' if now-stamp<=120 else 'Stale'
+            elif q:stamp=q['t'];source='Stale'
+            elif self.hist.get(s):price=self.hist[s][-1][4];source='Daily bar'
+            if source=='Stale':price=None
+            coverage[s]=dict(s=s,cap=self.caps.get(s),live=fresh,price=price,tick=stamp,source=source,
+                stream=s in selected,match=s in matched,history=self.hist[s][-1][0] if self.hist.get(s) else None)
+        plans=[{**r,**coverage[r['s']]} for r in self.rows]
         return dict(rows=plans,asof=self.last,status=self.status,error=self.error,ready=self.ready,
-                    total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit)
+                    total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
+                    coverage=list(coverage.values()),sessions=self.sessions,unavailable=self.unavailable,
+                    quoteError=self.quote_error,checked=self.checked)
+    async def request(self,fn,data):
+        async with self.lock:
+            if time.time()<self.paused:raise Pause(self.pause_reason)
+            await asyncio.sleep(1.4)
+            date=datetime.now(IST).date()
+            quota=DATA/'ema-budget.json'
+            state=json.loads(quota.read_text()) if quota.exists() else {}
+            if state.get('date')!=str(date):state={'date':str(date),'count':0}
+            if state['count']>=4200:raise Pause('Daily data budget reached. Retry tomorrow.')
+            state['count']+=1
+            temp=quota.with_suffix('.tmp');temp.write_text(json.dumps(state));temp.replace(quota)
+            res=await asyncio.to_thread(fn,data=data)
+            if not isinstance(res,dict):raise ValueError('Invalid FYERS response')
+            code=str(res.get('code'))
+            if code in ('-16','-17','-8','401','403','-401','-403','429','-429'):
+                self.paused=time.time()+600
+                self.pause_reason='FYERS rate limit. Retrying in 10 minutes.' if '429' in code else 'FYERS access denied. Reconnect FYERS.'
+                raise Pause(self.pause_reason)
+            return res
+    def accept_quotes(self,res,batch,now):
+        names={'NSE:'+s+'-EQ':s for s in batch}
+        valid=0
+        for item in res.get('d') or []:
+            s=names.get(item.get('n'))
+            if not s or item.get('s')!='ok':continue
+            try:p=float(item['v']['lp'])
+            except (KeyError,TypeError,ValueError):continue
+            if p>0 and math.isfinite(p):
+                self.snap[s]=(p,int(now));valid+=1
+        return valid
+    async def snapshot_loop(self,api):
+        while True:
+            now=datetime.now(IST);start=time.monotonic()
+            if not self.names or now.weekday()>4 or not 555<=now.hour*60+now.minute<930:
+                self.quote_error='';await asyncio.sleep(5);continue
+            selected=set(self.selected)
+            pending=[s for s in self.names if s not in selected]
+            try:
+                received=0
+                for i in range(0,len(pending),50):
+                    batch=pending[i:i+50]
+                    res=await self.request(api.quotes,{'symbols':','.join('NSE:'+s+'-EQ' for s in batch)})
+                    received+=self.accept_quotes(res,batch,time.time())
+                self.quote_error='' if received==len(pending) else f'Quotes returned {received}/{len(pending)}'
+            except Pause as e:self.quote_error=str(e)
+            except Exception:self.quote_error='Snapshot refresh interrupted. Retrying.'
+            await asyncio.sleep(max(2,60-(time.monotonic()-start)))
     async def history(self,api,s,now):
-        await asyncio.sleep(1.4)
         date=now.date()
-        quota=DATA/'ema-budget.json'
-        state=json.loads(quota.read_text()) if quota.exists() else {}
-        if state.get('date')!=str(date):state={'date':str(date),'count':0}
-        if state['count']>=4200:raise Pause('Daily data budget reached. Retry tomorrow.')
-        state['count']+=1
-        temp=quota.with_suffix('.tmp');temp.write_text(json.dumps(state));temp.replace(quota)
-        res=await asyncio.to_thread(api.history,data={'symbol':'NSE:'+s+'-EQ','resolution':'D','date_format':'1',
+        res=await self.request(api.history,{'symbol':'NSE:'+s+'-EQ','resolution':'D','date_format':'1',
             'range_from':str(date-timedelta(days=345)),'range_to':str(date),'cont_flag':'1'})
-        if str(res.get('code')) in ('-16','-17','-8','401','403','-401','-403'):
-            raise Pause('FYERS access expired or denied. Reconnect FYERS.')
-        if str(res.get('code')) in ('429','-429'):raise Pause('FYERS rate limit. Waiting before retry.')
-        if res.get('s')!='ok':return []
-        return candles(res.get('candles',[]))
+        return candles(res.get('candles',[])) if res.get('s')=='ok' else []
     async def run(self):
         from fyers_apiv3 import fyersModel
         app,token=os.environ['FYERS_ACCESS_TOKEN'].split(':',1)
         api=fyersModel.FyersModel(client_id=app,token=token,is_async=False,log_path=str(DATA))
-        key=None;hist={};retry=0
+        quotes=asyncio.create_task(self.snapshot_loop(api))
+        try:await self.sync(api)
+        finally:
+            quotes.cancel()
+            await asyncio.gather(quotes,return_exceptions=True)
+    async def sync(self,api):
+        key=None;retry=0
         while True:
             now=datetime.now(IST);day=now.date();minutes=60*now.hour+now.minute
             cutoff=str(day if minutes>=950 else day-timedelta(days=1))
             phase=(str(day),cutoff)
             try:
                 if phase!=key:
-                    self.ready=False;self.done=0;self.error='';self.status='Checking Smallcap 250 membership'
-                    self.update([])
+                    self.ready=False;self.done=0;self.error='';self.status='Checking both indices'
+                    self.sessions={};self.last=None;self.unavailable=[];self.checked=0
+                    self.groups={};self.names=[];self.hist={};self.update([])
                     try:cached=json.loads(self.cache.read_text())
                     except (OSError,ValueError):cached={}
-                    if cached.get('date')==str(day):self.names=cached['names']
-                    else:self.names=await asyncio.to_thread(constituents)
-                    hist=cached.get('hist',{}) if cached.get('cutoff')==cutoff else {}
-                    hist={s:b for s,b in hist.items() if s in self.names and b}
-                    key=phase;retry=0;self.hist=hist
+                    if cached.get('date')==str(day):groups=cached['groups']
+                    else:groups={cap:await asyncio.to_thread(constituents,cap) for cap in LISTS}
+                    self.universe(groups)
+                    history=cached.get('hist',{}) if cached.get('cutoff')==cutoff else {}
+                    self.hist={s:b for s,b in history.items() if s in self.caps and b}
+                    key=phase;retry=0
                 if time.time()>=retry:
-                    self.status='Checking daily candles';self.done=len(hist)
-                    for s in self.names:
-                        if s in hist:continue
+                    self.status='Checking daily candles';self.done=len(self.hist)
+                    for i,s in enumerate(self.names):
+                        if s in self.hist:continue
                         bars=await self.history(api,s,now)
-                        if bars:hist[s]=bars
-                        self.done+=1
-                        if self.done%20==0 or self.done==len(self.names):
+                        if bars:self.hist[s]=bars
+                        self.done=len(self.hist)
+                        if i%20==19 or i==len(self.names)-1:
                             tmp=self.cache.with_suffix('.tmp')
-                            tmp.write_text(json.dumps(dict(date=str(day),cutoff=cutoff,names=self.names,hist=hist)))
+                            tmp.write_text(json.dumps(dict(date=str(day),cutoff=cutoff,groups=self.groups,hist=self.hist)))
                             tmp.replace(self.cache)
                     retry=time.time()+900
-                rows,last=scan(hist,GROWTH,cutoff,len(self.names))
-                if not last or (day-datetime.fromisoformat(last).date()).days>5:
-                    self.update([]);self.ready=False;self.error='Insufficient recent FYERS history. Retrying.'
-                    retry=0;hist={};await asyncio.sleep(300);continue
-                self.last=last
-                if now.weekday()<5 and 555<=minutes<950:
-                    for row in rows:
-                        s=row['s'];bars=await self.history(api,s,now)
-                        if bars and bars[-1][0]>=hist[s][-1][0]:
-                            if bars[-1][0]==hist[s][-1][0] and bars[-1][5]<hist[s][-1][5]:continue
-                            hist[s]=bars
-                    rows,self.last=scan(hist,GROWTH,cutoff,len(self.names))
-                self.update(rows);self.ready=True;self.done=len(hist)
+                self.evaluate(cutoff,day)
+                self.checked=int(time.time())
+                if self.unavailable:
+                    self.error='Incomplete history for '+', '.join(self.unavailable)+'. Retrying.'
+                    for cap in self.unavailable:
+                        for s in self.groups[cap]:self.hist.pop(s,None)
+                    retry=0;await asyncio.sleep(300);continue
                 self.status='Daily scan complete';self.error=''
+                if now.weekday()<5 and 555<=minutes<950:
+                    for row in list(self.rows):
+                        # Streamed plans already have day OHLC. Reserve quota for broad quotes.
+                        if row['entry'] and self.hist[row['s']][-1][0]==str(day) and row['s'] in self.selected:continue
+                        s=row['s'];bars=await self.history(api,s,now)
+                        if bars and bars[-1][0]>=self.hist[s][-1][0]:
+                            if bars[-1][0]==self.hist[s][-1][0] and bars[-1][5]<self.hist[s][-1][5]:continue
+                            self.hist[s]=bars
+                    self.evaluate(cutoff,day)
                 await asyncio.sleep(90)
             except Pause as e:
                 self.error=str(e);await asyncio.sleep(600)
