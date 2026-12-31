@@ -81,3 +81,16 @@ def claim_launcher(acquire, installing, ready, stop, pause=time.sleep, attempts=
             stop()
             requested=True
         pause(.5)
+
+def compatible_runtime(root,digest,validate):
+    """Reuse a working private Windows venv, including pre-cache version folders."""
+    if not root.is_dir():return None
+    for folder in sorted(root.iterdir(),key=lambda p:p.name,reverse=True):
+        try:
+            if folder.is_symlink() or getattr(folder,'is_junction',lambda:False)():continue
+            python=folder/'Scripts'/'python.exe'
+            if not python.is_file() or not (folder/'pyvenv.cfg').is_file():continue
+            if (folder/'requirements.sha256').read_text().strip()!=digest:continue
+            if validate(python):return python
+        except (OSError,ValueError,subprocess.SubprocessError):continue
+    return None

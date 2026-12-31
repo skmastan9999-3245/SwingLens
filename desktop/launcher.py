@@ -3,7 +3,7 @@ from pathlib import Path
 import mmap,hashlib,json,os,secrets,shutil,subprocess,sys,time
 import urllib.request,webbrowser
 from update import Updater,atomic_json
-from maintenance import claim_launcher,progress_window,approved_update,connect_dashboard,release_status
+from maintenance import compatible_runtime,claim_launcher,progress_window,approved_update,connect_dashboard,release_status
 HOSTED="https://swinglens-two.vercel.app"
 LOCAL="http://127.0.0.1:8765"
 STATE=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"SwingLensHybrid"
@@ -96,20 +96,35 @@ def run_checked(args,env):
 def dependencies(v,path,selected):
     if not shutil.which("java"):raise RuntimeError("Java JDK 21 is required. Install it once and add to PATH.")
     env={k:x for k,x in os.environ.items() if k not in ("FYERS_ACCESS_TOKEN","KITE_API_KEY","KITE_ACCESS_TOKEN","DATABASE_URL","REDIS_URL")}
-    venv=STATE/"runtime"/v
-    python=venv/"Scripts"/"python.exe" if os.name=="nt" else venv/"bin"/"python"
-    if not python.exists():
-        show("Preparing Python environment…")
-        run_checked([*find_python(),"-m","venv",str(venv)],env)
     files=[path/"runner"/"requirements.txt"]
     if selected.startswith("fyers"):files.append(path/"runner"/"requirements-fyers.txt")
-    mark=venv/"requirements.sha256"
     digest=hashlib.sha256(b"\0".join(x.read_bytes() for x in files)).hexdigest()
-    if not mark.exists() or mark.read_text()!=digest:
-        show("Installing first-run Python dependencies…")
+    def validate(python):
+        for cmd in (["-c","import sys,fastapi,uvicorn,requests,fyers_apiv3;sys.exit(sys.version_info[:2] != (3,12) or sys.prefix==sys.base_prefix)"],["-m","pip","check"]):
+            r=subprocess.run([str(python),"-I","-B",*cmd],env=env,stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,creationflags=platform_flags(),timeout=25)
+            if r.returncode:return False
+        return True
+    root=STATE/"runtime"
+    show("Checking installed dependencies…")
+    cached=compatible_runtime(root,digest,validate)
+    if cached:
+        show("Reusing verified Python environment.")
+        return cached
+    # Never change the running worker's environment or a rollback slot in place.
+    venv=root/("py312-"+digest[:16]+"-"+secrets.token_hex(4))
+    python=venv/"Scripts"/"python.exe"
+    try:
+        show("Preparing a new Python environment…")
+        run_checked([*find_python(),"-m","venv",str(venv)],env)
+        show("Installing missing or changed dependencies…")
         run_checked([str(python),"-m","pip","install",*sum((["-r",str(f)] for f in files),[])],env)
-        mark.write_text(digest)
-    return python
+        if not validate(python):raise RuntimeError("Python dependency check failed. See setup.log.")
+        (venv/"requirements.sha256").write_text(digest)
+        return python
+    except Exception:
+        shutil.rmtree(venv,ignore_errors=True)
+        raise
 channel_name="Local\\SwingLens-"+secrets.token_hex(24)
 channel=mmap.mmap(-1,65536,tagname=channel_name) if os.name=="nt" else None
 
@@ -123,7 +138,7 @@ def start_version(updater,v):
     settings=json.loads(cfg.read_text());settings["mode"]=selected
     t=cfg.with_suffix(".tmp");t.write_text(json.dumps(settings));t.replace(cfg)
     env={k:x for k,x in os.environ.items() if k not in ("FYERS_ACCESS_TOKEN","KITE_API_KEY","KITE_ACCESS_TOKEN","DATABASE_URL","REDIS_URL","SWING_CONTAINER")}
-    env.update(SWING_MODE=selected,SWING_DATA_DIR=str(DATA),SWING_VERSION=v,SWING_RESUME_MAP=channel_name)
+    env.update(SWING_MANAGED_CHECK='1',SWING_MODE=selected,SWING_DATA_DIR=str(DATA),SWING_VERSION=v,SWING_RESUME_MAP=channel_name)
     log=(STATE/"runner.log").open("ab")
     try:proc=subprocess.Popen([str(python),str(running_path/"runner"/"launch.py"),"--no-open"],cwd=running_path/"runner",env=env,stdout=log,stderr=subprocess.STDOUT,creationflags=platform_flags())
     finally:log.close()
@@ -204,7 +219,9 @@ def apply_update(current,candidate):
 def supervise():
     # Version and nonce must match a pending, locally discovered release.
     # Neither file supplies a URL, command, path or executable.
+    check_file=DATA/"check-update"
     next_check=0
+    last_check=-60
     pending=None
     while proc and proc.poll() is None:
         if reply_file.exists():
@@ -219,22 +236,28 @@ def supervise():
                     offer_file.unlink(missing_ok=True)
                     apply_update(pending["current"],pending["version"])
                     pending=None
-                    next_check=time.monotonic()+900
+                    next_check=time.monotonic()+300
                 elif reply.get("accept") is False:
                     pending["later"]=True
                     atomic_json(offer_file,pending)
-        if time.monotonic()>=next_check:
-            next_check=time.monotonic()+900
+        force=check_file.exists() and time.monotonic()-last_check>=30
+        if force or time.monotonic()>=next_check:
+            check_file.unlink(missing_ok=True)
+            last_check=time.monotonic()
+            next_check=last_check+300
             try:
                 candidate=updater.available()
                 state=updater.read()
+                atomic_json(DATA/"release-check.json",dict(checked=int(time.time()),result=candidate or "current"))
                 if candidate and (not pending or pending["version"]!=candidate):
                     pending=dict(current=state["current"],version=candidate,id=secrets.token_hex(16),later=False)
                     atomic_json(offer_file,pending)
                 elif not candidate and not pending:
                     show(release_status(state["current"],state["floor"]))
             except Exception:
-                show("Release check unavailable. Retrying in 15 minutes.")
+                show("Release check unavailable. Retrying in 5 minutes.")
+                try:atomic_json(DATA/"release-check.json",dict(checked=int(time.time()),result="failed"))
+                except OSError:pass
         time.sleep(.75)
 
 def main():

@@ -128,3 +128,36 @@ body:has(#tracking:not([hidden])) main{height:calc(100dvh - 50px)}
 #entryRows tr:hover{background:#f1f7ff}
 #entryScope,#entryEmpty{font-size:13px;color:#47596f}
 @media(max-width:540px){.controls{flex-wrap:wrap}}
+#chartFoot,#ranges,.rangeFields{display:flex;align-items:center;gap:5px}
+#chartFoot{font-size:12px;padding:4px 12px;border-top:1px solid var(--line);color:#47617e;flex-wrap:wrap}
+#chartFoot button{font-size:12px;border:0;padding:4px 6px;color:#295176}
+#chartFoot button:hover,#chartFoot #autoScale[aria-pressed=true]{background:#e4f0ff;color:#075ac4}
+#ranges{margin-right:auto;gap:1px}
+#rightSpace{font-size:11px;color:#617796}
+#maximize{font-size:19px;padding:2px 9px}
+#studies,#options{color:#1454a0;background:white}
+.chartPanel{width:min(415px,94vw);max-height:88dvh;padding:21px;border:1px solid #dce4ef;border-radius:13px;color:#192c47;box-shadow:0 14px 60px #0c284329}
+.chartPanel label{display:flex;align-items:center;gap:10px;padding:9px 0;font-size:14px}
+.chartPanel p{color:#526a85;font-size:12px;margin:5px 0 9px}
+.chartPanel h2{font-size:18px}
+.chartPanel select{margin-left:auto}
+.chartPanel input{accent-color:#1761d0;min-width:0}
+.chartPanel input[type=checkbox]{width:16px;height:16px}
+.rangeFields{align-items:end;gap:10px}
+.rangeFields label{display:grid;flex:1;min-width:0;gap:5px;padding-bottom:0}
+.rangeFields input{width:100%}
+#rangeError{color:#b53044}
+#jumpForm{display:flex;gap:10px;margin-top:15px}
+#jumpDate{flex:1}
+#ohlc{white-space:normal;line-height:1.5}
+#workspace .legend{height:auto}
+body.chartMax #workspace{position:fixed;inset:0;z-index:1001;background:#fff;height:100dvh;min-height:0;width:100vw}
+body.chartMax #tracking{display:block}
+body.chartMax header,body.chartMax footer,body.chartMax aside,body.chartMax #upgrade{display:none}
+body.chartMax{overflow:hidden}
+body.chartMax #workspace .heading,body.chartMax #workspace .plan{padding:6px 14px}
+@media(max-width:1100px){.heading{flex-wrap:wrap}.controls{gap:4px;flex-wrap:wrap}}
+@media(max-width:740px),(max-height:550px){#workspace .toolbar,#workspace .controls,#chartFoot{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;max-width:100%;flex-shrink:0}#workspace .toolbar>*{flex:none}#rightSpace{display:none}#workspace .legend{font-size:11px;padding:3px 8px}body.chartMax #workspace .plan{display:none}body.chartMax .heading>div:first-child{max-width:100%}body.chartMax #info{display:none}}
+#releaseStatus{font-size:12px;padding:4px 6px;color:#445c79;line-height:1.65}
+#versionNote:empty{display:none}
+#installerAction{flex-shrink:0}

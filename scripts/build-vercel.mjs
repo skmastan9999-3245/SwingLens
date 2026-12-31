@@ -16,7 +16,8 @@ const hosted=page.replace(firstItem,download+firstItem)
  .replace('Windows installer ↗',`Windows installer · ${published} ↓`)
  .replace('If the runner is installed, open SwingLens Hybrid from Start.', 'If Windows opens a different browser, use Open local dashboard on the PC running SwingLens.')
 if(hosted.split(installer).length!==3 || !hosted.includes('id="openLocal"'))throw Error('Missing runner recovery controls')
-await writeFile('dist-vercel/index.html',hosted)
+await writeFile('dist-vercel/runner-version.json',JSON.stringify({version:published}))
+await writeFile('dist-vercel/index.html',hosted.replace('id="menu"','id="menu" data-published="'+published+'"'))
 for(const name of ['runner.js','style.css','pairing.js'])await copyFile('runner/web/'+name,'dist-vercel/ui/'+name)
 await appendFile('dist-vercel/ui/style.css',`
 #repair{display:grid;gap:10px;justify-items:start}

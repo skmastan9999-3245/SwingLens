@@ -33,6 +33,13 @@ async def dbcall(fn,*args):return await asyncio.get_running_loop().run_in_execut
 
 last_dashboard=None
 
+def release_check():
+    if os.getenv('SWING_MANAGED_CHECK')!='1':return None
+    try:
+        data=json.loads((DATA/'release-check.json').read_text())
+        return dict(checked=int(data['checked']),result=str(data['result'])[:32],pending=(DATA/'check-update').exists())
+    except (OSError,ValueError,KeyError,TypeError):return dict(checked=0,result='',pending=True)
+
 def update_offer():
     try:
         d=json.loads((DATA/"worker-offer.json").read_text())
@@ -94,7 +101,7 @@ class Hub:
         return dict(recoveries=list(self.recoveries),build=BUILD,version=os.environ.get("SWING_VERSION","2.0.0"),strategy="ema20-small-v1",
             mode=MODE,status=self.status,error=self.error,now=int(now),
             dashboardActive=bool(self.listeners) or (last_dashboard is not None and time.monotonic()-last_dashboard<4),
-            updateOffer=update_offer(),
+            updateOffer=update_offer(),releaseCheck=release_check(),
             fyersNotify=bool(notifications.url),
             maintenanceBusy=bool(notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
                 or broker_lock.locked() or transition_lock.locked()),
@@ -339,7 +346,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop','/api/control/update','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
+    return path in ('/api/runner','/api/control/stop','/api/control/update','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -377,6 +384,12 @@ async def local(req:Request,call_next):
         'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; img-src 'self' data:; frame-ancestors "+ancestors+"; form-action 'self'; base-uri 'none'"})
     if not embedded:res.headers['X-Frame-Options']='DENY'
     return res
+
+@app.post('/api/control/check')
+async def request_check():
+    if os.getenv('SWING_MANAGED_CHECK')!='1':return Response(status_code=409)
+    (DATA/'check-update').touch()
+    return {'requested':True}
 
 @app.post('/api/control/update')
 async def decide_update(req:Request):

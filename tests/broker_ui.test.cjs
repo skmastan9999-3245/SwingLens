@@ -105,3 +105,21 @@ vm.runInNewContext(src,ctx)
  assert.match(ctx.feedLabel({...data,now:data.now-3600}),/No recent trades/)
  assert.match(ctx.feedLabel({...data,status:'FYERS connection interrupted · reconnecting'}),/interrupted/)
 }
+{
+ const desk=fs.readFileSync('runner/web/runner.js','utf8'),chart={}
+ vm.runInNewContext(desk.slice(desk.indexOf('function nextSlot('),desk.indexOf('let manualRange=')),chart)
+ assert.equal(chart.nextSlot('2027-01-01 15:25','5'),'2027-01-04 09:15')
+ assert.equal(chart.nextSlot('2026-12-31','D'),'2027-01-01')
+ assert.equal(chart.nextSlot('2027-01-31','M'),'2027-02-01')
+ assert.equal(chart.chartWindow(1,90,20,0).empty,1)
+ assert.equal(chart.chartWindow(300,80,20,0).empty,20)
+ assert.equal(chart.chartWindow(300,80,20,25).empty,0)
+ const values=chart.seriesValues(Array.from({length:200},(_,i)=>['',i,i,i,i,1]),false)
+ assert.equal(values[198].sma200,null)
+ assert.equal(values[199].sma200,99.5)
+ assert.equal(values[199].rsi,100)
+ for(const log of [true,false]){
+  const scale=chart.priceTransform(50,500,log,450,1)
+  assert(Math.abs(scale.price(scale.y(233))-233)<1e-8)
+ }
+}

@@ -128,6 +128,16 @@ class LauncherUpgrade(unittest.TestCase):
   acquire=Mock(side_effect=[OSError(),OSError(),None])
   self.assertTrue(claim_launcher(acquire,True,lambda:True,stop,lambda _:None))
   stop.assert_called_once()
+ def test_runtime_reuse(self):
+  from maintenance import compatible_runtime
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);old=root/'3.0.21';exe=old/'Scripts'/'python.exe'
+   exe.parent.mkdir(parents=True);exe.touch();(old/'pyvenv.cfg').touch()
+   (old/'requirements.sha256').write_text('same')
+   self.assertEqual(compatible_runtime(root,'same',lambda p:True),exe)
+   self.assertIsNone(compatible_runtime(root,'new',lambda p:True))
+   self.assertIsNone(compatible_runtime(root,'same',lambda p:False))
+   self.assertTrue(exe.exists())
  def test_install_layout(self):
   script=Path(__file__).with_name('SwingLensHybrid.iss').read_text()
   self.assertNotIn(r'{app}\SwingLensLauncher.exe',script)
