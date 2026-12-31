@@ -148,7 +148,7 @@ async def feed_loop():
         if MODE!='kite':
             if MODE.startswith('fyers'):
                 writer=asyncio.create_task(fyers(proc,CFG,
-                    link=stream_link,selection=lambda:stream_link.info["names"] if stream_link and stream_link.info and not hub.lens.names else hub.lens.selected,
+                    link=stream_link,selection=lambda:stream_link.info["names"] if stream_link and stream_link.info and not hub.lens.names else hub.lens.wire_names(),
                     on_state=hub.feed_state,on_day=hub.lens.daily_tick,limit=5000 if MODE=='fyers-prime' else 100))
             else:writer=asyncio.create_task({'replay':demo,'csv':replay_file}[MODE](proc,*(() if MODE=='replay' else (CFG,))))
             finished,_=await asyncio.wait([reader,writer],return_when=asyncio.FIRST_COMPLETED)
@@ -197,7 +197,7 @@ async def start_services():
     if not hub.lens:
         hub.status='Connect FYERS';return
     if stream_link and stream_link.info:
-        hub.lens.selected=list(stream_link.info['names'])[:hub.lens.limit]
+        hub.lens.selected=[s.partition('~')[0] for s in stream_link.info['names']][:hub.lens.limit]
     hub.db=await dbcall(Database,MODE)
     tasks.append(asyncio.create_task(guard('Index scan',recover_service('History',hub.lens.run))))
     tasks.append(asyncio.create_task(geetha.monitor(hub.lens)))
@@ -692,7 +692,7 @@ async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=
         async with lens.chart_lock:
             cached=lens.minute_cache.get(symbol)
             if not cached or time.monotonic()-cached[0]>60:
-                data=await lens.request(lens.api.history,{'symbol':'NSE:'+symbol+'-EQ','resolution':'1','date_format':'1',
+                data=await lens.request(lens.api.history,{'symbol':lens.ticker(symbol),'resolution':'1','date_format':'1',
                     'range_from':str(now.date()-timedelta(days=12)),'range_to':str(now.date()),'cont_flag':'1'})
                 if data.get('s')!='ok':return {'bars':[],'error':'FYERS minute history unavailable'}
                 valid={}
@@ -710,7 +710,7 @@ async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=
 async def watch(req:Request):
     try:
         body=await req.json()
-        if not hub.lens or not hub.lens.names:return JSONResponse({'error':'Wait for both indices to load.'},409)
+        if not hub.lens or not hub.lens.names:return JSONResponse({'error':'Wait for NSE market caps to load.'},409)
         hub.lens.set_watch(body['symbol'],body['add'])
         return {'watch':hub.lens.watch}
     except (TypeError,ValueError,KeyError):return JSONResponse({'error':'Check symbol or watchlist capacity.'},400)

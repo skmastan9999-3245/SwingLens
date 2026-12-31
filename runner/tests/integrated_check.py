@@ -66,7 +66,7 @@ class Cases(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(cutoff(now.replace(hour=15,minute=50)),day)
     self.assertRaises(ValueError,parse,report('2026-12-29'),day)
     fresh=parse(report(),day)
-    self.assertEqual(list(fresh),['ABB'])
+    self.assertEqual(list(fresh),['ABB','XYZ'])
     prior={'ABB':[[str(now.date()-timedelta(days=i)),99,101,96,99,100] for i in range(100,0,-1)]}
     merged=merge(prior,{day:fresh},['ABB'],now.date())
     self.assertEqual(len(merged['ABB']),101)

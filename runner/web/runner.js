@@ -380,7 +380,7 @@ function renderCoverage(changes){
   }))
  }
  $('noStocks').hidden=!!list.length
- if(!list.length)text('noStocks',term?(directory.size?'No active NSE EQ match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
+ if(!list.length)text('noStocks',term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
  list.forEach((r,i)=>{
   const row=root.children[i],pin=row.firstChild,pick=row.lastChild
   if(changes instanceof Map&&!changes.has(r.s)&&row.dataset.s===r.s)return
@@ -779,7 +779,7 @@ function health(d){
   const missing=group.filter(r=>!r.history||(last&&r.history<last))
   lines.push(cap+' cap · '+(last||'Pending')+' · '+missing.length+' missing or behind '+missing.slice(0,6).map(r=>r.s).join(', '))
  }
- if(l.total!==400)lines.push('Expected 400 index members. Currently loaded '+l.total+' EQ symbols.')
+ if(l.capDate)lines.push('NSE ₹1,500 to < ₹75,000 cr · top 100 excluded · '+l.total+' stocks · '+l.capDate.split('-').reverse().join('-'))
  const delayed=l.coverage.filter(r=>l.watch.includes(r.s)&&!r.live)
  if(delayed.length)lines.push('Watchlist without fresh trades · '+delayed.map(r=>r.s).join(', '))
  lines.push(d.error,l.error,l.quoteError,l.watchError,...(d.recoveries||[]).map(([t,m])=>time(t)+' '+m))
@@ -940,9 +940,9 @@ function display(d){
  const error=d.error||l.error||l.watchError
  rows=l.rows;scanReady=l.ready;track(l,d.now)
  status(error?'Check FYERS':l.limit>100?'FYERS · Prime mode':'FYERS · Standard',!error)
- text('state',error||(geetha?l.done+'/'+l.total+' stock histories · '+(scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||400)+' histories'+(l.reused?' · '+l.reused+' reused':'')))
+ text('state',error||(geetha?l.done+'/'+l.total+' stock histories · '+(scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||'…')+' histories'+(l.reused?' · '+l.reused+' reused':'')))
  text('feed',[feedLabel(d),l.quoteError,l.logError].filter(Boolean).join(' · '))
- text('updated',(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
+ text('updated',(l.capDate?'₹1,500–<75,000 cr · '+l.capDate.split('-').reverse().join('-')+' · ':'')+(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
  $('workspace').hidden=false;$('empty').hidden=true
  if(!manual||(!universe.some(x=>x.s===chosen)&&!directory.has(chosen))){
   if(!chosen){try{const old=local?.getItem('desk-symbol');if(universe.some(q=>q.s===old)){chosen=old;manual=true}}catch{}}
@@ -1066,7 +1066,7 @@ function paint(){
  const quote=universe.find(x=>x.s===chosen)||directory.get(chosen),plan=rows.find(x=>x.s===chosen)
  if(!quote){
   current=null;text('symbol','Market watch');text('info','');text('levels','');text('why','');$('symbol').className=''
-  text('loading','Loading index members…');$('loading').hidden=false;draw();return
+  text('loading','Loading NSE market caps…');$('loading').hidden=false;draw();return
  }
  if(!reviewG){loadChart(chosen);showPast(chosen)}
  syncDrawings()
@@ -1080,7 +1080,7 @@ function paint(){
  text('symbol',r.s+'   '+(r.price==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(r.price)+'   '+change(r)))
  const external=r.cap==='NSE'
  const label=directory.get(r.s)?.name
- text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+' · '+stamp(r)+(selectedExit?.s===r.s?' · Reviewing '+selectedExit.signal:plan?' · Signal '+r.signal:''))
+ text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+(r.marketCap?' · ₹'+fmt(r.marketCap)+' cr':'')+' · '+stamp(r)+(selectedExit?.s===r.s?' · Reviewing '+selectedExit.signal:plan?' · Signal '+r.signal:''))
  $('symbol').className=change(r).startsWith('+')?'green':change(r).startsWith('-')?'red':''
  $('star').textContent=watch.includes(r.s)?'★':'☆'
  $('star').className=watch.includes(r.s)?'gold':''

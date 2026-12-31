@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk18"></head>
+<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk19"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -9,7 +9,7 @@
 <div id="upgrade" hidden role="status"><span id="offer"></span><button id="approve" class="primary">Update</button><button id="later">Later</button></div>
 <section id="tracking" hidden>
 <aside>
-<div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search NSE symbol or company  /" autocomplete="off"><select id="group" aria-label="Index"><option value="">All groups</option><option value="Small">Small cap</option><option value="Mid">Mid cap</option></select></div>
+<div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search NSE symbol or company  /" autocomplete="off"><select id="group" aria-label="Market cap group"><option value="">All groups</option><option value="Small">Small + micro</option><option value="Mid">Mid cap</option></select></div>
 <div class="strategyRow"><label for="strategy">Strategy</label><select id="strategy"><option value="ema">EMA20</option><option value="geetha">VWAP - Geetha</option></select></div>
 <div id="scanG" role="status" hidden></div>
 <nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button></nav>
@@ -123,10 +123,10 @@
 <div id="quality"></div><p id="gate"></p>
 <p id="why"></p><p id="dates"></p><p id="sources"></p>
 <p>Watchlist shares have first priority for live streaming. Snapshot prices refresh periodically. A daily bar may be unfinished. Check the source and timestamp under each stock.</p>
-<div id="emaRules"><p>Only stocks in our September 2026 growth industry list can qualify. Checks use completed daily candles after 15:50 IST. Keep this page open for desktop alerts. FYERS alerts run in the Windows runner. Other stocks in the same cap group must average at least +5% over 20 sessions with more than half advancing. The stock needs a positive 20-session rally and rising EMA20, followed by five sessions within an 8% range and ±3% drift. The first daily close crossing below EMA20 qualifies. No sector boom or volume filter.</p><p>Entry uses the next session’s open, never the signal close. Plans leave the list at the stop, target or 30th session close. All matching plans are shown independently. No orders are placed.</p>
+<div id="emaRules"><p>NSE full market cap ₹1,500 cr to below ₹75,000 cr, excluding the top 100 by daily rank. Checks use completed daily candles after 15:50 IST. Keep this page open for desktop alerts. FYERS alerts run in the Windows runner. Other stocks in the same cap group must average at least +5% over 20 sessions with more than half advancing. The stock needs a positive 20-session rally and rising EMA20, followed by five sessions within an 8% range and ±3% drift. The first daily close crossing below EMA20 qualifies. No sector boom or volume filter.</p><p>Entry uses the next session’s open, never the signal close. Plans leave the list at the stop, target or 30th session close. All matching plans are shown independently. No orders are placed.</p>
 <p>Model entry at the next open · Target +14% · Stop −7% · Exit after 30 sessions.</p></div>
 <div id="geethaRules" hidden><p>Rally requires a 15% impulse. Consolidation tracks a 2–30% pullback. Ready requires a tightening, quiet base near resistance. Breakout lists confirmed and open plans. A close above the five-bar pivot must be within 3%, green, in the top 30% of the candle and at least 1.4× prior 50-day volume.</p>
-<p>Close above 50, 150 and 200 simple averages in descending order. Rising 200 DMA, within 25% of the 52-week high, beating Nifty 50 over 63 sessions. Nifty must close above its rising 50 DMA. No VWAP crossing required.</p>
+<p>Same NSE market cap range as EMA20. Close above 50, 150 and 200 simple averages in descending order. Rising 200 DMA, within 25% of the 52-week high, beating Nifty 50 over 63 sessions. Nifty must close above its rising 50 DMA. No VWAP crossing required.</p>
 <p>Next open within 0–3% above pivot. Initial stop at five-bar support. Failed pivot close or no follow-through by day three exits the model. Half at 2R, then trail the balance above breakeven using three-day lows. 3R is a reference. Completed candles only. No orders.</p></div></dialog>
 <dialog id="agent"><div class="intro"><h2>Runner assistant</h2><button id="hideAgent">Close ×</button></div>
 <p>Local rules · Market data only · No orders</p>
@@ -134,4 +134,4 @@
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk18"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk19"></script></body></html>

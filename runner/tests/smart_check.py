@@ -6,6 +6,23 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_market_cap_scope(self):
+        from nse_caps import select,parse
+        import io,zipfile,datetime
+        raw=io.BytesIO()
+        with zipfile.ZipFile(raw,'w') as z:
+            z.writestr('mcap31122026.csv','Trade Date,Symbol,Series,Market Cap(Rs.)  \n31 DEC 2026,LOW,BE,15000000000\n31 DEC 2026,TRUST,IV,20000000000\n')
+        stocks=parse(raw.getvalue(),datetime.date(2026,12,31))
+        self.assertEqual(stocks,{'LOW':[1500,'BE']})
+        stocks.update({f'B{i}':[70000,'EQ'] for i in range(100)})
+        stocks.update(HIGH=[75000,'EQ'],OUT=[1499.99,'EQ'],SME=[1700,'SM'])
+        groups=select(stocks)
+        self.assertEqual(len(groups['Mid']),3)
+        self.assertIn('LOW',groups['Mid'])
+        self.assertIn('SME',groups['Mid'])
+        self.assertNotIn('HIGH',groups['Mid'])
+        stocks.update({f'C{i}':[80000,'EQ'] for i in range(250)})
+        self.assertIn('LOW',select(stocks)['Small'])
     def setUp(self):
         self.now=time.time()
         self.names=[f"ST{i:04}" for i in range(5000)]
@@ -305,7 +322,7 @@ class SmartTests(unittest.TestCase):
                 return [int((day-timedelta(days=n)).timestamp()),*bar(n,c)[1:]]
             data=[bar(344),bar(343)]
             req=AsyncMock(return_value={'s':'ok','candles':[wire(343),wire(344),wire(400),wire(400),wire(480)]})
-            lens=SimpleNamespace(chart_archive={},chart_lock=asyncio.Lock(),api=SimpleNamespace(history=None),request=req)
+            lens=SimpleNamespace(ticker=lambda s:'NSE:'+s+'-EQ',chart_archive={},chart_lock=asyncio.Lock(),api=SimpleNamespace(history=None),request=req)
             async def get(before,interval='D'):
                 return await Lens.chart_history(lens,'TEST',data,interval,before)
             first=await get(data[0][0])

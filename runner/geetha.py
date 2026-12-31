@@ -394,7 +394,7 @@ async def history(lens,s,markers=False):
             try:
                 from ema20 import candles
                 high=date.fromisoformat(b[0][0])
-                res=await lens.request(lens.api.history,dict(symbol='NSE:'+s+'-EQ',resolution='D',
+                res=await lens.request(lens.api.history,dict(symbol=lens.ticker(s),resolution='D',
                     date_format='1',range_from=str(high-timedelta(days=365)),range_to=str(high),cont_flag='1'))
                 warm=candles(res.get('candles',[]))
                 if warm and warm[-1]==b[0]:b=warm[:-1]+b

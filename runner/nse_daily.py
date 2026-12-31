@@ -15,8 +15,9 @@ def parse(raw, day):
             raise ValueError('Unexpected archive')
         body=z.read(files[0]).decode('utf-8-sig')
     out={}
+    from nse_caps import SERIES
     for row in csv.DictReader(io.StringIO(body)):
-        if row['SctySrs'].strip()!='EQ':continue
+        if row['SctySrs'].strip() not in SERIES:continue
         name=row['TckrSymb'].strip()
         if not SYMBOL.fullmatch(name):continue
         stamp=row['TradDt'].strip()
@@ -28,14 +29,14 @@ def parse(raw, day):
             o,h,l,c,v,prev=[float(row[k]) for k in ('OpnPric','HghPric','LwPric','ClsPric','TtlTradgVol','PrvsClsgPric')]
         except (TypeError,ValueError):continue
         if not (0<l<=min(o,c)<=max(o,c)<=h<math.inf and 0<v<math.inf and 0<prev<math.inf):continue
-        if name in out:raise ValueError('Duplicate EQ symbol')
+        if name in out:raise ValueError('Duplicate equity symbol')
         out[name]=[day,o,h,l,c,v,prev]
     if not out:raise ValueError('No EQ data')
     return out
 
-def download(day):
+def bhav(day):
     url=BASE+'BhavCopy_NSE_CM_0_0_0_'+day.replace('-','')+'_F_0000.csv.zip'
-    with requests.get(url,stream=True,allow_redirects=False,timeout=(4,12)) as res:
+    with requests.get(url,headers={'User-Agent':'Mozilla/5.0'},stream=True,allow_redirects=False,timeout=(4,12)) as res:
         if res.status_code==404:return {}
         if res.status_code!=200:raise ValueError('Archive unavailable')
         buf=bytearray()
@@ -45,6 +46,29 @@ def download(day):
     rows=parse(buf,day)
     if len(rows)<500:raise ValueError('Incomplete NSE report')
     return rows
+
+def press_prices(raw,day):
+    from nse_caps import table,SERIES
+    out={}
+    for row in table(raw,date.fromisoformat(day),'pd'):
+        name=row['SYMBOL'].strip()
+        if row['SERIES'].strip() not in SERIES or not SYMBOL.fullmatch(name):continue
+        try:o,h,l,c,v,prev=[float(row[k]) for k in ('OPEN_PRICE','HIGH_PRICE','LOW_PRICE','CLOSE_PRICE','NET_TRDQTY','PREV_CL_PR')]
+        except (TypeError,ValueError):continue
+        if not (0<l<=min(o,c)<=max(o,c)<=h<math.inf and 0<v<math.inf and 0<prev<math.inf):continue
+        if name in out:raise ValueError('Duplicate equity symbol')
+        out[name]=[day,o,h,l,c,v,prev]
+    if len(out)<500:raise ValueError('Incomplete NSE press report')
+    return out
+
+def download(day):
+    from nse_caps import press
+    try:
+        rows=bhav(day)
+        if rows:return rows
+    except (requests.RequestException,ValueError,zipfile.BadZipFile,KeyError):pass
+    raw=press(date.fromisoformat(day))
+    return press_prices(raw,day) if raw else {}
 
 def atomic(path, value):
     fd,name=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
@@ -81,7 +105,7 @@ def merge(prior, reports, names, today):
 
 class Exchange:
     def __init__(self, data):
-        self.dir=data/'nse-eod'
+        self.dir=data/'nse-eod-v2'
         self.lock=asyncio.Lock()
         self.missing={}
         self.retry=0
@@ -127,7 +151,7 @@ class Exchange:
                     if not reports and n>=6:raise ValueError('NSE data not published')
                     continue
                 group={s:rows[s] for s in names if s in rows}
-                if len(group)<=.8*len(names):raise ValueError('Insufficient NSE coverage')
+                if len(group)<(.5 if reports else .8)*len(names):raise ValueError('Insufficient NSE coverage')
                 reports[day]=group
 
         return reports

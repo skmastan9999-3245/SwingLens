@@ -74,7 +74,7 @@ def fyers_child(names,pipe=None):
     if direct:pipe=os.fdopen(os.dup(1),'w',buffering=1)
     os.dup2(os.open(os.devnull,os.O_WRONLY),1)
     from fyers_apiv3.FyersWebsocket import data_ws
-    ids={'NSE:'+s+'-EQ':s for s in names}
+    ids={'NSE:'+s+'-'+(series or 'EQ'):s for s,_,series in (key.partition('~') for key in names)}
     unsubscribed=threading.Event()
     def update(m):
         if isinstance(m,dict) and m.get('type')=='unsub' and str(m.get('code'))=='200':
@@ -129,16 +129,17 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link
     # connection before starting another; no simultaneous subscriptions to exceed cap.
     backoff=3
     while True:
-        names=list(dict.fromkeys(selection() if selection else symbols(cfg)))
+        wire=list(dict.fromkeys(selection() if selection else symbols(cfg)))
+        names=[s.partition('~')[0] for s in wire]
         if not names:
             if on_state:on_state([], "Waiting for FYERS shortlist")
             await asyncio.sleep(2);continue
         if len(names)>limit:raise ValueError("FYERS plan symbol limit exceeded")
         path=DATA/'fyers-subscriptions.json'
-        tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(names));tmp.replace(path)
+        tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(wire));tmp.replace(path)
         if on_state:on_state(names,"FYERS connecting; waiting for trades")
         if link:
-            task=asyncio.create_task(asyncio.to_thread(link.attach,ROOT/'feeds.py',DATA,names))
+            task=asyncio.create_task(asyncio.to_thread(link.attach,ROOT/'feeds.py',DATA,wire))
             try:resumed=await asyncio.shield(task)
             except asyncio.CancelledError:
                 await task
@@ -151,7 +152,7 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link
         subscribed=set(names);previous={}
         try:
             while True:
-                if selection and set(selection())!=set(names):
+                if selection and set(selection())!=set(wire):
                     rotation=True;break
                 # RESET frames and duplicate quotes must not indefinitely postpone a restart.
                 if _retry_idle(time.monotonic()-last,datetime.now(IST)):

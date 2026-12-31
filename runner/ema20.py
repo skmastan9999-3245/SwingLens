@@ -4,13 +4,12 @@ from collections import Counter
 from datetime import datetime,timedelta
 from statistics import mean
 from feeds import DATA, ROOT
-import nse_daily
+import nse_daily, nse_caps
 from scan_cache import ScanCache,signature
 exchange=nse_daily.Exchange(DATA)
 from market_common import IST,SYMBOL
 
 GROWTH=json.loads((ROOT/'growth.json').read_text())
-LISTS={'Small':('smallcap250',250),'Mid':('midcap150',150)}
 def equity_directory(master):
     result={}
     for ticker,row in master.items():
@@ -37,16 +36,6 @@ def fetch_directory():
                 if s in result and name:result[s]=name[:120]
     except (OSError,ValueError,csv.Error,AttributeError):pass
     return result
-
-def constituents(cap):
-    code,size=LISTS[cap]
-    LIST=f'https://www.niftyindices.com/IndexConstituent/ind_nifty{code}list.csv'
-    with urllib.request.urlopen(urllib.request.Request(LIST,headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as res:
-        rows=csv.DictReader(io.StringIO(res.read(300000).decode('utf-8-sig')))
-        names={r['Symbol'].strip() for r in rows if r.get('Series','EQ').strip()=='EQ'}
-    if not size-10<=len(names)<=size+5 or not all(SYMBOL.fullmatch(s) for s in names):
-        raise ValueError('Incomplete index')
-    return sorted(names)
 
 def candles(rows):
     out={}
@@ -163,11 +152,10 @@ def entry_history(lens,symbol,cutoff,chart=None):
     members=lens.groups[cap]
     last=lens.sessions.get(cap)
     if not last:return {'status':'Waiting for daily close checks','exits':[]}
-    if symbol not in GROWTH:return {'status':'Outside the growth list','exits':[]}
     through=min(last,cutoff)
     history={s:[x for x in lens.hist.get(s,[]) if x[0]<=through] for s in members}
     events=[]
-    _,end=scan(history,{symbol:GROWTH[symbol]},through,len(members),events,replay=True)
+    _,end=scan(history,{symbol:GROWTH.get(symbol,'NSE equity')},through,len(members),events,replay=True)
     bars=history[symbol]
     if not end or len(bars)<100 or bars[-1][0]!=end:
         return {'status':'Insufficient aligned daily history','exits':[]}
@@ -191,7 +179,7 @@ def analysis(lens,symbol):
         if any(abs(b[4]/a[4]-1)>.35 for a,b in zip(recent,recent[1:])):continue
         peers.append(recent[-1][4]/recent[0][4]-1)
     checks=[
-        ('Growth list',symbol in GROWTH),
+        ('NSE market cap range',symbol in lens.caps),
         ('20-session rally',bars[k][4]>bars[k-20][4]),
         ('Rising EMA20',ema[k]>ema[k-5]),
         ('Five-day range ≤8%',max(b[2] for b in bars[k+1:i])/min(b[3] for b in bars[k+1:i])<=1.08),
@@ -258,8 +246,6 @@ def live_candidates(hist, groups, sessions, coverage, now, audit=None):
             if abs(price/b[-1][4]-1)>.35 or any(abs(b[j][4]/b[j-1][4]-1)>.35 for j in range(-19,0)):
                 q['gate']='Price gap exceeds 35%';continue
             returns[s]=price/b[-20][4]-1
-            if s not in GROWTH:
-                q['gate']='Outside the growth list';continue
             if q['source']!='Live':
                 q['gate']='Needs a live trade';continue
             if len(b)<99 or [x[0] for x in b[-54:]]!=dates:
@@ -298,11 +284,11 @@ class Lens:
         self.limit=5000 if prime else 100
         self.directory={};self.directory_date='';self.extra_history={};self.chart_archive={}
         self.last_ticks={};self.quote_prev={};self.after_hours={};self.after_pass={}
-        self.groups={};self.caps={};self.snap={};self.quote_error=''
+        self.market={};self.capDate=None;self.groups={};self.caps={};self.snap={};self.quote_error=''
         self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
         self.sessions={};self.unavailable=[];self.checked=0
         self.selected=[];self.rows=[];self.names=[];self.done=0;self.last=None
-        self.status='Loading Smallcap 250 + Midcap 150';self.error='';self.ready=False
+        self.status='Loading NSE market caps';self.error='';self.ready=False
         self.cache=DATA/'ema20-dual.json'
         self.scans=ScanCache(DATA/'strategy-cache.sqlite3')
         self.geetha_generation=0;self.closed_key=None;self.restored=0
@@ -315,6 +301,10 @@ class Lens:
             self.watch=list(dict.fromkeys(x for x in saved if isinstance(x,str) and SYMBOL.fullmatch(x)))[:400] if isinstance(saved,list) else []
         except (OSError,ValueError):
             self.watch=[];self.watch_error='Cannot open watchlist on this Windows account.'
+    def ticker(self,s):
+        return 'NSE:'+s+'-'+self.market.get(s,(None,'EQ'))[1]
+    def wire_names(self):
+        return [s if self.ticker(s).endswith('-EQ') else s+'~'+self.market[s][1] for s in self.selected]
     def known(self,s):
         return s in self.caps or s in self.directory
     async def directory_loop(self):
@@ -369,13 +359,14 @@ class Lens:
             history={s:self.hist[s] for s in names if self.hist.get(s)}
             events=[]
             # Breadth depends on peers, so invalidate a whole cap together.
-            key=signature('ema20-v1',cap,names,cutoff,GROWTH,history)
+            eligible={s:GROWTH.get(s,'NSE equity') for s in names}
+            key=signature('ema20-cap-v2',cap,names,cutoff,eligible,history)
             saved=self.scans.read('ema:'+cap,key)
             if saved is not None:
                 matches,last,events=saved
                 self.restored+=len(history)
             else:
-                matches,last=scan(history,GROWTH,cutoff,len(names),events)
+                matches,last=scan(history,eligible,cutoff,len(names),events)
                 if last:self.scans.write('ema:'+cap,key,[matches,last,events])
             if not last or (today-datetime.fromisoformat(last).date()).days>5:
                 self.unavailable.append(cap);continue
@@ -481,7 +472,7 @@ class Lens:
             prev=next((b[4] for b in reversed(bars) if b[0]<date),None)
             if source in ('Snapshot','Quote fetched'):
                 prev=self.quote_prev.get(s)
-            coverage[s]=dict(s=s,prev=prev,cap=self.caps.get(s,"NSE"),live=fresh,price=price,tick=stamp,source=source,
+            coverage[s]=dict(s=s,marketCap=self.market.get(s,[None])[0],prev=prev,cap=self.caps.get(s,"NSE"),live=fresh,price=price,tick=stamp,source=source,
                 stream=s in selected,match=s in matched,history=bars[-1][0] if bars else None)
         clock=datetime.fromtimestamp(now,IST)
         audit={}
@@ -492,7 +483,7 @@ class Lens:
             audit={cap:{'state':'Feed error' if self.error or getattr(hub,'error','') else 'Loading history'} for cap in self.groups}
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     directoryDate=self.directory_date,tracked=len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
@@ -527,7 +518,7 @@ class Lens:
         return phase,[s for s in tracked if self.after_pass.get(s)!=phase]
 
     def accept_quotes(self,res,batch,now,phase=None):
-        names={'NSE:'+s+'-EQ':s for s in batch}
+        names={self.ticker(s):s for s in batch}
         valid=0
         for item in res.get('d') or []:
             s=names.get(item.get('n'))
@@ -557,7 +548,7 @@ class Lens:
                 received=0
                 for i in range(0,len(pending),50):
                     batch=pending[i:i+50]
-                    res=await self.request(api.quotes,{'symbols':','.join('NSE:'+s+'-EQ' for s in batch)})
+                    res=await self.request(api.quotes,{'symbols':','.join(self.ticker(s) for s in batch)})
                     received+=self.accept_quotes(res,batch,time.time(),phase)
                 self.quote_error='' if received==len(pending) else f'Quotes returned {received}/{len(pending)}'
             except Pause as e:
@@ -587,7 +578,7 @@ class Lens:
                 try:
                     low=max(floor,start-timedelta(days=345))
                     high=min(start+timedelta(days=7),datetime.now(IST).date())
-                    res=await self.request(self.api.history,{'symbol':'NSE:'+s+'-EQ','resolution':'D',
+                    res=await self.request(self.api.history,{'symbol':self.ticker(s),'resolution':'D',
                         'date_format':'1','range_from':str(low),'range_to':str(high),'cont_flag':'1'})
                     if res.get('s')!='ok':raise ValueError()
                     fresh=[b for b in candles(res.get('candles',[])) if str(low)<=b[0]<=str(high)]
@@ -608,7 +599,7 @@ class Lens:
         date=now.date()
         start=date-timedelta(days=345)
         if old:start=max(start,datetime.fromisoformat(old[-1][0]).date()-timedelta(days=10))
-        res=await self.request(api.history,{'symbol':'NSE:'+s+'-EQ','resolution':'D','date_format':'1',
+        res=await self.request(api.history,{'symbol':self.ticker(s),'resolution':'D','date_format':'1',
             'range_from':str(start),'range_to':str(date),'cont_flag':'1'})
         if res.get('s')!='ok':return []
         fresh=candles(res.get('candles',[]))
@@ -630,24 +621,36 @@ class Lens:
             quotes.cancel();directory.cancel()
             await asyncio.gather(quotes,directory,return_exceptions=True)
     async def sync(self,api):
-        key=None;retry=0;reconcile=0
+        key=None;retry=0;reconcile=0;cap_retry=0
         while True:
             now=datetime.now(IST);day=now.date();minutes=60*now.hour+now.minute
             cutoff=nse_daily.cutoff(now)
             phase=(str(day),cutoff)
             try:
+                if phase!=key or time.time()>=cap_retry:
+                    try:
+                        stamp,market,groups,lag=await asyncio.to_thread(nse_caps.load,DATA,cutoff)
+                    except Exception:
+                        self.ready=False
+                        if self.names:self.update([])
+                        self.error='NSE market caps unavailable · retrying in 5 min'
+                        await asyncio.sleep(300)
+                        continue
+                    if self.error.startswith('NSE market caps unavailable'):key=None
+                    cap_retry=time.time()+900 if lag else math.inf
+                    if self.capDate!=stamp:key=None
+                    self.capDate=stamp;self.market=market
                 if phase!=key:
-                    self.ready=False;self.done=0;self.error='';self.status='Checking both indices'
+                    self.ready=False;self.done=0;self.error='';self.status='Checking NSE market caps'
                     self.sessions={};self.last=None;self.unavailable=[];self.checked=0
                     # Keep the existing subscription set until replacement names are ready.
                     try:cached=json.loads(self.cache.read_text())
                     except (OSError,ValueError):cached={}
-                    if cached.get('date')==str(day):groups=cached['groups']
-                    else:groups={cap:await asyncio.to_thread(constituents,cap) for cap in LISTS}
                     self.universe(groups)
-                    prior=cached.get('hist',{})
+                    prior={s:b for s,b in cached.get('hist',{}).items() if s in self.caps}
+                    rebuild=cached.get('scope')!='nse-cap-v1'
                     self.hist={}
-                    if cached.get('cutoff')==cutoff and cached.get('date')==str(day):
+                    if not rebuild and cached.get('cutoff')==cutoff and cached.get('date')==str(day):
                         self.hist={s:list(b) for s,b in prior.items() if s in self.caps and b and b[-1][0]<=cutoff}
                         if len(self.hist)==len(self.names):
                             self.evaluate(cutoff,day)
@@ -655,16 +658,17 @@ class Lens:
                     self.historySource='Checking NSE';self.exchangeDate=None
                     self.status='Updating completed daily history'
                     def progress(i,total):self.status=f'NSE daily reports {i} / {total}'
-                    try:reports=await exchange.refresh(prior,self.names,now,progress)
+                    try:reports=await exchange.refresh({} if rebuild else prior,self.names,now,progress)
                     except Exception:reports={}
                     self.exchangeDate=max(reports,default=None)
                     # If a weekday archive is missing, do not assume a holiday.
                     # Check broker history before accepting an older last session.
                     expected=day if minutes>=950 else day-timedelta(days=1)
                     while expected.weekday()>4:expected-=timedelta(days=1)
-                    nse=nse_daily.merge(prior,reports,self.names,day) if reports else {}
+                    nse=nse_daily.merge({} if rebuild else prior,reports,self.names,day) if reports else {}
                     recent=self.exchangeDate and self.exchangeDate>=str(expected)
                     same=cached.get('cutoff')==cutoff
+                    scope='nse-cap-v1' if recent or not rebuild else 'pending'
                     arriving={s:b[-1] for s,b in self.hist.items() if b and b[-1][0]>cutoff}
                     self.hist={s:b for s,b in prior.items() if same and s in self.caps and b
                                and b[-1][0]>=str(expected) and not recent}
@@ -700,19 +704,21 @@ class Lens:
                                 del self.hist[symbol]
                     for i,s in enumerate(self.names):
                         if s in self.hist:continue
-                        bars=await self.history(api,s,now,prior.get(s))
+                        try:bars=await self.history(api,s,now,prior.get(s))
+                        except Pause:raise
+                        except (OSError,ValueError,KeyError,TypeError):bars=[]
                         old=cached.get('hist',{}).get(s)
                         if bars and (not old or bars[-1][0]>=old[-1][0]):self.hist[s]=bars
                         elif old and old[-1][0]>=str(expected):self.hist[s]=old
                         self.done=len(self.hist)
-                        if i%20==19:
+                        if i%100==99:
                             completed={k:[x for x in v if x[0]<=cutoff] for k,v in self.hist.items()}
-                            stored={**{k:v for k,v in cached.get('hist',{}).items() if k in self.caps},**completed}
-                            nse_daily.atomic(self.cache,dict(date=str(day),cutoff=cutoff,groups=self.groups,hist=stored))
+                            stored={**{k:v for k,v in cached.get('hist',{}).items()},**completed}
+                            await asyncio.to_thread(nse_daily.atomic,self.cache,dict(scope=scope,date=str(day),cutoff=cutoff,groups=self.groups,hist=stored))
                     completed={k:[x for x in v if x[0]<=cutoff] for k,v in self.hist.items()}
                     # A failed refresh must not erase the last good cache on disk.
-                    stored={**{s:b for s,b in cached.get('hist',{}).items() if s in self.caps},**completed}
-                    nse_daily.atomic(self.cache,dict(date=str(day),cutoff=cutoff,groups=self.groups,hist=stored))
+                    stored={**{s:b for s,b in cached.get('hist',{}).items()},**completed}
+                    await asyncio.to_thread(nse_daily.atomic,self.cache,dict(scope=scope,date=str(day),cutoff=cutoff,groups=self.groups,hist=stored))
                     cached['hist']=stored
                     retry=time.time()+900
                 if nse_daily.cutoff(datetime.now(IST))!=cutoff:continue
@@ -721,7 +727,8 @@ class Lens:
                 if self.unavailable:
                     self.error='Incomplete history for '+', '.join(self.unavailable)+'. Retrying.'
                     for cap in self.unavailable:
-                        for s in self.groups[cap]:self.hist.pop(s,None)
+                        for s in self.groups[cap]:
+                            if self.hist.get(s) and self.hist[s][-1][0]<str(expected):self.hist.pop(s,None)
                     retry=0;await asyncio.sleep(300);continue
                 self.status='Daily scan complete';self.error=''
                 if now.weekday()<5 and 555<=minutes<950:
@@ -737,5 +744,5 @@ class Lens:
             except Pause as e:
                 self.error=str(e);await asyncio.sleep(600)
             except Exception:
-                self.error='Index or FYERS data unavailable. Retrying in 60 seconds.'
+                self.error='NSE or FYERS data unavailable. Retrying in 60 seconds.'
                 await asyncio.sleep(60)
