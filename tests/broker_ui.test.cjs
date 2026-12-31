@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
 const src=fs.readFileSync('runner/web/broker.js','utf8'),html=fs.readFileSync('runner/web/broker.html','utf8')
 assert(!html.includes('Current access token'), 'manual token UI must not appear in daily login')
-const ids={};for(const id of ['appId','appSecret','plan','begin','login','loginHint','complete','result','disconnect','brokerStatus','feedState','savedConnection','newApp','rememberRow','remember','vaultNote','savedSummary','secretFeedback','authFeedback','resume','change','forget'])ids[id]={value:'',disabled:false,hidden:false,dataset:{},removeAttribute(name){delete this[name]}}
+const ids={};for(const id of ['appId','appSecret','plan','begin','login','loginHint','complete','result','disconnect','brokerStatus','feedState','savedConnection','newApp','rememberRow','remember','vaultNote','savedSummary','secretFeedback','authFeedback','resume','usePrime','change','forget'])ids[id]={value:'',disabled:false,hidden:false,dataset:{},removeAttribute(name){delete this[name]}}
 const window={};window.parent=window
 const reqs=[]
 const ctx={window,document:{getElementById(id){return ids[id]},querySelectorAll(){return [ids.begin,ids.complete,ids.disconnect]}},URL,AbortSignal,setInterval(){},fetch:async(path,opts)=>{reqs.push({path,body:opts.body&&JSON.parse(opts.body)})
@@ -29,6 +29,8 @@ vm.runInNewContext(src,ctx)
  const empty=fs.readFileSync('runner/web/index.html','utf8').split('<section id="empty"')[1].split('</section>')[0]
  assert.doesNotMatch(empty,/Download Windows runner|Start &amp; pair/)
  assert.match(html,/id="login"[^>]*target="_top"/)
+ await ids.usePrime.onclick()
+ assert(reqs.some(r=>r.path.endsWith('/start')&&r.body.use_saved&&r.body.mode==='fyers-prime'))
  const pending={...ctx,fetch:async()=>({ok:true,json:async()=>({pendingLogin:true})})}
  vm.runInNewContext(src,pending)
  await vm.runInNewContext('loadSaved()',pending)
@@ -37,3 +39,24 @@ vm.runInNewContext(src,ctx)
  console.log('Same-tab navigation and pending FYERS login recovery passed')
  console.log('FYERS guided login UI: one URL input, correct order and local credential clearing passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+// Exercise model state independently of the browser or a broker account.
+{
+ const desk=fs.readFileSync('runner/web/runner.js','utf8')
+ const scope={}
+ for(const [a,b] of [['const fmt=', 'let local,session'],['function change(', 'function stamp('],['function tradeLevels(', 'function liveAlerts(']]){
+  vm.runInNewContext(desk.slice(desk.indexOf(a),desk.indexOf(b)),scope)
+ }
+ const q={s:'ABC',live:true,price:110,preview:111}
+ const plan={s:'ABC',entry:100,target:114,stop:93}
+ assert.equal(scope.tradeLevels(q,null,null).estimate,true)
+ assert.equal(scope.tradeLevels(q,{close:98},null).ref,98)
+ assert.equal(scope.tradeLevels(q,plan,null).move,'+10.00%')
+ assert.equal(scope.tradeLevels({...q,live:false},plan,null).move,'—')
+ assert.equal(scope.tradeLevels({...q,live:false},null,null),null)
+ const lens={coverage:[q],rows:[plan],liveEvents:[{s:'ABC',tick:100,price:109}],exits:[{s:'ABC',entry:100,price:93}]}
+ assert.equal(scope.alertRows(lens,'').length,3)
+ assert.equal(scope.alertRows(lens,'exit')[0].values[8],'-7.00%')
+ assert.equal(scope.alertRows(lens,'preview')[0].values[4],'Ref ₹109.00')
+ assert.equal(scope.alertRows(lens,'plan')[0].values[5],'₹114.00')
+}

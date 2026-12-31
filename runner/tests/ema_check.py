@@ -65,6 +65,16 @@ def check():
     with TemporaryDirectory() as tmp:
         from unittest.mock import patch
         with patch('ema20.DATA',Path(tmp)):
+            log=Lens(True)
+            log.preview={'M149':151}
+            log.journal('2026-12-30',grid)
+            log.preview={'M149':152}
+            log.journal('2026-12-30',grid)
+            restored=Lens(True)
+            restored.journal('2026-12-30',grid)
+            assert restored.liveEvents['M149']['ema']==151 and not restored.preview
+            restored.journal('2026-12-31',grid)
+            assert not restored.liveEvents
             a=Lens(False);a.universe(groups);a.set_watch('M149',True)
             b=Lens(False);b.universe(groups)
             assert b.watch==['M149'] and b.selected[0]=='M149' and len(b.selected)==100

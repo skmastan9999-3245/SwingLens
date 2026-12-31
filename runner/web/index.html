@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=desk5"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=prime6"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><button id="review" hidden>Review update</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -10,11 +10,11 @@
 <section id="tracking" hidden>
 <aside>
 <div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search stocks"><select id="group" aria-label="Index"><option value="">Both caps</option><option value="Small">Small cap</option><option value="Mid">Mid cap</option></select></div>
-<nav><button id="market">All</button><button id="saved">Watchlist</button><button id="preview">Live</button><button id="matches">EMA20</button></nav>
+<nav><button id="market">All</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button></nav>
 <button id="liveNotice" hidden aria-live="polite"></button>
 <div id="watchError" role="status" class="red"></div>
 <div class="list"><div id="all"></div><p id="noStocks" hidden></p></div>
-<div id="totals"></div>
+<div id="totals"></div><button hidden id="switchPlan">Already on Prime? Connect Prime</button>
 </aside>
 <section id="workspace">
 <div class="intro heading"><div><h2 id="symbol">Market watch</h2><span id="info"></span></div>
@@ -38,9 +38,10 @@
 
 <footer><span id="build"></span><span id="state" role="status">Checking runner…</span><span id="feed"></span><span id="transport"></span><span id="updated"></span></footer>
 </main>
-<dialog id="liveLog"><div class="intro"><h2>Live preview alerts</h2><button id="hideLog">Close ×</button></div>
-<p>First intraday match per stock today. A preview can reverse before close. The EMA20 tab shows confirmed plans.</p>
-<div class="prices"><table><thead><tr><th>Stock</th><th>Time IST</th><th>Price ₹</th><th>EMA20 ₹</th><th>Now</th></tr></thead><tbody id="liveRows"></tbody></table></div></dialog>
+<dialog id="liveLog"><div class="intro"><h2>Alerts &amp; trade plans</h2><button id="hideLog">Close ×</button></div>
+<p>Preview can reverse. Confirmed plans wait for the next open. Estimated levels use the reference price. Model only, no orders.</p>
+<div class="intro"><select id="logFilter" aria-label="Alert type"><option value="">All alerts</option><option value="plan">Confirmed &amp; open</option><option value="preview">Today's previews</option><option value="exit">Recent exits</option></select><span id="logCount"></span></div><p id="logEmpty">No matching alerts yet.</p>
+<div class="prices"><table><thead><tr><th>Stock</th><th>Stage</th><th>When · IST</th><th>Live ₹</th><th>Ref / Entry ₹</th><th>Target ₹</th><th>SL ₹</th><th>Exit ₹</th><th>Move</th></tr></thead><tbody id="liveRows"></tbody></table></div></dialog>
 <dialog id="reports"><div class="intro"><h2 id="exitTitle">Model exits</h2><button id="hideReports">Close ×</button></div>
 <div class="prices"><table><thead><tr><th>Stock</th><th>Signal</th><th>Entry ₹</th><th>Exit day</th><th>Reason</th><th>Model exit ₹</th></tr></thead><tbody id="exitRows"></tbody></table></div><p>Up to 50 recent exits from qualifying setups. Daily bars assume the stop first when both levels were hit. Desktop alerts require the paired page. These prices are estimates.</p>
 </dialog>
@@ -55,4 +56,4 @@
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_top" rel="noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk5"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=prime6"></script></body></html>

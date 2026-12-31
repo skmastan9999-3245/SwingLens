@@ -45,3 +45,15 @@ dialog{border:1px solid var(--line);width:min(780px,94vw);border-radius:9px;padd
 #upgrade{display:flex;gap:12px;align-items:center;justify-content:center;background:#eef6ff;border-bottom:1px solid #c7def5;padding:9px 12px;flex-wrap:wrap;color:#183b75}
 #upgrade .primary{background:var(--blue);color:white;padding:6px 12px;border-radius:5px}
 #upgrade button{white-space:nowrap}
+#totals{white-space:pre-line;line-height:1.6;font-variant-numeric:tabular-nums}
+#switchPlan,#liveNotice{color:#16569b;background:#edf6ff;border:1px solid #cee4ff;font-weight:600;text-align:center;margin:5px 10px;padding:8px;border-radius:6px}
+#liveNotice:hover,#switchPlan:hover{background:#daeaff}
+#liveLog{width:min(1060px,96vw)}
+#liveLog .prices{overflow:auto;max-height:56vh}
+#liveRows button{color:#145eba;font-weight:650;padding:3px}
+#liveRows td{white-space:nowrap;font-variant-numeric:tabular-nums}
+#levels{gap:9px;font-variant-numeric:tabular-nums;font-size:13px}
+#levels span{padding:4px 6px;white-space:nowrap;font-weight:600}
+#levels .stage{color:#1d549a;background:#e6f1ff;border-radius:4px}
+#levels .red{background:#fff1f1}
+#levels .green{background:#e2f8f0}

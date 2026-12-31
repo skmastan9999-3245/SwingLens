@@ -26,6 +26,7 @@ async function loadSaved(){
   by('rememberRow').hidden=!d.available;by('remember').checked=d.available
   by('vaultNote').hidden=!d.available
   by('savedConnection').hidden=!d.saved;by('newApp').hidden=!!d.saved
+  by('usePrime').hidden=!d.saved||d.mode==='fyers-prime'||!!d.pendingLogin
   if(d.saved)by('plan').value=d.mode==='fyers-prime'?'fyers-prime':'fyers-smart'
   if(d.saved)by('savedSummary').textContent='Saved on this Windows account · '+d.app_id+' · '+(d.session_current?'today’s session may be reused':'daily sign-in required')
   if(d.pendingLogin&&!prepared){
@@ -60,6 +61,10 @@ by('begin').onclick=()=>act(async()=>{
  by('appSecret').value='';by('appSecret').placeholder='Enter securely on this PC'
  await prepare({app_id:appId,secret,redirect:REDIRECT,mode:by('plan').value,remember:by('remember').checked})
 },'secretFeedback')
+by('usePrime').onclick=()=>act(async()=>{
+ by('plan').value='fyers-prime'
+ await prepare({use_saved:true,mode:'fyers-prime'})
+})
 by('resume').onclick=()=>act(()=>prepare({use_saved:true,mode:by('plan').value}))
 by('change').onclick=()=>{resetLogin();by('newApp').hidden=false;feedback('secretFeedback','Enter your FYERS API Secret Key.')}
 by('forget').onclick=()=>act(async()=>{await call('forget',{});resetLogin();await loadSaved();say('Saved connection removed from this PC.')})

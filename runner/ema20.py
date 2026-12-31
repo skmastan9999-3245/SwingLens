@@ -282,6 +282,30 @@ class Lens:
                     self.record_exit(row,datetime.fromtimestamp(t,IST).date().isoformat(),
                                      'Stop' if price<=row['stop'] else 'Target',price)
                 break
+    def journal(self,day,coverage):
+        # Only the first preview is historical. Recompute active status from ticks.
+        from broker_vault import read_preferences,save_preferences
+        path=DATA/'ema20-previews.json'
+        if self.eventDay!=day:
+            self.liveEvents={};self.eventDay=day;self.logError=''
+            try:
+                saved=read_preferences(path,{})
+                if isinstance(saved,dict) and saved.get('day')==day:
+                    self.liveEvents={r['s']:r for r in saved['events']
+                        if isinstance(r,dict) and SYMBOL.fullmatch(r['s'])
+                        and all(isinstance(r[k],(int,float)) and r[k]>0 for k in ('price','ema','tick'))}
+            except (ValueError,OSError,TypeError,KeyError):
+                self.logError='Earlier preview history unavailable'
+        count=len(self.liveEvents)
+        for s,level in self.preview.items():
+            coverage[s]['preview']=level
+            self.liveEvents.setdefault(s,dict(s=s,price=coverage[s]['price'],ema=level,tick=coverage[s]['tick']))
+        if count!=len(self.liveEvents):
+            try:
+                save_preferences(path,dict(day=day,events=list(self.liveEvents.values())))
+                self.logError=''
+            except (OSError,ValueError):
+                self.logError='Preview history in memory only'
     def snapshot(self,hub):
         now=time.time();coverage={};selected=set(self.selected)
         matched={r['s'] for r in self.rows}
@@ -302,16 +326,12 @@ class Lens:
             coverage[s]=dict(s=s,prev=prev,cap=self.caps.get(s),live=fresh,price=price,tick=stamp,source=source,
                 stream=s in selected,match=s in matched,history=self.hist[s][-1][0] if self.hist.get(s) else None)
         clock=datetime.fromtimestamp(now,IST)
-        if self.eventDay!=str(clock.date()):
-            self.liveEvents={};self.eventDay=str(clock.date())
         if self.ready and not self.error and not getattr(hub,'error',''):
             self.preview=live_candidates(self.hist,self.groups,self.sessions,coverage,clock)
         else:self.preview={}
-        for s,level in self.preview.items():
-            coverage[s]['preview']=level
-            self.liveEvents.setdefault(s,dict(s=s,price=coverage[s]['price'],ema=level,tick=coverage[s]['tick']))
+        self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if s in self.caps],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
