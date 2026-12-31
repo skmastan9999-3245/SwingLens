@@ -9,11 +9,14 @@ SERIES={'EQ','BE','BZ','SM','ST','SZ'}
 MONTHS='JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split()
 
 def press(day):
-    for host in ('nsearchives','archives'):
+    missing=False
+    for host in ('archives','nsearchives'):
         url=f'https://{host}.nseindia.com/archives/equities/bhavcopy/pr/PR{day:%d%m%y}.zip'
         try:
             with requests.get(url,headers={'User-Agent':'Mozilla/5.0'},stream=True,timeout=(4,12),allow_redirects=False) as response:
-                if response.status_code==404:return None
+                if response.status_code==404:
+                    missing=True
+                    continue
                 if response.status_code!=200:continue
                 raw=bytearray()
                 for chunk in response.iter_content(65536):
@@ -21,6 +24,7 @@ def press(day):
                     if len(raw)>LIMIT:raise ValueError('Oversized press file')
                 if zipfile.is_zipfile(io.BytesIO(raw)):return raw
         except requests.RequestException:continue
+    if missing:return None
     raise ValueError('NSE press file unavailable')
 
 def table(raw,day,kind):

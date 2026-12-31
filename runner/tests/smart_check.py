@@ -6,6 +6,42 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_archive_report_fallback(self):
+        import nse_archive as a, zipfile
+        day=a.date(2025,3,28)
+        with patch.object(a,'press',side_effect=zipfile.BadZipFile()),patch.object(a,'bhav',return_value={'TEST':[]}) as fallback:
+            self.assertIn('TEST',a.report(day))
+            fallback.assert_called_once_with(str(day))
+
+    def test_archive_resumes_past_gap(self):
+        import nse_archive as a
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            cache=a.Archive(Path(tmp))
+            d='2026-12-29'
+            cache.prepare()
+            cache.store(d,{'TEST':[d,1,2,1,2,1,1]})
+            async def pause(seconds):
+                if seconds==900:raise asyncio.CancelledError
+            row=['2026-12-30',1,2,1,2,10,2]
+            with patch.object(a,'cutoff',return_value='2026-12-31'),patch.object(a,'window',return_value=a.date(2026,12,29)),patch.object(a,'report',side_effect=[ValueError(),{'TEST':row}]) as fetch,patch.object(a.asyncio,'sleep',side_effect=pause):
+                with self.assertRaises(asyncio.CancelledError):
+                    asyncio.run(cache.run(SimpleNamespace(ready=True)))
+                self.assertEqual(fetch.call_count,2)
+                self.assertIn('2/3 sessions',cache.status)
+                self.assertEqual(cache.prepare(),{d:1,row[0]:1})
+
+    def test_press_exact_duplicates_only(self):
+        import nse_daily as daily,io,zipfile
+        def prices(close):
+            raw=io.BytesIO()
+            with zipfile.ZipFile(raw,'w') as z:
+                z.writestr('pd280325.csv','SYMBOL,SERIES,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,CLOSE_PRICE,NET_TRDQTY,PREV_CL_PR\n'+
+                           ''.join(f'S{i},EQ,1,3,1,2,10,1\n' for i in range(500))+f'S0,EQ,1,3,1,{close},10,1\n')
+            return daily.press_prices(raw.getvalue(),'2025-03-28')
+        self.assertEqual(len(prices(2)),500)
+        with self.assertRaisesRegex(ValueError,'Conflicting'):prices(3)
+
     def test_five_year_cache(self):
         import datetime
         from nse_archive import Archive,window

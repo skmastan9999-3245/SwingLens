@@ -1,15 +1,28 @@
 """Private five-year daily cache, separate from the active scan and stream."""
-import asyncio, sqlite3, time
+import asyncio, csv, sqlite3, time, zipfile, zlib
+import requests
 from datetime import date,datetime,timedelta
 from contextlib import closing
 from pathlib import Path
 from market_common import IST
-from nse_daily import cutoff,press_prices
+from nse_daily import cutoff,press_prices,bhav
 from nse_caps import press
 
 def window(end):
     try:return end.replace(year=end.year-5)+timedelta(days=1)
     except ValueError:return date(end.year-5,3,1)
+
+REPORT_ERRORS=(requests.RequestException,ValueError,KeyError,TypeError,AttributeError,
+               csv.Error,zipfile.BadZipFile,zlib.error,EOFError)
+
+def report(day):
+    try:
+        raw=press(day)
+        if raw:return press_prices(raw,str(day))
+    except REPORT_ERRORS:
+        if day<date(2024,7,8):raise
+    if day>=date(2024,7,8):return bhav(str(day))
+    return {}
 
 class Archive:
     def __init__(self,root):
@@ -52,28 +65,34 @@ class Archive:
                 first=window(end)
                 known=await asyncio.to_thread(self.prepare)
                 count=sum(1 for d,n in known.items() if n and str(first)<=d<=str(end))
-                failures=0
+                failures=streak=0
+                expected=sum(str(first)<=d<=str(end) for d in calendar)
+                suffix=f'/{expected}' if first>=date(2022,1,1) and end<=date(2026,12,31) else ''
                 for i in range((end-first).days+1):
                     d=end-timedelta(days=i)
-                    if str(d) in known:continue
+                    if str(d) in known and (known[str(d)] or str(d) not in calendar):continue
                     if '2022-01-01'<=str(d)<='2026-12-31' and str(d) not in calendar:continue
                     if not lens.ready:
                         await asyncio.sleep(10)
                         break
-                    self.status=f'5Y NSE · {count} sessions · {d:%d-%m-%Y}'
-                    raw=await asyncio.to_thread(press,d)
-                    try:rows=await asyncio.to_thread(press_prices,raw,str(d)) if raw else {}
-                    except (ValueError,KeyError,TypeError):
-                        failures+=1
-                        await asyncio.sleep(1)
-                        continue
-                    if rows or (i>7 and str(d) not in calendar):
+                    self.status=f'5Y NSE · {count}{suffix} sessions · {d:%d-%m-%Y}'
+                    try:
+                        rows=await asyncio.to_thread(report,d)
+                    except REPORT_ERRORS:
+                        # Retry this date next pass without blocking older sessions.
+                        rows=None
+                    if rows:
                         await asyncio.to_thread(self.store,str(d),rows)
-                    elif d.weekday()<5 or str(d) in calendar:failures+=1
-                    count+=bool(rows)
-                    await asyncio.sleep(1)
+                        count+=1
+                        streak=0
+                    elif rows is not None and i>7 and str(d) not in calendar:
+                        await asyncio.to_thread(self.store,str(d),{})
+                    elif d.weekday()<5 or str(d) in calendar:
+                        failures+=1
+                        streak+=1
+                    await asyncio.sleep(min(60,2**min(streak,6)))
                 else:
-                    self.status=f'5Y NSE · {count} sessions'+(' · checking gaps' if failures else '')
+                    self.status=f'5Y NSE · {count}{suffix} sessions'+(f' · {failures} pending retry' if failures else '')
                     await asyncio.sleep(900)
             except Exception:
                 self.status='5Y NSE · retry in 5 min'
