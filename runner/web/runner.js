@@ -691,7 +691,7 @@ function liveAlerts(l){
  while(root.rows.length>data.length)root.deleteRow(-1)
 }
 function track(l,now){
- text('sources',l.historySource||'')
+ text('sources',[l.historySource,l.archiveStatus].filter(Boolean).join(' · '))
 
  $('tracking').hidden=false
  universe=l.coverage;syncCatalog(l);watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events)
@@ -701,7 +701,7 @@ function track(l,now){
   const members=universe.filter(q=>q.cap===c)
   return c+' '+members.filter(q=>q.live).length+'/'+members.length
  })
- text('totals',`${l.limit===100?'Standard':'Prime'} · ${live} fresh · ${l.subscribed}/${l.tracked||l.total} requested · ${snap} snapshots\n${counts.join('   ·   ')} fresh · Details ›`)
+ text('totals',`${l.limit===100?'Standard':'Prime'} · ${live} fresh · ${l.subscribed}/${l.tracked||l.total} requested · ${snap} snapshots\n${counts.join('   ·   ')} fresh · ${l.archiveStatus||'Details'} ›`)
  text('dates',['Small','Mid'].map(c=>c+' daily close '+(l.sessions[c]||'pending')).join(' · '))
  renderCoverage()
  const today=new Date((now+19800)*1000).toISOString().slice(0,10)

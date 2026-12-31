@@ -29,7 +29,7 @@ def parse(raw, day):
             o,h,l,c,v,prev=[float(row[k]) for k in ('OpnPric','HghPric','LwPric','ClsPric','TtlTradgVol','PrvsClsgPric')]
         except (TypeError,ValueError):continue
         if not (0<l<=min(o,c)<=max(o,c)<=h<math.inf and 0<v<math.inf and 0<prev<math.inf):continue
-        if name in out:raise ValueError('Duplicate equity symbol')
+        if name in out and out[name]!=[day,o,h,l,c,v,prev]:raise ValueError('Conflicting equity symbol')
         out[name]=[day,o,h,l,c,v,prev]
     if not out:raise ValueError('No EQ data')
     return out
@@ -56,7 +56,7 @@ def press_prices(raw,day):
         try:o,h,l,c,v,prev=[float(row[k]) for k in ('OPEN_PRICE','HIGH_PRICE','LOW_PRICE','CLOSE_PRICE','NET_TRDQTY','PREV_CL_PR')]
         except (TypeError,ValueError):continue
         if not (0<l<=min(o,c)<=max(o,c)<=h<math.inf and 0<v<math.inf and 0<prev<math.inf):continue
-        if name in out:raise ValueError('Duplicate equity symbol')
+        if name in out and out[name]!=[day,o,h,l,c,v,prev]:raise ValueError('Conflicting equity symbol')
         out[name]=[day,o,h,l,c,v,prev]
     if len(out)<500:raise ValueError('Incomplete NSE press report')
     return out

@@ -1,10 +1,10 @@
 """One daily setup. All FYERS data stays on the paired computer."""
-import asyncio, csv, io, json, math, os, time, urllib.request
+import asyncio, csv, io, json, math, os, time, urllib.request, sqlite3
 from collections import Counter
 from datetime import datetime,timedelta
 from statistics import mean
 from feeds import DATA, ROOT
-import nse_daily, nse_caps
+import nse_daily, nse_caps, nse_archive
 from scan_cache import ScanCache,signature
 exchange=nse_daily.Exchange(DATA)
 from market_common import IST,SYMBOL
@@ -290,6 +290,7 @@ class Lens:
         self.selected=[];self.rows=[];self.names=[];self.done=0;self.last=None
         self.status='Loading NSE market caps';self.error='';self.ready=False
         self.cache=DATA/'ema20-dual.json'
+        self.archive=nse_archive.Archive(DATA)
         self.scans=ScanCache(DATA/'strategy-cache.sqlite3')
         self.geetha_generation=0;self.closed_key=None;self.restored=0
         self.exited=set();self.hist={};self.events={}
@@ -483,7 +484,7 @@ class Lens:
             audit={cap:{'state':'Feed error' if self.error or getattr(hub,'error','') else 'Loading history'} for cap in self.groups}
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     directoryDate=self.directory_date,tracked=len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
@@ -569,7 +570,15 @@ class Lens:
                 if not overlap or any(b!=shared[b[0]] for b in overlap):
                     archive=[];self.chart_archive.pop(s,None)
             rows=[b for b in archive if b[0]<recent[0][0]]+recent
-            floor=datetime.now(IST).date()-timedelta(days=5*366)
+            floor=nse_archive.window(datetime.now(IST).date())
+            if getattr(self,'archive',None) and before==rows[0][0]:
+                try:cached=await asyncio.to_thread(self.archive.older,s,rows[0],floor)
+                except (OSError,sqlite3.Error):cached=[]
+                if cached:
+                    rows=cached+rows
+                    if s not in self.chart_archive and len(self.chart_archive)>=40:
+                        self.chart_archive.pop(next(iter(self.chart_archive)))
+                    self.chart_archive[s]=[b for b in rows if b[0]<recent[0][0]]+recent[:5]
             start=datetime.fromisoformat(rows[0][0]).date()
             note=''
             more=start>floor
@@ -616,10 +625,11 @@ class Lens:
         self.api=api
         quotes=asyncio.create_task(self.snapshot_loop(api))
         directory=asyncio.create_task(self.directory_loop())
+        archive=asyncio.create_task(self.archive.run(self))
         try:await self.sync(api)
         finally:
-            quotes.cancel();directory.cancel()
-            await asyncio.gather(quotes,directory,return_exceptions=True)
+            quotes.cancel();directory.cancel();archive.cancel()
+            await asyncio.gather(quotes,directory,archive,return_exceptions=True)
     async def sync(self,api):
         key=None;retry=0;reconcile=0;cap_retry=0
         while True:

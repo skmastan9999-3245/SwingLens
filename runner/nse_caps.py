@@ -25,7 +25,7 @@ def press(day):
 
 def table(raw,day,kind):
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        info=next((i for i in archive.infolist() if i.filename.lower()==f'{kind}{day:%d%m%Y}.csv'),None)
+        info=next((i for i in archive.infolist() if i.filename.lower() in (f'{kind}{day:%d%m%Y}.csv',f'{kind}{day:%d%m%y}.csv')),None)
         if not info or info.file_size>LIMIT:raise ValueError('Missing or invalid daily file')
         reader=csv.DictReader(io.StringIO(archive.read(info).decode('utf-8-sig')))
         reader.fieldnames=[x.strip() for x in reader.fieldnames]
@@ -41,7 +41,7 @@ def parse(raw,day):
         if row['Trade Date'].strip().upper()!=stamp:raise ValueError('Market cap date mismatch')
         amount=float(row['Market Cap(Rs.)'])/10000000
         if not math.isfinite(amount) or amount<=0:continue
-        if s in stocks:raise ValueError('Duplicate NSE symbol')
+        if s in stocks and stocks[s]!=[amount,series]:raise ValueError('Duplicate NSE symbol')
         stocks[s]=[amount,series]
     return stocks
 

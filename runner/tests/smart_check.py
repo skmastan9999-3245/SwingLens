@@ -6,6 +6,20 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_five_year_cache(self):
+        import datetime
+        from nse_archive import Archive,window
+        self.assertEqual(str(window(datetime.date(2026,12,31))),'2022-01-01')
+        with tempfile.TemporaryDirectory() as tmp:
+            cache=Archive(Path(tmp))
+            self.assertEqual(cache.prepare(),{})
+            for d in ('2026-01-30','2026-02-01','2026-02-02'):
+                row=[d,100,105,99,101,1000,101]
+                cache.store(d,{'TEST':row})
+            cache.store(d,{'TEST':[d,1,2,1,1,1,1]})
+            self.assertEqual(len(cache.prepare()),3)
+            self.assertEqual(len(cache.older('TEST',row[:6],'2022-01-01')),2)
+            self.assertFalse(cache.older('TEST',[d,1,2,1,1,1],'2022-01-01'))
     def test_market_cap_scope(self):
         from nse_caps import select,parse
         import io,zipfile,datetime
