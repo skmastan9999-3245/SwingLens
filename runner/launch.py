@@ -49,5 +49,8 @@ if '--no-open' not in sys.argv:threading.Thread(target=launch,daemon=True).start
 print('SwingLens',mode,url,flush=True)
 from server import app
 sv=uvicorn.Server(uvicorn.Config(app,host=host,port=8765,access_log=False,proxy_headers=False))
-app.state.stop_runner=lambda:setattr(sv,'should_exit',True)
+def stop():
+    app.state.stopping=True
+    sv.should_exit=True
+app.state.stop_runner=stop
 sv.run()

@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=watch1"></head>
+<title>SwingLens · Small &amp; mid-cap EMA20</title><link rel="stylesheet" href="/ui/style.css?v=stream1"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><details id="menu"><summary id="runner">Runner ▾</summary><div><a href="swinglens-hybrid://start">Start / pair runner</a><a href="https://github.com/skmastan9999-3245/SwingLens/releases" target="_blank" rel="noopener">Windows downloads ↗</a><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect">Connect FYERS</button></div></header>
 <main><section class="intro"><div><small>NIFTY SMALLCAP 250 · MIDCAP 150</small><h1>EMA20 pullback</h1></div><div class="rules"><span>Next open</span><span class="green">Target +14%</span><span class="red">Stop −7%</span><span>30 sessions</span></div></section>
-<div class="strip"><span id="state" role="status">Checking your runner…</span><span id="feed"></span></div>
+<div class="strip"><span id="state" role="status">Checking your runner…</span><span id="transport"></span><span id="feed"></span></div>
 <section id="tracking" class="card" hidden>
 <div class="notice"><span id="notice" role="status">Alerts appear here after a confirmed close or an opening price.</span><button id="alerts">Enable desktop alerts</button></div>
 <div class="filters"><button id="browse">☆ Choose stocks</button><span id="watchTitle"></span><span id="watchError" role="status" class="red"></span></div>
@@ -24,4 +24,4 @@
 <details class="rulesInfo"><summary>How stocks qualify</summary><p>Only stocks in our September 2026 growth industry list can qualify. Checks use completed daily candles after 15:50 IST. Keep the paired page open for alerts. Other stocks in the same cap group must average at least +5% over 20 sessions with more than half advancing. The stock needs a positive 20-session rally and rising EMA20, followed by five sessions within an 8% range and ±3% drift. The first daily close crossing below EMA20 qualifies. No sector boom or volume filter.</p><p>Entry uses the next session’s open, never the signal close. Plans leave the list at the stop, target or 30th session close. All matching plans are shown independently. No orders are placed.</p></details>
 <footer><span id="updated">Daily signals · IST</span><span>Read-only · Model levels, not fills</span></footer></main>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener">Open private FYERS setup ↗</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=watch1"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=stream1"></script></body></html>

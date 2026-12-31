@@ -97,6 +97,25 @@ class SmartTests(unittest.TestCase):
             h.apply(f"Q,ST1,{now-61},100,500,99")
             self.assertFalse(row()["live"])
             self.assertIsNone(row()["price"])
+    def test_push_latest_active_prices(self):
+        import server
+        async def check():
+            with patch.object(server,'LIVE',True),patch.object(server,'MODE','fyers-smart'):
+                h=server.Hub()
+                with patch.object(server,'hub',h):
+                    h.feed_state(['A','B'],'FYERS receiving ticks')
+                    feed=server.frames(h)
+                    self.assertIn('lens',json.loads(await anext(feed)))
+                    now=int(time.time())
+                    h.apply(f'Q,A,{now},100,1,100')
+                    h.apply(f'Q,A,{now},102,2,100')
+                    h.apply(f'Q,B,{now-100},99,1,100')
+                    h.apply(f'Q,C,{now},101,1,100')
+                    packet=json.loads(await asyncio.wait_for(anext(feed),.8))
+                    self.assertEqual(packet['ticks'],[['A',now,102]])
+                    await feed.aclose()
+                    self.assertFalse(h.listeners)
+        asyncio.run(check())
     def test_prime_universe(self):
         async def check():
             u=Universe({"symbols":["ST0000"]},True)

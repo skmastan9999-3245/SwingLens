@@ -35,7 +35,7 @@ class Hub:
         self.tests=[];self.scanned=0;self.eps_stamp=None;self.eps_status='No EPS file'
         self.testing=asyncio.Lock()
         self.lens=Lens(MODE=="fyers-prime") if MODE in MODES else None
-        self.active=set();self.connected=False
+        self.active=set();self.connected=False;self.listeners={}
     def apply(self,line):
         f=line.split(',')
         if f[0]=='S':
@@ -45,6 +45,9 @@ class Hub:
             self.quotes[s]={'s':s,'t':int(t),'price':float(p),'volume':int(v),'change':100*(float(p)/float(op)-1)}
             self.last=time.time();self.count+=1
             if self.lens and s in self.active:self.lens.tick(s,int(t),float(p))
+            if s in self.active:
+                for changed,dirty in self.listeners.items():
+                    dirty.add(s);changed.set()
             if MODE=='kite' and self.status.startswith('Kite connected'):self.status='Kite receiving ticks'
             return
         if f[0]!='B':return
@@ -221,7 +224,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/runner','/api/control/stop','/api/watch')
+    return path in ('/api/runner','/api/control/stop','/api/watch','/api/live')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -369,6 +372,38 @@ async def broker_forget():
         vault.forget()
         return {'mode':MODE}
     except ValueError as e:return JSONResponse({'error':str(e)},409)
+async def frames(source):
+    # One bounded set per browser. Slow readers receive the newest quote per symbol.
+    changed=asyncio.Event();dirty=set()
+    source.listeners[changed]=dirty
+    try:
+        deadline=0
+        while hub is source and not getattr(app.state,'stopping',False):
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                dirty.clear();changed.clear()
+                deadline=time.monotonic()+1
+                yield json.dumps(source.snapshot(),separators=(',',':'))+'\n'
+                continue
+            try:await asyncio.wait_for(changed.wait(),remaining)
+            except asyncio.TimeoutError:continue
+            await asyncio.sleep(.015)
+            changed.clear()
+            now=time.time()
+            ticks=[]
+            for symbol in dirty:
+                q=source.quotes.get(symbol)
+                if q and symbol in source.active and source.quote_view(symbol,q,now).get('fresh'):
+                    ticks.append([symbol,q['t'],q['price']])
+            dirty.clear()
+            if ticks:yield json.dumps({'ticks':ticks},separators=(',',':'))+'\n'
+    finally:source.listeners.pop(changed,None)
+
+@app.get('/api/live')
+async def live_prices():
+    return StreamingResponse(frames(hub),media_type='application/x-ndjson',
+                             headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
 @app.post('/api/watch')
 async def watch(req:Request):
     try:

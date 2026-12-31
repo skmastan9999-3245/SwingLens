@@ -30,6 +30,7 @@ function message(title,hint,action=''){
  $('rows').replaceChildren()
 }
 function offline(reason){
+ text('transport','')
  $('tracking').hidden=true
  connected=false;status('Connect FYERS');text('runner','Runner offline ▾');$('stop').disabled=true
  text('state','Runner offline');text('feed','');text('updated','Daily signals · IST')
@@ -49,10 +50,10 @@ async function api(path,method='GET',payload){
  if(!r.ok)throw Error('Open the paired dashboard from the Windows runner again.')
  return r.json()
 }
-$('forget').onclick=()=>{epoch++;pair.forget();$('menu').open=false;$('setup').close();offline('This browser has been unpaired.')}
+$('forget').onclick=()=>{epoch++;stream?.abort();pair.forget();$('menu').open=false;$('setup').close();offline('This browser has been unpaired.')}
 $('stop').onclick=async()=>{
  $('menu').open=false
- try{await api('/api/control/stop','POST');epoch++;offline('Runner stopped.')}catch{ text('state','Stop the runner from the Windows app.') }
+ try{await api('/api/control/stop','POST');epoch++;stream?.abort();offline('Runner stopped.')}catch{ text('state','Stop the runner from the Windows app.') }
 }
 let universe=[],desktop=false,watch=[],saving=false
 $('browse').onclick=()=>{$('coverage').open=true;$('find').focus()}
@@ -105,7 +106,7 @@ $('alerts').onclick=async()=>{
  labelAlerts()
  if(!desktop)text('alerts','Desktop off · Try again')
 }
-function renderCoverage(){
+function renderCoverage(changes){
  if(!$('coverage').open)return
  const term=$('find').value.trim().toUpperCase(),cap=$('group').value
  const list=universe.filter(r=>(!cap||cap===r.cap)&&r.s.includes(term))
@@ -117,6 +118,7 @@ function renderCoverage(){
   return tr
  }))
  list.forEach((r,i)=>{
+  if(changes instanceof Map&&!changes.has(r.s))return
   const cells=body.rows[i].cells
   const star=cells[0].firstChild,active=watch.includes(r.s)
   star.textContent=active?'★':'☆';star.setAttribute('aria-pressed',String(active))
@@ -184,10 +186,74 @@ function display(d){
  $('workspace').hidden=false;$('empty').hidden=true
  paint()
 }
+let stream,retryAt=0
+function updateTicks(ticks){
+ const changes=new Map(ticks.map(([s,tick,price])=>[s,{tick,price,live:true,source:'Live'}]))
+ function apply(r){
+  const next=changes.get(r.s)
+  if(!next)return false
+  Object.assign(r,next)
+  return true
+ }
+ let watched=false,matched=false
+ for(const r of universe)if(apply(r)&&watch.includes(r.s))watched=true
+ for(const r of rows)if(apply(r))matched=true
+ if(watched)renderWatch()
+ if(matched){
+  rows.forEach((r,i)=>{
+   if(!changes.has(r.s))return
+   const cells=$('rows').rows[i]?.cells
+   if(!cells)return
+   cells[0].lastChild.textContent=r.cap+' · Live '+time(r.tick)
+   cells[1].textContent=fmt(r.price)
+  })
+  if(current&&changes.has(current.s)){
+   text('symbol',current.s+'  ₹'+fmt(current.price))
+   draw()
+  }
+ }
+ renderCoverage(changes)
+}
+async function listen(version){
+ const headers={}
+ if(hosted){
+  const key=pair.get()
+  if(!key)throw Error('Pair runner')
+  headers['X-SwingLens-Bridge']=key
+ }
+ const ctl=stream=new AbortController()
+ let timer
+ const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>ctl.abort(),5000)}
+ arm()
+ try{
+  const res=await fetch(base+'/api/live',{headers,cache:'no-store',credentials:'omit',redirect:'error',signal:ctl.signal})
+  if(!res.ok||!res.body)throw Error('Stream unavailable')
+  const reader=res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buf=''
+  while(version===epoch){
+   const {done,value}=await reader.read()
+   if(done||version!==epoch)return
+   buf+=value
+   let end
+   while((end=buf.indexOf('\n'))>=0){
+    const frame=JSON.parse(buf.slice(0,end));buf=buf.slice(end+1)
+    arm()
+    if(frame.ticks)updateTicks(frame.ticks)
+    else{display(frame);text('transport','Runner stream connected')}
+   }
+  }
+ }finally{clearTimeout(timer);ctl.abort()}
+}
 async function poll(){
  const version=epoch
- try{const d=await api('/api/runner');if(version===epoch)display(d)}
- catch(e){if(version===epoch)offline(e.name==='Error'?e.message:'Start the Windows runner and allow local network access in your browser.')}
+ if(Date.now()>=retryAt){
+  try{await listen(version);return setTimeout(poll,250)}
+  catch{retryAt=Date.now()+5000}
+ }
+ try{
+  const d=await api('/api/runner')
+  if(version===epoch){display(d);text('transport','1s refresh · Retrying stream')}
+ }catch(e){if(version===epoch)offline(e.name==='Error'?e.message:'Start the Windows runner and allow local network access in your browser.')}
  setTimeout(poll,1000)
 }
 function paint(){
