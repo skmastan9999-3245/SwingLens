@@ -326,6 +326,12 @@ class Lens:
         self.preview={};self.liveEvents={};self.eventDay=''
         self.api=None;self.minute_cache={};self.chart_lock=asyncio.Lock()
         self.limit=5000 if prime else 100
+        self.prime=bool(prime)
+        self.data_cap=42000 if prime else 4200
+        self.replay_reserve=1000 if prime else 300
+        try:self.usage=json.loads((DATA/'ema-budget.json').read_text())
+        except (OSError,ValueError):self.usage={}
+
         self.directory={};self.directory_date='';self.extra_history={};self.chart_archive={}
         self.quote_attempt={};self.last_ticks={};self.quote_prev={};self.after_hours={};self.after_pass={}
         self.market={};self.capDate=None;self.groups={};self.caps={};self.snap={};self.quote_error=''
@@ -548,21 +554,41 @@ class Lens:
             audit={cap:{'state':'Feed error' if self.error or getattr(hub,'error','') else 'Loading history'} for cap in self.groups}
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,dataBudget=self.data_budget(),archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     directoryTicks=directory_ticks,directoryDate=self.directory_date,tracked=len(self.caps.keys() | self.directory.keys()) if self.limit>100 and self.names else len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
                     coverage=list(coverage.values()),sessions=self.sessions,unavailable=self.unavailable,
                     quoteError=self.quote_error,checked=self.checked)
-    async def request(self,fn,data):
+    def data_budget(self):
+        """Local counters only. FYERS may also count calls from other clients."""
+        today=str(datetime.now(IST).date())
+        state=getattr(self,'usage',{})
+        if state.get('date')!=today:state={}
+        cap=self.data_cap+self.replay_reserve
+        return dict(mode='Prime' if self.prime else 'Standard',used=state.get('count',0),
+                    cap=cap,expiredLeft=None if self.prime else max(0,10-state.get('expired',0)))
+
+    async def request(self,fn,data,*,replay=False,expired=False):
         async with self.lock:
             if time.time()<self.paused:raise Pause(self.pause_reason)
-            await asyncio.sleep(1.4)
+            # Replay shares the same serialized queue as scanning. Reserve the
+            # last slice of the local allowance for interactive Gamma history.
+            await asyncio.sleep(.35 if self.prime and replay else 1.4)
             date=datetime.now(IST).date()
             quota=DATA/'ema-budget.json'
             state=json.loads(quota.read_text()) if quota.exists() else {}
             if state.get('date')!=str(date):state={'date':str(date),'count':0}
-            if state['count']>=4200:raise Pause('Daily data budget reached. Retry tomorrow.')
+            self.usage=state
+            cap=self.data_cap+(self.replay_reserve if replay else 0)
+            if state['count']>=cap:
+                mode='Prime' if self.prime else 'Standard'
+                raise Pause(f'SwingLens {mode} daily data budget reached ({cap:,}). Resets at midnight IST.')
+            if expired:
+                used=state.get('expired',0)
+                if not self.prime and used>=10:
+                    raise Pause('Standard expired intraday budget reached (10/day). Resets at midnight IST.')
+                state['expired']=used+1
             state['count']+=1
             temp=quota.with_suffix('.tmp');temp.write_text(json.dumps(state));temp.replace(quota)
             res=await asyncio.to_thread(fn,data=data)

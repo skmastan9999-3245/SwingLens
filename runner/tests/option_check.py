@@ -15,7 +15,7 @@ class Lens:
     limit=100
     selected=[]
     api=Api()
-    async def request(self,fn,args):
+    async def request(self,fn,args,**flags):
         if fn==self.api.optionchain:return {'data':data}
         return {'candles':[[100,90,100,88,95,44,32],[int(time.time()),10,10,10,10,2]]}
 async def test():
@@ -69,7 +69,8 @@ async def replay_test():
     start=int(dt.replace(hour=9,minute=15,second=0,microsecond=0).timestamp())
     class Replay(Lens):
         api=type('Mock',(),dict(expiry_dates=1,history_underlying_symbols=2,history=3,fno_historical_data=4))()
-        async def request(self,fn,args):
+        async def request(self,fn,args,**flags):
+            assert flags.get("replay") and bool(flags.get("expired"))==(fn==4)
             if fn==1:return dict(s='ok',data=dict(expiry_dates=dict(options=[day])))
             if fn==2:
                 names=['NSE:NIFTY26DEC'+str(k)+side for side in ('CE','PE') for k in (24500,24950,25000,25050)]
@@ -85,9 +86,9 @@ async def replay_test():
     leg=dict(op='gamma-leg',date=day,symbol=result['legs'][0]['s'])
     assert [r[6] for r in (await d.get(lens,leg))['bars']]==[None,.002]
     class FarOnly(Replay):
-        async def request(self,fn,args):
+        async def request(self,fn,args,**flags):
             if fn==2:return dict(s='ok',data=dict(contracts=dict(options=['NSE:NIFTY26DEC29000CE'])))
-            return await super().request(fn,args)
+            return await super().request(fn,args,**flags)
     assert not (await d.get(FarOnly(),dict(op='gamma-session',date=day)))['legs']
     try:await d.get(lens,dict(leg,symbol='NSE:NIFTY26DEC24500PE'))
     except ValueError:pass

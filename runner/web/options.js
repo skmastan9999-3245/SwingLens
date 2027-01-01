@@ -333,6 +333,13 @@ const openOptions=(()=>{
   for(const id of ['Market','Name','Side','Expiry','Auto','Rule','Limit'])el(id).disabled=!!position||armed
   for(const id of ['Capital','RiskPct','Stop','Fee','Slip','Trail','Lot'])el(id).disabled=!!gamma||running
   for(const id of ['EarlyLot','LateLot','Sessions'])el(id).disabled=running
+  const usage=typeof latestReport==='undefined'?null:latestReport?.lens?.dataBudget
+  el('Budget').hidden=!usage
+  if(usage){
+   const hint=usage.mode+' · Runner requests today '+f(usage.used)+' / '+f(usage.cap)+
+    (usage.expiredLeft==null?'':' · Expired intraday calls left '+usage.expiredLeft)+' · Local limits reset at midnight IST'
+   if(el('Budget').textContent!==hint)put('Budget',hint)
+  }
   const blocked=!!position||armed
   el('Demo').disabled=el('History').disabled=running||blocked
   if(blocked)put('Duration',position?'Available after paper exit':'Stop paper auto to backtest')
@@ -712,6 +719,9 @@ const openOptions=(()=>{
    put('Progress',status+' · '+sessions.length+'/'+count+' sessions · '+source+(skips.length?' · '+skips.length+' skipped · '+skips.slice(0,2).join(' · '):''))
    el('Report').hidden=false
    if(sessions.length)report(cfg)
+   else if(/daily data budget|expired intraday budget/i.test(status)){
+    put('Report',status.includes('Retry tomorrow')?'Update Runner to 3.0.59 or later for plan-specific limits. Try demo uses no historical requests.':'Try demo now, or run again after the daily reset. No historical results were calculated.')
+   }
    else put('Report',cancelled?'Run again to resume.':'No usable sessions. Check FYERS history access or try demo.')
    render()
   }

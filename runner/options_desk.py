@@ -169,7 +169,7 @@ class Desk:
         root=INDEX['NIFTY']
         api=lens.api
         async def fetch(fn,**params):
-            result=await lens.request(fn,dict(symbol=root,**params))
+            result=await lens.request(fn,dict(symbol=root,**params),replay=True)
             if result.get('s')=='no_data':return {}
             if result.get('s')!='ok':raise ValueError('History unavailable')
             return result
@@ -220,7 +220,7 @@ class Desk:
             return dict(under=under,legs=chosen)
         symbol=q.get('symbol')
         if q['op']!='gamma-leg' or symbol not in self.replay_symbols.get(date,set()):raise ValueError()
-        result=await lens.request(api.fno_historical_data,dict(symbol=symbol,include_greeks='1',**params))
+        result=await lens.request(api.fno_historical_data,dict(symbol=symbol,include_greeks='1',**params),replay=True,expired=True)
         if result.get('s') not in ('ok','no_data') or result.get('symbol',symbol)!=symbol:raise ValueError()
         return dict(bars=clean(result,True))
 
@@ -311,7 +311,7 @@ class Desk:
                     args.update(cont_flag='0')
                     if s==symbol:args['oi_flag']='1'
                     fn=lens.api.history
-                res=await lens.request(fn,args)
+                res=await lens.request(fn,args,expired=old)
                 rows=[]
                 for b in res.get('candles',[]):
                     if len(b)<6 or not all(num(x) is not None for x in b[:6]):continue

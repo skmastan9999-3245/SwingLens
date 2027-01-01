@@ -6,6 +6,41 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_plan_data_budget_and_gamma_reserve(self):
+        import ema20 as e
+        from unittest.mock import Mock
+        async def exercise(folder):
+            quota=folder/'ema-budget.json'
+            today=str(e.datetime.now(e.IST).date())
+            quota.write_text(json.dumps(dict(date=today,count=4200)))
+            api=Mock(return_value={'s':'ok'})
+            standard=e.Lens(False)
+            with self.assertRaises(e.Pause):await standard.request(api,{})
+            api.assert_not_called()
+            await standard.request(api,{},replay=True)
+            self.assertEqual(standard.data_budget()['used'],4201)
+            for _ in range(10):await standard.request(api,{},replay=True,expired=True)
+            with self.assertRaises(e.Pause):await e.Lens(False).request(api,{},replay=True,expired=True)
+            self.assertEqual(standard.data_budget()['expiredLeft'],0)
+            prime=e.Lens(True)
+            await prime.request(api,{},replay=True,expired=True)
+            self.assertEqual(prime.data_budget()['used'],4212)
+            self.assertEqual(prime.data_budget()['mode'],'Prime')
+            quota.write_text(json.dumps(dict(date=today,count=42000)))
+            with self.assertRaises(e.Pause):await prime.request(api,{})
+            await prime.request(api,{},replay=True)
+            quota.write_text(json.dumps(dict(date=today,count=43000)))
+            with self.assertRaises(e.Pause):await prime.request(api,{},replay=True)
+            quota.write_text(json.dumps(dict(date='2001-01-01',count=43000,expired=10)))
+            api.return_value={'code':-429}
+            with self.assertRaises(e.Pause):await prime.request(api,{},replay=True)
+            self.assertEqual(prime.data_budget()['used'],1)
+            api.reset_mock()
+            with self.assertRaises(e.Pause):await prime.request(api,{},replay=True)
+            api.assert_not_called()
+        with tempfile.TemporaryDirectory() as folder,patch.object(e,'DATA',Path(folder)),patch('asyncio.sleep',new_callable=AsyncMock):
+            asyncio.run(exercise(Path(folder)))
+
     def test_declining_pullback(self):
         import breakout
         bars=[[str(i),100,102,99,101,1000] for i in range(12)]
