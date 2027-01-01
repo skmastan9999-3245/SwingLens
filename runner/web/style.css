@@ -252,3 +252,13 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 .alertRow small,#inboxNote{color:#546680;font-size:12px}
 #inboxNote{display:block;margin-top:12px}
 #inbox button{font-size:13px}
+
+#indicators label:has(:is(#ema,#ema50,#ema200,#sma200,#customMA,#vwap))::after{
+ content:"";display:inline-block;width:22px;height:3px;margin-left:auto;border-radius:2px;background:var(--study-color)
+}
+#indicators label:has(#ema){--study-color:#2962ff}
+#indicators label:has(#ema50){--study-color:#ff9800}
+#indicators label:has(#ema200){--study-color:#7e57c2}
+#indicators label:has(#sma200){--study-color:#37474f}
+#indicators label:has(#vwap){--study-color:#00897b}
+#indicators label:has(#customMA){--study-color:#d81b60}

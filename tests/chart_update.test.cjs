@@ -76,6 +76,21 @@ const run=s=>vm.runInContext(s,data)
  {type:'level',color:'#1657aa',points:[[fixture[65][0],166]]}]};draw()`)
  const [[x,y,x2,y2]]=run('geometry.shapes[0].lines')
  const event={pointerId:1,offsetX:(x+x2)/2,offsetY:(y+y2)/2}
+ const tips=[]
+ graphics.fillText=s=>tips.push(s)
+ elements.ema.checked=true
+ graph.onpointermove(event)
+ assert(tips.some(t=>t.startsWith('EMA 20  ₹175.00')))
+ assert(tips.some(t=>t.startsWith('Trendline  ₹175.00')))
+ tips.length=0
+ elements.ema.checked=false
+ graph.onpointermove(event)
+ assert(!tips.some(t=>t.startsWith('EMA 20  ₹')))
+ tips.length=0
+ graph.onpointerleave()
+ assert(!tips.some(t=>t.startsWith('Trendline  ₹')))
+ assert.equal(data.nearSegment(5,7,0,0,10,0,6),undefined)
+ assert.equal(data.nearSegment(4,20,0,0,0,30,6).gap,4)
  graph.onpointerdown(event);graph.onpointerup(event)
  assert.equal(elements.inkMenu.hidden,false)
  elements.inkEdit.onclick()

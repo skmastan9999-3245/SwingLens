@@ -1587,12 +1587,13 @@ function chartWindow(count,width,pct,pan){
  return {first,slots,offset,empty:Math.max(0,first+slots-count)}
 }
 function seriesValues(rows,minute,period=9,mode='EMA'){
- let fast,slow,signal,ma,rolling=0
+ let fast,slow,signal,ma,longEMA,rolling=0
  let avg,ha,gain=0,loss=0,total=0,volume=0,sum=0,sq=0,longSum=0
  return rows.map(([t,o,h,l,c,v],i)=>{
   const close=(o+h+l+c)/4,open=ha?(ha[0]+ha[3])/2:(o+c)/2
   ha=[open,Math.max(h,open,close),Math.min(l,open,close),close]
   avg=i?avg+2/51*(c-avg):c
+  longEMA=i?longEMA+2/201*(c-longEMA):c
   sum+=c;sq+=c*c;longSum+=c
   if(i>=200)longSum-=rows[i-200][4]
   if(i>=20){const prev=rows[i-20][4];sum-=prev;sq-=prev*prev}
@@ -1615,7 +1616,7 @@ function seriesValues(rows,minute,period=9,mode='EMA'){
   rolling+=c-(i>=period?rows[i-period][4]:0)
   ma=i?ma+(c-ma)*2/(period+1):c
   return {ma:i+1<period?null:mode==='SMA'?rolling/period:ma,
-   macd:i>=25?macd:null,signal:i>=33?signal:null,hist:i>=33?macd-signal:null,ha,ema50:i>=49?avg:null,sma200:i>=199?longSum/200:null,
+   macd:i>=25?macd:null,signal:i>=33?signal:null,hist:i>=33?macd-signal:null,ha,ema50:i>=49?avg:null,ema200:i>=199?longEMA:null,sma200:i>=199?longSum/200:null,
    upper:i>=19?mean+dev:null,lower:i>=19?mean-dev:null,average:i>=19?mean:null,
    vwap:volume>0&&(minute||i>=19)?total/volume:null,rsi:i<14?null:gain+loss?100*gain/(gain+loss):50}
  })
@@ -1628,7 +1629,7 @@ function priceTransform(low,high,log,base,scale,limits){
  return {y:v=>base*(hi-map(v))/(hi-lo),price:py=>inverse(hi-(hi-lo)*py/base)}
 }
 let manualRange=null,editing=null,full=false
-const switches=['macd','customMA','ema','ema50','sma200','bands','rsi','vol','marks','vwap','magnet','lockInk','showInk','grid']
+const switches=['macd','customMA','ema','ema50','ema200','sma200','bands','rsi','vol','marks','vwap','magnet','lockInk','showInk','grid']
 function rememberChart(){
  try{
   const prefs={maPeriod:$('maPeriod').value,maType:$('maType').value,future:$('future').value,kind:$('kind').value,scaleMode:$('scaleMode').value}
@@ -1849,6 +1850,17 @@ function bucket(day,tf){
  if(tf==='M')return day.slice(0,7)
  return Math.floor((Date.parse(day)/86400000+3)/7)
 }
+// Hit-test the same screen-space segments we paint, including log price scales.
+function nearSegment(px,py,x1,y1,x2,y2,tolerance){
+ if(px<Math.min(x1,x2)-tolerance||px>Math.max(x1,x2)+tolerance||
+    py<Math.min(y1,y2)-tolerance||py>Math.max(y1,y2)+tolerance)return
+ const dx=x2-x1,dy=y2-y1
+ const t=Math.max(0,Math.min(1,((px-x1)*dx+(py-y1)*dy)/(dx*dx+dy*dy||1)))
+ const x=x1+t*dx,y=y1+t*dy,gap=Math.hypot(px-x,py-y)
+ if(gap<=tolerance)return {x,y,gap}
+}
+const chartColors={up:'#089981',down:'#f23645',grid:'#f0f3fa',axis:'#434651',cross:'#758696',
+ ema20:'#2962ff',ema50:'#ff9800',ema200:'#7e57c2',sma200:'#37474f',vwap:'#00897b'}
 function draw(){
  $('patternKey').hidden=true
  $('tradeReview').hidden=true
@@ -1890,10 +1902,10 @@ function draw(){
  const projected=empty?'≈ '+chartTime(dates.at(-1))+' · Estimated dates':''
  if($('rightSpace').textContent!==projected)text('rightSpace',projected)
  const ha=$('kind').value==='Heikin Ashi',area=$('kind').value==='Area'
- const overlays=[['ema50','#a252a0','EMA50'],['sma200','#65758b','SMA200'],['vwap','#db831e','VWAP']].filter(([key])=>$(key).checked)
+ const overlays=[['ema50',chartColors.ema50,'EMA 50'],['ema200',chartColors.ema200,'EMA 200'],['sma200',chartColors.sma200,'SMA 200'],['vwap',chartColors.vwap,'VWAP']].filter(([key])=>$(key).checked)
  if($('bands').checked)overlays.push(['upper','#38a7b0','BB+'],['lower','#38a7b0','BB−'],['average','#477482','Basis'])
  const period=Math.min(500,Math.max(2,Math.round(Number($('maPeriod').value)||9)))
- if($('customMA').checked)overlays.push(['ma','#0b849a',$('maType').value+period])
+ if($('customMA').checked)overlays.push(['ma','#d81b60',$('maType').value+' '+period])
  const studies=(ha||rs||mc||overlays.length)?chartStudies(all,period,$('maType').value).slice(first,first+a.length):[]
  const pastVisible=!intraday()&&!reviewG&&$('marks').checked?verifiedTrades(r.s,[...pastTrades,...(nativePeriod()?[]:events)].filter(t=>(breakout?!!t.breakout:geetha?!!t.geetha:!t.geetha&&!t.breakout))):[]
  const visible=day=>pos.has(day)&&pos.get(day)>=0&&pos.get(day)<a.length
@@ -1934,17 +1946,24 @@ function draw(){
  }
  const {y,price}=transform
  const index=px=>Math.max(0,Math.min(slots-1,Math.floor((px-6)/step)))
+ const inspect=hover>=0&&hover<=end&&mouseY>=0&&mouseY<=base&&!drag&&!draft&&!selection&&!pinch
+ const hits=new Map()
  let shape=null
  geometry={price,index,step,a,end,base,dates,handles:[],shapes:[],first,slots}
  $('autoScale').setAttribute('aria-pressed',String(!manualRange&&scale===1))
  ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h)
  if(empty){
   const split=x(a.length)-step/2
-  ctx.fillStyle='#f3f7fe';ctx.fillRect(split,0,end-split,bottom)
+  ctx.fillStyle='#f8faff';ctx.fillRect(split,0,end-split,bottom)
   line(split,0,split,bottom,'#adc3e1',[3,4])
  }
  ctx.font='11px "Segoe UI",sans-serif';ctx.lineWidth=1
- function line(x1,y1,x2,y2,c,dash=[]){
+ function line(x1,y1,x2,y2,c,dash=[],name=''){
+  if(inspect&&name){
+   const hit=nearSegment(hover,mouseY,x1,y1,x2,y2,6)
+   if(hit&&hit.y>=0&&hit.y<=base&&hit.gap<(hits.get(name)?.gap??Infinity))
+    hits.set(name,{...hit,name,color:c})
+  }
   if(shape)shape.lines.push([x1,y1,x2,y2])
   ctx.beginPath();ctx.strokeStyle=c;ctx.setLineDash(dash);ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([])
  }
@@ -1957,29 +1976,29 @@ function draw(){
  const maxVol=Math.max(1,...a.map(b=>b[5]))
  for(let i=0;i<6;i++){
   const gy=10+i*(base-20)/5
-  if($('grid').checked)line(0,gy,end,gy,'#edf0f4');ctx.fillStyle='#77808f';ctx.fillText(fmt(price(gy)),end+6,gy+4)
+  if($('grid').checked)line(0,gy,end,gy,chartColors.grid);ctx.fillStyle=chartColors.axis;ctx.fillText(fmt(price(gy)),end+6,gy+4)
  }
  ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
  if(area){
-  const fill=ctx.createLinearGradient(0,0,0,base);fill.addColorStop(0,'#377aec55');fill.addColorStop(1,'#377aec04')
+  const fill=ctx.createLinearGradient(0,0,0,base);fill.addColorStop(0,'#2962ff55');fill.addColorStop(1,'#2962ff04')
   ctx.beginPath();ctx.moveTo(x(0),base);a.forEach((b,i)=>ctx.lineTo(x(i),y(b[4])));ctx.lineTo(x(a.length-1),base);ctx.fillStyle=fill;ctx.fill()
  }
  a.forEach(([t,o,hi,lo,c,v,ema],i)=>{
   if(ha)[o,hi,lo,c]=studies[i].ha
-  const px=x(i),color=c>=o?'#06997b':'#e15251',size=Math.max(1,step*.64)
-  if($('grid').checked&&i%Math.ceil(95/step)===0)line(px,0,px,base,'#f2f4f7')
+  const px=x(i),color=c>=o?chartColors.up:chartColors.down,size=Math.max(1,step*.64)
+  if($('grid').checked&&i%Math.ceil(95/step)===0)line(px,0,px,base,chartColors.grid)
   if($('kind').value==='Line'||area){
-   if(i)line(x(i-1),y(a[i-1][4]),px,y(c),'#1d67c3')
+   if(i)line(x(i-1),y(a[i-1][4]),px,y(c),'#2962ff')
   }else{
    line(px,y(hi),px,y(lo),color)
    if($('kind').value==='OHLC'){line(px-size/2,y(o),px,y(o),color);line(px,y(c),px+size/2,y(c),color)}
    else{ctx.fillStyle=color;ctx.fillRect(px-size/2,y(Math.max(o,c)),size,Math.max(1,Math.abs(y(o)-y(c))))}
   }
-  if(i&&$('ema').checked)line(x(i-1),y(a[i-1][6]),px,y(ema),'#476de2')
+  if(i&&$('ema').checked)line(x(i-1),y(a[i-1][6]),px,y(ema),chartColors.ema20,[],'EMA 20')
  })
- for(const [key,color] of overlays){
+ for(const [key,color,name] of overlays){
   for(let i=1;i<studies.length;i++)if(studies[i-1][key]!=null&&studies[i][key]!=null)
-   line(x(i-1),y(studies[i-1][key]),x(i),y(studies[i][key]),color)
+   line(x(i-1),y(studies[i-1][key]),x(i),y(studies[i][key]),color,[],name)
  }
  // Consolidate successive observations of one impulse. A confirmed
  // breakout takes priority over the earlier developing base on the chart.
@@ -2039,13 +2058,13 @@ function draw(){
    ctx.strokeStyle='#13877d';ctx.lineWidth=1
    ctx.strokeRect(box,y(p.boxHigh),right-step/2-box,low-y(p.boxHigh))
    }
-   if(!p.lines.length)line(left,top,last,top,ink)
+   if(!p.lines.length)line(left,top,last,top,ink,[],'Resistance')
    if(!p.lines.length&&!p.curves.length){
     const floor=y(p.floor??p.support)
     ctx.fillStyle='#0f85631a';ctx.fillRect(left,floor-3,last-left,6)
-    line(left,floor,last,floor,teal,[4,3])
+    line(left,floor,last,floor,teal,[4,3],'Support')
    }
-   for(const [d1,v1,d2,v2] of p.lines)line(px(d1),y(v1),px(d2),y(v2),ink)
+   for(const [d1,v1,d2,v2] of p.lines)line(px(d1),y(v1),px(d2),y(v2),ink,[],p.kind||'Trendline')
    let floor=low
    for(const [d1,v1,d2,v2,d3,v3] of p.curves){
     const bottom=y(v2)+6
@@ -2107,7 +2126,7 @@ function draw(){
    const mark=tinted?[3,4]:[]
    ctx.lineWidth=accent?1.5:1
    // One rising leg per impulse. No stacked measurement boxes.
-   line(left,y(low),right,y(high),blue,mark)
+   line(left,y(low),right,y(high),blue,mark,'Rally')
    if(p.stage!=='Rally'&&last>right){
     if(full){
      ctx.fillStyle='#198d840b'
@@ -2117,8 +2136,8 @@ function draw(){
     const ai=anchor&&pos.get(anchor[0])
     const slope=ai>peak?(anchor[1]-high)/(ai-peak):0
     const roof=high+slope*(hi-peak)
-    line(right,y(high),last,y(roof>floor?roof:high),blue,mark)
-    line(right,y(floor),last,y(floor),teal,[3,3])
+    line(right,y(high),last,y(roof>floor?roof:high),blue,mark,'Resistance')
+    line(right,y(floor),last,y(floor),teal,[3,3],'Support')
     if(full)for(const [from,at,pr,to] of p.waves||[]){
      const bottom=y(pr)+4
      ctx.beginPath();ctx.moveTo(x(pos.get(from)),bottom-10)
@@ -2193,9 +2212,9 @@ function draw(){
   }
   const [u,v]=pts[0],[j,k]=pts.at(-1),c=item.color
   switch(item.type){
-   case 'line':line(u,v,j,k,c);break
-   case 'ray':{const dx=j>=u?end:0;line(u,v,dx,v+(dx-u)*(k-v)/(j-u||1),c);break}
-   case 'level':line(0,v,end,v,c);label(fmt(price(v)),5,v,c);break
+   case 'line':line(u,v,j,k,c,[],'Trendline');break
+   case 'ray':{const dx=j>=u?end:0;line(u,v,dx,v+(dx-u)*(k-v)/(j-u||1),c,[],'Ray');break}
+   case 'level':line(0,v,end,v,c,[],'Horizontal');label(fmt(price(v)),5,v,c);break
    case 'date':line(u,0,u,bottom,c);break
    case 'box':shape.lines.push([u,v,j,v],[j,v,j,k],[j,k,u,k],[u,k,u,v]);ctx.strokeStyle=c;ctx.strokeRect(u,v,j-u,k-v);ctx.fillStyle=c+'18';ctx.fillRect(u,v,j-u,k-v);break
    case 'fib':for(const f of [0,.236,.382,.5,.618,.786,1]){
@@ -2214,7 +2233,7 @@ function draw(){
  }
  if(vol)a.forEach((b,i)=>{
   const vh=Math.max(0,volumeEnd-base-6)*b[5]/maxVol,size=Math.max(1,step*.64)
-  ctx.fillStyle=b[4]>=b[1]?'#06997bb0':'#e15251b0';ctx.fillRect(x(i)-size/2,volumeEnd-vh,size,b[5]>0?Math.max(1,vh):0)
+  ctx.fillStyle=b[4]>=b[1]?chartColors.up+'72':chartColors.down+'72';ctx.fillRect(x(i)-size/2,volumeEnd-vh,size,b[5]>0?Math.max(1,vh):0)
  })
  if(vol)for(const p of breakoutDrawings){
   if(!visible(p.asof)||p.volume==null||p.volume<1.4||step<5&&p!==r.setup)continue
@@ -2237,7 +2256,7 @@ function draw(){
   line(0,my(0),end,my(0),'#98aabd',[3,3])
   studies.forEach((s,i)=>{
    if(s.hist!=null){
-    ctx.fillStyle=s.hist>=0?'#2aaa8988':'#df5e7088'
+    ctx.fillStyle=s.hist>=0?'#26a69a99':'#ef535099'
     ctx.fillRect(x(i)-step*.32,my(0),Math.max(1,step*.64),my(s.hist)-my(0))
    }
    for(const [k,c] of [['macd','#2168c9'],['signal','#de7d25']])
@@ -2252,7 +2271,7 @@ function draw(){
   if(x(i)+2<edge)return
   const size=ctx.measureText(labelText).width,px=Math.max(2,x(i)-size/2)
   if(px<edge||px+size>end)return
-  ctx.fillStyle=i>=a.length?'#2866b7':'#65758b';ctx.fillText(labelText,px,h-6)
+  ctx.fillStyle=i>=a.length?'#2866b7':chartColors.axis;ctx.fillText(labelText,px,h-6)
   edge=px+size+15
  })
  if(detailed){
@@ -2282,7 +2301,7 @@ function draw(){
    const prefix=t.day?'Past ':''
    const show=over||(!t.day||step>=5)&&(trades.length===1||right-left>=95)
    function level(name,value,color,dash){
-    line(left,y(value),right,y(value),color,dash)
+    line(left,y(value),right,y(value),color,dash,prefix+name)
     if(show)stamps.push([prefix+name,value,left,color,over])
    }
    level('Entry',t.entry,blue,[])
@@ -2292,7 +2311,7 @@ function draw(){
    for(const [from,to,value] of stops){
     if(to<0||from>=a.length)continue
     const x1=Math.max(1,x(from)-step/2),x2=Math.min(end,x(to)+step/2)
-    line(x1,y(value),x2,y(value),red)
+    line(x1,y(value),x2,y(value),red,[],prefix+'SL')
     if(from>begin&&from>=0)line(x1,y(currentStop),x1,y(value),red)
     currentStop=value
     if(show&&(!over||cursor>=from&&cursor<=to)&&(over||to>=Math.min(finish,a.length-1)))stamps.push([prefix+'SL',value,x1,red,over])
@@ -2326,7 +2345,7 @@ function draw(){
  for(const [title,value,color] of levels){
   const py=y(value)
   if(py<0||py>base)continue
-  line(0,py,end,py,color,[5,4])
+  line(0,py,end,py,color,[5,4],title)
   let tag=py
   while(used.some(k=>Math.abs(k-tag)<17))tag+=17
   if(tag>base){tag=py;while(used.some(k=>Math.abs(k-tag)<17))tag-=17}
@@ -2337,12 +2356,32 @@ function draw(){
    if(i>=0&&(title!=='Exit'||a[i][0].length===10)){ctx.beginPath();ctx.fillStyle=color;ctx.arc(x(i),py,4,0,Math.PI*2);ctx.fill()}
   }
  }
- const last=a.at(-1),py=y(last[4]),lc=last[4]>=last[1]?'#058369':'#ce4753'
+ const last=a.at(-1),py=y(last[4]),lc=last[4]>=last[1]?chartColors.up:chartColors.down
  if(py>=0&&py<base){line(0,py,end,py,lc,[2,4]);label(fmt(last[4]),end,py,lc)}
  const i=hover<0?a.length-1:index(hover),b=a[i]
  if(hover>=0){
-  line(x(i),0,x(i),bottom,'#8192a8',[3,3]);label((b?'':'≈ ')+chartTime(dates[i]),x(i)-44,h-10,'#44536b')
-  if(mouseY<base){line(0,mouseY,end,mouseY,'#8192a8',[3,3]);label(fmt(price(mouseY)),end,mouseY,'#44536b')}
+  line(x(i),0,x(i),bottom,chartColors.cross,[3,3]);label((b?'':'≈ ')+chartTime(dates[i]),x(i)-44,h-10,'#363a45')
+  if(mouseY<base){line(0,mouseY,end,mouseY,chartColors.cross,[3,3]);label(fmt(price(mouseY)),end,mouseY,'#363a45')}
+ }
+ if(hits.size){
+  const nearest=[...hits.values()].sort((a,b)=>a.gap-b.gap)
+  const tips=nearest.filter(t=>t.gap<=nearest[0].gap+1.5).slice(0,3)
+  ctx.save()
+  ctx.font='600 12px "Segoe UI",sans-serif'
+  const names=tips.map(t=>t.name+'  ₹'+fmt(price(t.y)))
+  const tw=Math.min(w-4,Math.ceil(Math.max(...names.map(t=>ctx.measureText(t).width)))+30)
+  const th=9+tips.length*20
+  const left=Math.max(2,hover+tw+16<w?hover+14:hover-tw-14)
+  const top=Math.max(2,Math.min(h-th-2,mouseY>th+14?mouseY-th-12:mouseY+14))
+  ctx.fillStyle='#1e222d';ctx.fillRect(left,top,tw,th)
+  tips.forEach(({x,y,color},i)=>{
+   const cy=top+14+i*20
+   ctx.fillStyle=color;ctx.strokeStyle='#fff';ctx.lineWidth=1.5
+   ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fill();ctx.stroke()
+   ctx.fillRect(left+8,cy-5,4,10)
+   ctx.fillStyle='#fff';ctx.fillText(names[i],left+18,cy+4,tw-24)
+  })
+  ctx.restore()
  }
  if(!b){text('ohlc',chartTime(dates[i])+' · Projected time only · No market data');return}
  const extras=overlays.map(([key,,name])=>name+' '+fmt(studies[i][key]))
