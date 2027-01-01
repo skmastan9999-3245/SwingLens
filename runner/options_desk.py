@@ -1,6 +1,7 @@
 """Read-only derivatives data. No trading or account APIs."""
 import asyncio, csv, io, json, math, os, re, sys, time, urllib.request
 from datetime import datetime, timedelta
+from contextlib import nullcontext
 from market_common import IST
 
 INDEX = {'NIFTY':'NSE:NIFTY50-INDEX','BANKNIFTY':'NSE:NIFTYBANK-INDEX','SENSEX':'BSE:SENSEX-INDEX'}
@@ -100,14 +101,19 @@ class Desk:
         self.replay_symbols={}
         self.master_tasks={}
         self.listeners=set()
+        self.inflight={}
+        self.generation=0
         self.forming={}
         self.cache={}
+        self.candles={}
         self.ticks={}
         self.worker=None
         self.symbols=[]
         self.until=0
 
     async def close(self):
+        self.generation+=1
+        self.inflight.clear()
         if self.worker:
             self.worker.cancel()
             await asyncio.gather(self.worker,return_exceptions=True)
@@ -119,6 +125,7 @@ class Desk:
         self.forming.clear()
         for event in self.listeners:event.set()
         self.cache.clear()
+        self.candles.clear()
         self.symbols=[]
 
     def update(self,s,t,p,received=False):
@@ -133,19 +140,27 @@ class Desk:
     async def frames(self,lens,symbol,root):
         changed=asyncio.Event()
         self.listeners.add(changed)
+        previous_lots=None
         try:
             while symbol in self.symbols:
                 changed.clear()
                 data=await self.get(lens,dict(op='ticks',symbol=symbol))
                 data['forming']={s:self.forming[s] for s in (symbol,root) if s in self.forming and s in data['ticks']}
+                # Metadata may arrive after the chain. Send it on change, not on every tick.
+                segment='MCX_COM' if root.startswith('MCX:') else 'BSE_FO' if root.startswith('BSE:') else 'NSE_FO'
+                master_rows=masters.get(segment,(0,{}))[1]
+                if master_rows is not previous_lots:
+                    previous_lots=master_rows
+                    data['lots']={s:master_rows[s][1] for s in self.symbols if s in master_rows}
                 yield json.dumps(data,separators=(',',':'))+'\n'
                 # Coalesce tick bursts while keeping a heartbeat during idle periods.
-                await asyncio.sleep(.10)
+                await asyncio.sleep(.025)
                 try:await asyncio.wait_for(changed.wait(),1.5)
                 except asyncio.TimeoutError:pass
         finally:self.listeners.discard(changed)
 
     async def stream(self,symbols):
+        retry=1
         while time.monotonic()<self.until:
             child=None
             try:
@@ -158,13 +173,15 @@ class Desk:
                     except asyncio.TimeoutError:continue
                     if not line:break
                     self.update(*json.loads(line))
+                    retry=1
             except (OSError,ValueError):pass
             finally:
                 if child and child.returncode is None:
                     try:child.kill()
                     except ProcessLookupError:pass
                     await child.wait()
-            await asyncio.sleep(10)
+            await asyncio.sleep(retry)
+            retry=min(10,retry*2)
 
     async def gamma_history(self,lens,q):
         """Read only expired NIFTY sessions. Keep requests on the shared FYERS budget."""
@@ -244,7 +261,12 @@ class Desk:
             if not self.worker or self.worker.done():self.worker=asyncio.create_task(self.stream(self.symbols))
             return dict(ticks=dict(self.ticks),now=int(time.time()),
                         forming={s:list(self.forming[s]) for s in (q.get('symbol'),q.get('root')) if s in self.forming})
-        async with self.lock:
+        async def read(method,args):
+            if hasattr(lens,'option_read'):return await lens.option_read(method,args)
+            return await lens.request(getattr(lens.api,method),args)
+        generation=self.generation
+        # Serialize chain changes only. Cached charts must bypass unrelated I/O.
+        async with (self.lock if op=='chain' else nullcontext()):
             now=datetime.now(IST)
             name=str(q['name']).upper().strip()
             segment='MCX_COM' if name in MCX else 'BSE_FO' if name=='SENSEX' else 'NSE_FO'
@@ -258,7 +280,7 @@ class Desk:
             cached=self.cache.get(key)
             if op=='chain':
                 if not cached or time.time()-cached['at']>=55:
-                    request=lens.request(lens.api.optionchain,dict(symbol=root,strikecount=8,timestamp=expiry,greeks='1'))
+                    request=read('optionchain',dict(symbol=root,strikecount=8,timestamp=expiry,greeks='1'))
                     if name in MCX:data=await request
                     else:
                         # Slow instrument downloads must not block prices or history.
@@ -268,6 +290,7 @@ class Desk:
                             self.master_tasks[segment]=task
                         data=await request
                         contracts=masters.get(segment,(0,{}))[1]
+                    if generation!=self.generation:raise ValueError('Session changed')
                     cached=normalize(data['data'],contracts)
                     cached['root']=root
                     if len(self.cache)>=36:self.cache.pop(next(iter(self.cache)))
@@ -299,14 +322,14 @@ class Desk:
             if days not in (5,15,30):raise ValueError()
             async def bars(s,old):
                 cachekey=(s,end,days,old)
-                hit=self.cache.get(cachekey)
+                hit=self.candles.get(cachekey)
                 if hit:
                     age=time.time()-hit['at']
                     if old and age<3600:return hit['bars']
                     if not old and not q.get('refresh'):
                         bucket=int(now.timestamp())//300
                         complete=hit['bars'][-1][0]>=(bucket-1)*300
-                        if int(hit['at'])//300==bucket and (complete or age<30):return hit['bars']
+                        if int(hit['at'])//300==bucket and (complete or age<5):return hit['bars']
                         # Only reuse a post-session fetch from this same local date.
                         if name not in MCX and datetime.fromtimestamp(hit['at'],IST).hour>=16 and age<1800:
                             return hit['bars']
@@ -318,7 +341,19 @@ class Desk:
                     args.update(cont_flag='0')
                     if s==symbol:args['oi_flag']='1'
                     fn=lens.api.history
-                res=await lens.request(fn,args,expired=old)
+                # Simultaneous lookups (including rapid strike changes) share a broker read.
+                pending_key=(id(lens),cachekey,int(now.timestamp())//300)
+                job=self.inflight.get(pending_key)
+                if job is None:
+                    request=lens.request(fn,args,expired=old) if expired or days!=5 else read('history',args)
+                    job=asyncio.create_task(request)
+                    self.inflight[pending_key]=job
+                    def done(task):
+                        if self.inflight.get(pending_key) is task:self.inflight.pop(pending_key,None)
+                        if not task.cancelled():task.exception()
+                    job.add_done_callback(done)
+                res=await asyncio.shield(job)
+                if generation!=self.generation:raise ValueError('Session changed')
                 rows=[]
                 for b in res.get('candles',[]):
                     if len(b)<6 or not all(num(x) is not None for x in b[:6]):continue
@@ -334,8 +369,8 @@ class Desk:
                             live[1:4]=[o,max(h,live[2]),min(l,live[3])]
                 rows=sorted({r[0]:r for r in rows}.values())
                 if rows:
-                    if len(self.cache)>=64:self.cache.pop(next(iter(self.cache)))
-                    self.cache[cachekey]=dict(at=now.timestamp(),bars=rows)
+                    if len(self.candles)>=64:self.candles.pop(next(iter(self.candles)))
+                    self.candles[cachekey]=dict(at=now.timestamp(),bars=rows)
                 return rows
             if expired and name in MCX:
                 root=str(q.get('future',''))

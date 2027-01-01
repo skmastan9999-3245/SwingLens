@@ -6,7 +6,7 @@ const openOptions=(()=>{
  const call=(q,signal)=>api('/api/options','POST',q,undefined,signal).then(r=>{if(r.error)throw Error(r.error);return r})
  const message=e=>e.status?'Update the Windows runner and check pairing.':e.message
  let chain,row,bars,signal,position,history=[],quote,context,serial=0,busy=false,checking=false,ready=false
- let pending=false,chainDue=0,barDue=0,heartbeat=0,storageOK=false
+ let barFailures=0,pending=false,chainDue=0,barDue=0,heartbeat=0,storageOK=false
  const settings=['Capital','RiskPct','Limit','Stop','Fee','Slip','Trail','Rule']
  m.rules.forEach((v,i)=>el('Rule').add(new Option(v,i)))
  const key='swinglens-options-sim-v1'
@@ -16,9 +16,9 @@ const openOptions=(()=>{
   for(const id of settings)if(saved[id]!=null)el(id)[id==='Trail'?'checked':'value']=saved[id]
  }catch{}
  const windows=new Map(),retry=new Map()
- let armed=false,gammaStatus='',savedState
+ let armed=false,gammaStatus='',savedState,shortlisted
  function stopGamma(){
-  armed=false;windows.clear();retry.clear();gammaStatus=''
+  armed=false;shortlisted=null;windows.clear();retry.clear();gammaStatus=''
  }
  el('Gamma').onclick=()=>{
   if(armed)stopGamma()
@@ -39,6 +39,7 @@ const openOptions=(()=>{
    gammaStatus='Waiting for fresh exchange ticks';return
   }
   const candidates=[]
+  const cfg=config()
   let current
   for(const contract of chain.rows){
    const tick=ticks[contract.s]
@@ -48,7 +49,7 @@ const openOptions=(()=>{
    if(samples.at(-1)?.[0]!==now)samples.push([now,spot[1],tick[1]])
    while(samples.length>1&&samples[1][0]<=now-60)samples.shift()
    windows.set(contract.s,samples)
-   const args={now,chain,row:contract,expiry:context.expiry,spot,quote:tick,samples,history,cfg:config()}
+   const args={now,chain,row:contract,expiry:context.expiry,spot,quote:tick,samples,history,cfg}
    const check=m.gammaPlan(args)
    if(row.s===contract.s)current=check
    if(check.candidate)candidates.push({args,rise:check.rise})
@@ -67,6 +68,7 @@ const openOptions=(()=>{
    const next=candidates.find(c=>c.args.row.s!==row.s&&!(retry.get(c.args.row.s)>now))
    if(next){
     const target=next.args.row
+    shortlisted={symbol:target.s,tick:next.args.quote}
     retry.set(target.s,now+30)
     gammaStatus='Checking 5m volume · '+target.s
     el('Side').value=target.side
@@ -74,6 +76,11 @@ const openOptions=(()=>{
    }
    return
   }
+  // A strike change immediately resubscribes and can replay the shortlisting tick.
+  if(shortlisted?.symbol===row.s&&quote[0]===shortlisted.tick[0]&&quote[1]===shortlisted.tick[1]){
+   gammaStatus='Confirming with next premium tick';return
+  }
+  shortlisted=null
   try{
    if(local.getItem(key)!==savedState)throw Error()
   }catch{
@@ -215,12 +222,16 @@ const openOptions=(()=>{
   pick(auto)
   if(!auto)put('Status','No liquid ATM match · choose a strike manually')
  }
+ function resetBars(){
+  checking?.abort?.()
+  checking=false;verified=false;heartbeat=0;barFailures=0
+ }
  function pick(r){
   if(position&&position.s!==r?.s)return
   const under=previews.get(chain.root)||[],premium=previews.get(r?.s)||[]
   loading=!!r;barError=''
   cachedParts=new Set(['under','premium'])
-  disconnect();partial={};previousBar={};lastTicks={};retryAt=0;serial++
+  resetBars();disconnect();partial={};previousBar={};lastTicks={};retryAt=0;serial++
   row=r;quote=signal=null;bars=r?{under,premium}:null;ready=false;barDue=0
   el('Lot').value=r?.lot||''
   put('Results','');put('Stats','');put('Under','Underlying · 5m');put('Price','Premium · 5m')
@@ -229,7 +240,7 @@ const openOptions=(()=>{
   if(row)cycle()
  }
  function clear(){
-  disconnect();partial={};previousBar={};lastTicks={};retryAt=0;serial++;chain=row=quote=bars=signal=context=null;ready=false;barDue=chainDue=0
+  resetBars();disconnect();partial={};previousBar={};lastTicks={};retryAt=0;serial++;chain=row=quote=bars=signal=context=null;ready=false;barDue=chainDue=0
   el('Rows').replaceChildren()
   for(const id of ['Stats','Spot','PCR','Time','Results','Contract','Signal','Position'])put(id,'')
   el('Buy').disabled=el('Exit').disabled=true
@@ -278,9 +289,10 @@ const openOptions=(()=>{
  }
  async function refreshBars(force=false){
   if(!row||!context||checking)return
-  checking=true
+  const ctl=checking=new AbortController()
+  const timeout=setTimeout(()=>ctl.abort(),45000)
   const id=serial,req={...context,symbol:row.s,op:'bars',refresh:force}
-  const parts=['under','premium'],errors=[]
+  const parts=armed?['premium','under']:['under','premium'],errors=[]
   loading=true;barError='';barDue=Date.now()+60000
   const accept=(data,part)=>{
    if(serial!==id)return
@@ -298,11 +310,11 @@ const openOptions=(()=>{
   try{
    if(chain.splitBars){
     await Promise.all(parts.map(async part=>{
-     try{accept(await call({...req,part}),part)}
+     try{accept(await call({...req,part},ctl.signal),part)}
      catch(e){errors.push(message(e))}
     }))
    }else{
-    const data=await call(req)
+    const data=await call(req,ctl.signal)
     for(const part of parts)accept(data,part)
    }
    if(id!==serial)return
@@ -311,13 +323,18 @@ const openOptions=(()=>{
    const now=Date.now()
    barDue=(Math.floor(now/300000)+1)*300000+2500
    if(outside()&&!fresh())barDue=now+900000
-   else if(!signal?.p||signal.t<Math.floor(now/300000)*300-300)barDue=Math.min(barDue,now+35000)
+   else if(!signal?.p||signal.t<Math.floor(now/300000)*300-300){
+    barDue=Math.min(barDue,now+Math.min(35000,5000*2**Math.min(barFailures++,3)))
+   }else barFailures=0
   }catch(e){
-   if(id===serial){signal=null;barError=message(e);barDue=Date.now()+60000}
+   if(id===serial){signal=null;barError=message(e)
+    barDue=Date.now()+(outside()||/budget|limit|denied/i.test(barError)?60000:Math.min(60000,5000*2**Math.min(barFailures++,4)))}
   }finally{
-   checking=false
-   if(id===serial){loading=false;charts();render()}
-   else if(row&&(desk.open||position))refreshBars()
+   clearTimeout(timeout)
+   if(checking===ctl){
+    checking=false
+    if(id===serial){loading=false;charts();render()}
+   }
   }
  }
  function fresh(){
@@ -388,7 +405,14 @@ const openOptions=(()=>{
   channel?.abort();channel=null
  }
  desk.onclose=()=>{cancelRun();stopPlay();stopGamma();if(!position)disconnect()}
- function receive({ticks,now,forming={}}){
+ function receive({ticks,now,forming={},lots}){
+  if(lots){
+   for(const r of chain.rows){
+    const size=lots[r.s]
+    if(Number.isSafeInteger(size)&&size>0)r.lot=size
+   }
+   if(row.lot&&!value('Lot'))el('Lot').value=row.lot
+  }
   heartbeat=Date.now()
   now=Math.max(now,Math.floor(heartbeat/1000))
   for(const s of Object.keys(ticks)){
@@ -451,7 +475,7 @@ const openOptions=(()=>{
    if(channel===ctl)put('Status','Feed interrupted · reconnecting')
   }finally{
    clearTimeout(timer)
-   if(channel===ctl){disconnect();retryAt=Date.now()+5000}
+   if(channel===ctl){disconnect();retryAt=Date.now()+1500}
   }
  }
  async function cycle(){
@@ -470,15 +494,16 @@ const openOptions=(()=>{
    for(const r of chain.rows)if(r.cell){r.current=false;r.cell.style.color=''}
   }
   render()
-  if(ticking||!chain.stream||channel)return
+  if(!chain.stream||channel)return
   const id=serial
   if(chain.push&&Date.now()>=retryAt){subscribe(id);return}
-  ticking=true
+  if(ticking===id)return
+  ticking=id
   try{
    const frame=await call({op:'ticks',symbol:row.s,root:chain.root})
    if(id===serial)receive(frame)
   }catch(e){if(id===serial){quote=null;put('Status',message(e))}}
-  finally{ticking=false;render()}
+  finally{if(ticking===id)ticking=false;render()}
  }
  function reset(){
   if(position)return

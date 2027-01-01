@@ -350,7 +350,7 @@ async function api(path,method='GET',payload,streamSignal,requestSignal){
   headers['Content-Type']='application/json'
   if(!hosted)headers['X-SwingLens']='1'
  }
- const r=await fetch(base+path,{method,headers,keepalive:!requestSignal&&!streamSignal&&!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:requestSignal||streamSignal||AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path==='/api/scanners'||path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
+ const r=await fetch(base+path,{method,headers,keepalive:!requestSignal&&!streamSignal&&!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:requestSignal||streamSignal||AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
  if(!r.ok)throw Object.assign(Error('Waiting for a valid pairing from this PC.'),{status:r.status})
  return streamSignal?r.body:r.json()
 }
@@ -395,11 +395,6 @@ function chartLink(symbol,tf,strategy,stage){
  return location.origin+location.pathname+'#chart='+encodeURIComponent(symbol)+'/'+tf+'/'+strategy+'/'+stage
 }
 function readChartLink(hash){
- const scan=/^(#chart=[^/]+\/D\/ema\/market)\/scan\/([0-5])\/(\d{4}-\d{2}-\d{2})$/.exec(hash)
- if(scan){
-  const link=readChartLink(scan[1])
-  return link&&{...link,screen:Number(scan[2]),day:scan[3]}
- }
  const m=/^#chart=([A-Z0-9_.%-]+)\/(D|W|M|1|3|5|10|15|30|60)\/(ema|geetha|breakout)\/(market|saved|preview|matches|liveBreak|priceBreak|strengthTab|watchTab)$/.exec(hash)
  if(!m)return null
  const symbol=m[1].replaceAll('%26','&')
@@ -408,19 +403,10 @@ function readChartLink(hash){
  return {symbol,tf:m[2],strategy:m[3],stage:m[4]}
 }
 let chartLaunch=readChartLink(location.hash)
-let scanMark=null
-async function loadScanMark(link){
- const report=await api('/api/scanners','GET',null,null,AbortSignal.timeout(45000))
- const match=report?.groups?.[link.screen]?.matches.find(([s])=>s===link.symbol)
- if(match&&link.day===report.day){
-  scanMark={...link,detail:match[2],close:match[1],pattern:match[3]}
-  draw()
- }else text('notice','Scanner match changed. Refresh Scanners for the latest close.')
-}
-function openChartTab(symbol,screen,day){
+function openChartTab(symbol){
  if(!symbol)return
  const link=document.createElement('a')
- link.href=Number.isInteger(screen)?chartLink(symbol,'D','ema','market')+'/scan/'+screen+'/'+day:chartLink(symbol,$('tf').value,$('strategy').value,tab)
+ link.href=chartLink(symbol,$('tf').value,$('strategy').value,tab)
  link.target='_blank';link.rel='noopener noreferrer';link.click()
 }
 $('openChartTab').onclick=()=>openChartTab(chosen)
@@ -1443,7 +1429,6 @@ function display(d){
  if(chartLaunch){
   const symbol=chartLaunch.symbol
   if(universe.some(q=>q.s===symbol)||directory.has(symbol)){
-   if(chartLaunch.screen!=null)loadScanMark(chartLaunch).catch(()=>text('notice','Scanner details unavailable. Refresh Scanners.'))
    chosen=symbol;manual=true;chartLaunch=null;resetView();renderCoverage()
   }else{
    current=null;renderTicker(null);draw();$('loading').hidden=false
@@ -1801,7 +1786,7 @@ function chartWindow(count,width,pct,pan){
  return {first,slots,offset,empty:Math.max(0,first+slots-count)}
 }
 function seriesValues(rows,minute,period=9,mode='EMA'){
- let fast,slow,signal,ma,longEMA,rolling=0,sum50=0,nine
+ let fast,slow,signal,ma,longEMA,rolling=0
  let avg,ha,gain=0,loss=0,total=0,volume=0,sum=0,sq=0,longSum=0
  return rows.map(([t,o,h,l,c,v],i)=>{
   const close=(o+h+l+c)/4,open=ha?(ha[0]+ha[3])/2:(o+c)/2
@@ -1827,12 +1812,10 @@ function seriesValues(rows,minute,period=9,mode='EMA'){
   slow=i?slow+(c-slow)*2/27:c
   const macd=fast-slow
   if(i>=25)signal=i===25?macd:signal+(macd-signal)*.2
-  nine=i?nine+(c-nine)*.2:c
-  sum50+=c-(i>=50?rows[i-50][4]:0)
   rolling+=c-(i>=period?rows[i-period][4]:0)
   ma=i?ma+(c-ma)*2/(period+1):c
   return {ma:i+1<period?null:mode==='SMA'?rolling/period:ma,
-   macd:i>=25?macd:null,signal:i>=33?signal:null,hist:i>=33?macd-signal:null,ha,ema9:i>=8?nine:null,sma50:i>=49?sum50/50:null,ema50:i>=49?avg:null,ema200:i>=199?longEMA:null,sma200:i>=199?longSum/200:null,
+   macd:i>=25?macd:null,signal:i>=33?signal:null,hist:i>=33?macd-signal:null,ha,ema50:i>=49?avg:null,ema200:i>=199?longEMA:null,sma200:i>=199?longSum/200:null,
    upper:i>=19?mean+dev:null,lower:i>=19?mean-dev:null,average:i>=19?mean:null,
    vwap:volume>0&&(minute||i>=19)?total/volume:null,rsi:i<14?null:gain+loss?100*gain/(gain+loss):50}
  })
@@ -2118,9 +2101,7 @@ function draw(){
  offset=view.offset
  const {first,slots,empty}=view,tf=$('tf').value
  const a=all.slice(first,first+slots),dates=a.map(b=>b[0])
- const mark=tf==='D'&&scanMark?.symbol===r.s?scanMark:null
- const screen=mark?.screen
- const end=w-76,bottom=h-24,rs=screen===1||$('rsi').checked,vol=$('vol').checked
+ const end=w-76,bottom=h-24,rs=$('rsi').checked,vol=$('vol').checked
  const mc=$('macd').checked,panes=Number(rs)+Number(mc)
  const paneHeight=panes===2?bottom*.185:bottom*.225
  const volumeEnd=bottom-paneHeight*panes,base=volumeEnd*(vol?.82:1)
@@ -2139,9 +2120,7 @@ function draw(){
  const projected=empty?'≈ '+chartTime(dates.at(-1))+' · Estimated dates':''
  if($('rightSpace').textContent!==projected)text('rightSpace',projected)
  const ha=$('kind').value==='Heikin Ashi',area=$('kind').value==='Area'
- const overlays=[['ema50',chartColors.ema50,'EMA 50'],['ema200',chartColors.ema200,'EMA 200'],['sma200',chartColors.sma200,'SMA 200'],['vwap',chartColors.vwap,'VWAP']].filter(([key])=>$(key).checked||screen===3&&['ema50','ema200'].includes(key))
- if(screen===2)overlays.push(['ema9','#ad3696','EMA 9'])
- if(screen===4)overlays.push(['sma50','#017d78','SMA 50'])
+ const overlays=[['ema50',chartColors.ema50,'EMA 50'],['ema200',chartColors.ema200,'EMA 200'],['sma200',chartColors.sma200,'SMA 200'],['vwap',chartColors.vwap,'VWAP']].filter(([key])=>$(key).checked)
  if($('bands').checked)overlays.push(['upper','#38a7b0','BB+'],['lower','#38a7b0','BB−'],['average','#477482','Basis'])
  const period=Math.min(500,Math.max(2,Math.round(Number($('maPeriod').value)||9)))
  if($('customMA').checked)overlays.push(['ma','#d81b60',$('maType').value+' '+period])
@@ -2246,7 +2225,7 @@ function draw(){
    if($('kind').value==='OHLC'){line(px-size/2,y(o),px,y(o),color);line(px,y(c),px+size/2,y(c),color)}
    else{ctx.fillStyle=color;ctx.fillRect(px-size/2,y(Math.max(o,c)),size,Math.max(1,Math.abs(y(o)-y(c))))}
   }
-  if(i&&(screen===3||$('ema').checked))line(x(i-1),y(a[i-1][6]),px,y(ema),chartColors.ema20,[],'EMA 20')
+  if(i&&$('ema').checked)line(x(i-1),y(a[i-1][6]),px,y(ema),chartColors.ema20,[],'EMA 20')
  })
  for(const [key,color,name] of overlays){
   for(let i=1;i<studies.length;i++)if(studies[i-1][key]!=null&&studies[i][key]!=null)
@@ -2479,41 +2458,6 @@ function draw(){
   shape=null
  }
  ctx.restore()
- if(mark&&visible(mark.day)){
-  const i=pos.get(mark.day),px=x(i),color='#075b90'
-  const name=['High breakout','RSI breakout','EMA 9','EMA 20/50/200','Momentum','4 highs'][screen]
-  line(px,25,px,base,color,[3,4])
-  const ref=screen===0&&mark.detail.startsWith('1,250D high')?Number(mark.detail.split(' ').at(-1).replaceAll(',','')):null
-  if(ref&&y(ref)>0&&y(ref)<base)line(0,y(ref),end,y(ref),color,[5,3],'Prior high')
-  if(screen===5&&mark.pattern){
-   const p=mark.pattern
-   ctx.save()
-   ctx.beginPath();ctx.rect(0,24,end,base-24);ctx.clip()
-   for(const [j,[from,to,top,low]] of p.bases.entries()){
-    const left=x(pos.get(from))-.5*step,right=x(pos.get(to))+.5*step
-    if(!Number.isFinite(left+right))continue
-    ctx.fillStyle='#1166cf12';ctx.fillRect(left,y(top),right-left,y(low)-y(top))
-    line(left,y(top),right,y(top),color,[4,3],'Base '+(j+1))
-    line(left,y(low),right,y(low),color,[4,3])
-    if(visible(from))label('B'+(j+1),left,y(low)+10,color)
-   }
-   for(const [j,[day,price]] of p.peaks.entries()){
-    if(visible(day))label('H'+(j+1),x(pos.get(day))-12,Math.max(34,y(price)-12),j===3?'#af5016':color)
-   }
-   if(p.support&&pos.has(p.peaks[3][0])){
-    const py=y(p.support)
-    line(x(pos.get(p.peaks[3][0])),py,end,py,'#bb3549',[4,3],'Stall low')
-    label('Low '+fmt(p.support),end-100,py,'#bb3549')
-   }
-   if(p.confirm&&visible(p.confirm))label('Break ↓',x(pos.get(p.confirm))-24,y(p.support)+24,'#bb3549')
-   ctx.restore()
-  }
-  const caption=name+' · '+displayDate(mark.day)+' · '+mark.detail
-  label(caption,Math.max(2,Math.min(px-75,end-ctx.measureText(caption).width-12)),14,color)
-  if(y(mark.close)>0&&y(mark.close)<base){
-   ctx.fillStyle=color;ctx.beginPath();ctx.arc(px,y(mark.close),4,0,2*Math.PI);ctx.fill()
-  }
- }
  if(vol){
   line(0,base,end,base,'#91a5b544')
   ctx.fillStyle='#526579';ctx.fillText('Vol',end+6,base+13)
@@ -2531,7 +2475,7 @@ function draw(){
  }
  if(rs){
   const ry=v=>volumeEnd+paneHeight*(1-v/100)
-  for(const v of (screen===1?[30,60,70]:[30,70])){line(0,ry(v),end,ry(v),'#cfc9e2',[3,4]);ctx.fillStyle='#6c4da8';ctx.fillText(String(v),end+6,ry(v)+4)}
+  for(const v of [30,70]){line(0,ry(v),end,ry(v),'#cfc9e2',[3,4]);ctx.fillStyle='#6c4da8';ctx.fillText(String(v),end+6,ry(v)+4)}
   for(let i=1;i<studies.length;i++)if(studies[i-1].rsi!=null)line(x(i-1),ry(studies[i-1].rsi),x(i),ry(studies[i].rsi),'#794ac0')
   ctx.fillStyle='#654299';ctx.fillText('RSI 14',6,volumeEnd+10)
  }
@@ -2943,75 +2887,3 @@ $('compare').onclick=()=>{$('compareDesk').showModal();compareCharts()}
 $('tiles').onchange=$('tileBars').onchange=compareCharts
 $('compareDesk').onclose=()=>tileGrid.replaceChildren()
 new ResizeObserver(()=>{for(const g of tileGrid.querySelectorAll('canvas'))if(g.bars)drawTile(g,g.bars)}).observe(tileGrid)
-
-if ($('dailyFilters')) {
- const urls=["https://chartink.com/screener/all-time-breakout-scanner-sunil-gurjar","https://chartink.com/screener/rsi-breakout-swing-trading-strategy-sunil-gurjar","https://chartink.com/screener/sunil-gurjar-9-ema-indicator","https://chartink.com/screener/momentum-swing-scanner-18","https://chartink.com/screener/momentum-swing-strategy-scanner-sunil-gurjar"]
- const rules=[
-  ['High breakout','Close above any prior high (1,250 days, 960 weeks or 240 months), open above 80% of the 1,250-day high and volume above its 20-day average. Requires 1,251 daily bars.'],
-  ['RSI breakout','RSI 14 crosses above 60, close ≥ ₹100, volume ≥ 10,000 and volume above the 20-day average closing price, as specified in the source.'],
-  ['9 EMA','Close above EMA 9. A crossover is optional.'],
-  ['Swing selection','Close above all three daily EMAs. Values shown in order of 20, 50 and 200 sessions.'],
-  ['High momentum','Weekly EMA 13 > EMA 26 > SMA 50, SMA 40 rising at 5-week intervals. Close ≥ 130% of 50-week low and ≥ 75% of high, above SMA 50 and ₹10. EMA 13 from 20 days ago > EMA 26 from 20 weeks ago. Weekly (WMA 8 − SMA 8) × 6/29 < 0.5.'],
-  ['4th high','SwingLens experiment · Three rising bases of 3–15 bars, each 2–12% deep. Higher peaks ≥1% apart. Fourth green breakout on ≥1.5× prior 20-day volume. Two sessions below the high with closes within 3% below the breakout close define the stall. A later red close below both lows marks a break, not a prediction. Expires after seven bars or a higher high.']
- ]
- let selected=0,report,request
- function render(){
-  const g=report?.groups?.[selected],q=$('dailyFind').value.trim().toUpperCase()
-  $('dailyChoices').replaceChildren(...rules.map(([title],i)=>{
-   const b=document.createElement('button')
-   const data=report?.groups?.[i]
-   b.textContent=title+'  '+(data?.checked?data.matches.length:'—')
-   b.setAttribute('aria-pressed',String(i===selected))
-   b.onclick=()=>{selected=i;render()}
-   return b
-  }))
-  text('dailyRule',rules[selected][1])
-  $('fourReplay').hidden=selected!==5
-  $('dailyLink').hidden=!urls[selected]
-  if(urls[selected])$('dailyLink').href=urls[selected]
-  const list=$('dailyRows')
-  list.replaceChildren()
-  text('dailyCount','')
-  if(!g){if(report)list.textContent='Install the latest runner for this scanner.';return}
-  const matches=g.matches.filter(([s])=>s.includes(q))
-  text('dailyCount',matches.length+' shown · '+g.checked+' checked · '+(report.total-g.checked)+' missing or insufficient history')
-  if(!matches.length)list.textContent=!g.checked?'Waiting for sufficient history':q?'No matching symbols':'No matches among checked stocks'
-  for(const [s,c,detail] of matches){
-   const row=document.createElement('button')
-   for(const value of [s,'₹'+c.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}),detail]){
-    const el=document.createElement('span');el.textContent=value;row.append(el)
-   }
-   row.onclick=()=>openChartTab(s,selected,report.day)
-   row.title='Open daily SwingLens chart with scanner overlay'
-   const external=document.createElement('a')
-   external.href='https://chartink.com/stocks/'+encodeURIComponent(s.toLowerCase())+'.html'
-   external.target='_blank';external.rel='noopener noreferrer'
-   external.textContent='Chartink ↗'
-   external.setAttribute('aria-label','Open '+s+' chart on Chartink')
-   const wrap=document.createElement('div')
-   wrap.append(row,external)
-   list.append(wrap)
-  }
-  list.scrollTop=0
- }
- async function reload(){
-  request?.abort()
-  const current=request=new AbortController()
-  const timeout=setTimeout(()=>current.abort(),45000)
-  report=null;render();text('dailyStatus','Checking completed bars and local NSE history…')
-  try{
-   const data=await api('/api/scanners','GET',null,null,current.signal)
-   if(current!==request)return
-   if(data.error){text('dailyStatus',data.error);return}
-   report=data
-   text('dailyStatus',data.day+' · '+data.aligned+' / '+data.total+' stocks aligned to this close')
-   render()
-  }catch(e){
-   if(current===request)text('dailyStatus',e.status===404?'Open Runner and install the latest version to use scanners.':'Check the runner connection and press Refresh.')
-  }finally{clearTimeout(timeout)}
- }
- $('dailyFilters').onclick=()=>{$('dailyFind').value='';$('dailyDesk').showModal();reload()}
- $('dailyFind').oninput=render
- $('dailyRefresh').onclick=reload
- $('dailyDesk').onclose=()=>{request?.abort();request=null;report=null;$('dailyRows').replaceChildren()}
-}

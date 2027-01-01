@@ -4,12 +4,57 @@ import csv
 import json
 import sqlite3
 import statistics
-import sys
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runner'))
-from swing_scanners import fourth_high
+def fourth_high(rows):
+    """Four rising pushes with three intervening bases. Only closed bars."""
+    if len(rows)<30:return None
+    rows=rows[-66:]
+    peaks=[]
+    for i in range(2,len(rows)-2):
+        h=rows[i][2]
+        if h>max(rows[i-1][2],rows[i-2][2]) and h>=max(rows[i+1][2],rows[i+2][2]):
+            peaks.append(i)
+    # Check only the most recent seven bars plus today's potential breakout.
+    for j in range(len(rows)-1,len(rows)-9,-1):
+        event=rows[j]
+        avg=statistics.mean(r[5] for r in rows[j-20:j])
+        if avg<=0 or event[5]<1.5*avg or event[4]<=event[1]:continue
+        prior=[i for i in peaks if i<=j-3][-3:]
+        if len(prior)!=3 or event[4]<=rows[prior[-1]][2]:continue
+        indices=prior+[j]
+        bases=[]
+        for left,right in zip(indices,indices[1:]):
+            top=rows[left][2]
+            if not 4<=right-left<=16 or rows[right][2]<1.01*top:break
+            base=rows[left+1:right]
+            # The base ends at the next high. Permit a short final breakout run.
+            trough=min(range(len(base)),key=lambda k:base[k][3])
+            low=base[trough][3]
+            if not .88*top<=low<=.98*top:break
+            if max(r[2] for r in base[:3])>top or max(r[2] for r in base)>rows[right][2]:break
+            if bases and low<=bases[-1][3]:break
+            bases.append([base[0][0],base[-1][0],top,low])
+        if len(bases)!=3 or any(r[2]>event[2] for r in rows[j+1:]):continue
+        stage='Fourth high watch'
+        support=None
+        confirm=None
+        after=rows[j+1:]
+        if len(after)>=2:
+            if any(r[4]<event[4]*.97 for r in after[:2]):continue
+            support=min(r[3] for r in after[:2])
+            stage='Stalled'
+            for bar in after[2:]:
+                if bar[4]<support and bar[4]<bar[1]:
+                    confirm=bar[0]
+                    stage='Stall low broken'
+                    break
+            if confirm and rows[-1][4]>=support:continue
+        return dict(stage=stage,peaks=[[rows[i][0],rows[i][2]] for i in indices],
+                    bases=bases,support=support,confirm=confirm,volume=round(event[5]/avg,2))
+    return False
+
 
 
 def simulate(bars, high, horizon, cost):

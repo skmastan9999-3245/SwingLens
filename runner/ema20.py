@@ -607,12 +607,21 @@ class Lens:
             raise Pause(self.replay_phase+' timed out. Run again after the pending request clears.')
         return job.result()
 
-    async def _request(self,fn,data,*,replay,expired):
+    async def option_read(self,method,data):
+        # Share Prime's second read client and its pacing, not replay's reserved budget.
+        if method not in ('optionchain','history'):raise ValueError('Invalid options read')
+        if self.prime and self.replay_api:
+            return await self._request(getattr(self.replay_api,method),data,
+                                       replay=False,expired=False,interactive=True)
+        return await self.request(getattr(self.api,method),data)
+
+    async def _request(self,fn,data,*,replay,expired,interactive=False):
         # Prime uses a dedicated read-only SDK client. Standard remains serial.
-        async with (self.replay_lock if replay and self.prime else self.lock):
+        fast=self.prime and (interactive or replay)
+        async with (self.replay_lock if fast else self.lock):
             if time.time()<self.paused:raise Pause(self.pause_reason)
             if replay:self.replay_phase='Preparing request'
-            await asyncio.sleep(.35 if self.prime and replay else 1.4)
+            await asyncio.sleep(.35 if fast else 1.4)
             if time.time()<self.paused:raise Pause(self.pause_reason)
             # Reservation through replace() is synchronous on the same event loop.
             date=datetime.now(IST).date()

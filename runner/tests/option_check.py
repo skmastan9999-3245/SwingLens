@@ -99,3 +99,29 @@ async def replay_test():
     except ValueError:pass
     else:raise AssertionError('Unexpected contract')
 asyncio.run(replay_test())
+
+async def concurrent_bars():
+    # A slow premium must not block cached index candles or trigger a duplicate read.
+    started,release=asyncio.Event(),asyncio.Event()
+    class Slow(Lens):
+        reads=0
+        async def request(self,fn,args,**flags):
+            if args['symbol']==contract:
+                self.reads+=1
+                started.set()
+                await release.wait()
+            return await super().request(fn,args,**flags)
+    lens=Slow()
+    d=desk.Desk()
+    r=await d.get(lens,dict(op='chain',name='NIFTY'))
+    q=dict(op='bars',name='NIFTY',expiry=r['expiries'][0]['id'],symbol=contract)
+    assert (await d.get(lens,dict(q,part='under')))['under']
+    a=asyncio.create_task(d.get(lens,dict(q,part='premium')))
+    await asyncio.wait_for(started.wait(),2)
+    b=asyncio.create_task(d.get(lens,dict(q,part='premium')))
+    cold=await asyncio.wait_for(d.get(lens,dict(q,part='under')),1)
+    assert cold['under']
+    release.set()
+    assert await a==await b and lens.reads==1
+    await d.close()
+asyncio.run(concurrent_bars())

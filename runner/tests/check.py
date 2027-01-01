@@ -1,7 +1,6 @@
 import os,sys,subprocess,time,json,tempfile,shutil,urllib.request,urllib.error
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-subprocess.run([sys.executable,str(root/"tests"/"scanners_check.py")],check=True)
 subprocess.run([sys.executable,str(root/"tests"/"manual_order_check.py")],check=True)
 subprocess.run([sys.executable,str(root/"tests"/"notification_test_check.py")],check=True)
 subprocess.run([sys.executable,str(root/"tests"/"automate_buy_check.py")],check=True)

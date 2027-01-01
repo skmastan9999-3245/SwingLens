@@ -401,7 +401,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/scanners','/api/options','/api/breakout','/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
+    return path in ('/api/options','/api/breakout','/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -761,26 +761,6 @@ async def options_data(req:Request):
     except Pause as e:return {'error':str(e)}
     except AttributeError:return {'error':'Check FYERS SDK support for this data request'}
     except Exception:return {'error':'Data unavailable. Check the symbol, expiry and FYERS access.'}
-
-import swing_scanners
-
-_screen_task=None
-_screen_key=None
-
-@app.get('/api/scanners')
-async def daily_screens():
-    global _screen_task,_screen_key
-    lens=hub.lens
-    if not lens or not lens.last or not lens.caps:return {'error':'Waiting for a completed daily scan'}
-    key=(id(lens),lens.last,lens.checked,lens.archive.status,len(lens.hist),len(lens.caps))
-    if _screen_task and not _screen_task.done() and key!=_screen_key:
-        await asyncio.shield(_screen_task)
-        return await daily_screens()
-    if key!=_screen_key or _screen_task.cancelled() or (_screen_task.done() and _screen_task.exception()):
-        snapshot={s:lens.hist.get(s,[]) for s in sorted(lens.caps)}
-        _screen_key=key
-        _screen_task=asyncio.create_task(asyncio.to_thread(swing_scanners.screen,lens.last,snapshot,lens.archive))
-    return await asyncio.shield(_screen_task)
 
 @app.get('/api/chart')
 async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=''):

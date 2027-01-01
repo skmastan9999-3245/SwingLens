@@ -406,7 +406,3 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(root.firstChild.dataset.s,'STOCK0')
  console.log('Breakout dropdown, row counts, scoped search and stage switch passed')
 }
-
-assert.deepEqual({...data.readChartLink('#chart=BHEL/D/ema/market/scan/2/2027-01-01')},
- {symbol:'BHEL',tf:'D',strategy:'ema',stage:'market',screen:2,day:'2027-01-01'})
-assert.equal(data.readChartLink('#chart=BHEL/D/ema/market/scan/7/2027-01-01'),null)
