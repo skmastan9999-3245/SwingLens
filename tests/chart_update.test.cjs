@@ -16,6 +16,28 @@ assert.equal(link,'https://swinglens-two.vercel.app/#chart=M%26M/W/breakout/pric
 assert.deepEqual({...data.readChartLink(new URL(link).hash)},{symbol:'M&M',tf:'W',strategy:'breakout',stage:'priceBreak'})
 assert.equal(data.readChartLink('#chart=BAD%2F/W/breakout/market'),null)
 assert.equal(data.readChartLink('#chart=ABC/D/ema/strengthTab'),null)
+{
+ const state=new Map()
+ elements.expandList.setAttribute=(k,v)=>state.set(k,v)
+ elements.expandList.getAttribute=k=>state.get(k)
+ elements.market.textContent='Tracked 450'
+ elements.listFind.value='ABC'
+ elements.expandList.onclick()
+ assert.equal(state.get('aria-pressed'),'true')
+ assert.equal(elements.listFind.placeholder,'Search Tracked…')
+ elements.expandList.onclick()
+ assert.equal(state.get('aria-pressed'),'false')
+ assert.equal(elements.listFind.value,'ABC')
+ elements.listFind.value=''
+ let opened
+ data.document.createElement=tag=>({click(){opened=this}})
+ elements.tf.value='M'
+ data.openChartTab('EMIL')
+ assert.equal(opened.target,'_blank')
+ assert.equal(opened.rel,'noopener noreferrer')
+ assert.equal(new URL(opened.href).hash,'#chart=EMIL/M/ema/market')
+ delete data.document.createElement
+}
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
 const run=s=>vm.runInContext(s,data)
 ;(async()=>{

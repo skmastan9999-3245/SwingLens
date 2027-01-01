@@ -631,6 +631,15 @@ function renderTabs(){
   text(id,label+' '+count);$(id).setAttribute('aria-pressed',String(tab===id))
  }
 }
+function expandStocks(on){
+ $('tracking').classList.toggle('listExpanded',on)
+ const button=$('expandList')
+ button.setAttribute('aria-pressed',String(on))
+ button.title=on?'Restore strategy controls':'Use the full sidebar for this list'
+ button.textContent=on?'Show filters':'Expand list'
+ $('listFind').placeholder=on?'Search '+($(tab).textContent||'this list').replace(/ (?:[0-9]+|—)$/,'')+'…':'Search this list…'
+}
+$('expandList').onclick=()=>expandStocks($('expandList').getAttribute('aria-pressed')!=='true')
 function refreshList(){
  renderCoverage();$('all').parentNode.scrollTop=0
 }
@@ -656,7 +665,7 @@ $('all').onkeydown=e=>{
 }
 document.addEventListener('keydown',e=>{
  if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!document.querySelector('dialog[open]')&&!$('tracking').hidden&&!e.target.closest('input,textarea,select')){
-  e.preventDefault();$('tracking').classList.remove('wide');$('find').focus();$('find').select()
+  e.preventDefault();expandStocks(false);$('tracking').classList.remove('wide');$('find').focus();$('find').select()
  }
 })
 $('star').onclick=()=>chosen&&toggleWatch(chosen)
@@ -1229,6 +1238,7 @@ $('breakoutTab').onclick=()=>{
 }
 strategyUI()
 $('strategy').onchange=()=>{
+ expandStocks(false)
  chartLaunch=null
  breakout=$('strategy').value==='breakout'
  geetha=breakout||$('strategy').value==='geetha'
