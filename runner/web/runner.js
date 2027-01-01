@@ -2081,7 +2081,7 @@ function nearSegment(px,py,x1,y1,x2,y2,tolerance){
 }
 // Shared canvas typography for strategy views, comparisons, and options.
 const slChartInk=Object.freeze({
- font:'bold 12px "Segoe UI", sans-serif',paper:'#fffffff0',axis:'#374861',
+ callout:'bold 14px "Segoe UI", sans-serif',font:'bold 14px "Segoe UI", sans-serif',paper:'#fffffff0',axis:'#374861',
  rally:'#0b9279',support:'#2663b8',pivot:'#2563bc',resistance:'#8a54c5',
  entry:'#6d49be',target:'#008661',stop:'#be2847'
 })
@@ -2098,6 +2098,80 @@ function slTagColor(name,fallback){
 }
 const chartColors={up:'#089981',down:'#f23645',grid:'#f0f3fa',axis:slChartInk.axis,cross:'#758696',
  ema20:'#2962ff',ema50:'#ff9800',ema200:'#7e57c2',sma200:'#37474f',vwap:'#00897b'}
+// Price annotations use CSS pixels. Keep text clear of the full wick,
+ // including when the chart is panned, rescaled or switched to Heikin Ashi.
+function slPlaceTags(tags,rects,end,base,measure){
+ const placed=[]
+ const clamp=(n,a,b)=>Math.max(a,Math.min(n,b))
+ const priority=t=>/^(Entry|Exit|SL|2R|Target|Breakout|Retest|EMA dip)/.test(t)?0:/^Past /.test(t)?2:1
+ const intersects=(q,l,t,r,b)=>q.l<r&&q.r>l&&q.t<b&&q.b>t
+ for(const [title,ax,ay,color] of tags.slice().sort((a,b)=>priority(a[0])-priority(b[0])).slice(0,36)){
+  if(!Number.isFinite(ax+ay)||ax<0||ay<0||ax>end||ay>base)continue
+  const w=measure(title)+14
+  if(w>end-8||base<28)continue
+  const below=/^(Support|SL|Retest|Entry|Sweep)/.test(title)
+  let best=null
+  for(let d=0;d<=Math.max(end,base);d+=22){
+   if(best&&d>best.cost+35)break
+   const tryBox=(dx,dy)=>{
+    const l=clamp(ax+dx-w/2,4,end-w-4),r=l+w
+    const t=clamp(ay+dy-10,4,base-24),b=t+20
+    const sx=clamp(ax,l,r),sy=clamp(ay,t,b)
+    const dist=Math.hypot(sx-ax,sy-ay)
+    if(dist<24||best&&dist>=best.cost)return
+    if(placed.some(q=>intersects(q,l-5,t-4,r+5,b+4)))return
+    let cost=dist+((below?sy<ay:sy>ay)?16:0)+Math.abs(dx)*.04
+    for(const q of rects){
+     if(q.l>Math.max(r,ax)+5)break
+     if(q.r<Math.min(l,ax)-5)continue
+     if(intersects(q,l-4,t-5,r+4,b+5))return
+     if(Math.abs(sx-ax)>8){
+      const f=((q.l+q.r)/2-ax)/(sx-ax),y=ay+(sy-ay)*f
+      if(f>.02&&f<1&&y>=q.t&&y<=q.b)cost+=7
+     }
+    }
+    for(const q of placed){
+     for(let i=1;i<=5;i++){
+      const xx=ax+(sx-ax)*i/6,yy=ay+(sy-ay)*i/6
+      if(xx>=q.l&&xx<=q.r&&yy>=q.t&&yy<=q.b){cost+=75;break}
+     }
+    }
+    if(!best||cost<best.cost)best={title,color,ax,ay,sx,sy,l,t,r,b,cost}
+   }
+   for(const sign of [1,-1]){
+    const h=sign*(36+d),v=sign*(w/2+30+d)
+    tryBox(0,h);tryBox(v,0)
+    for(const side of [1,-1]){
+     tryBox(side*(w/2+19+d*.7),h*.8)
+     tryBox(v,side*20)
+     tryBox(side*(w/2+8),h)
+    }
+   }
+  }
+  if(best)placed.push(best)
+  if(placed.length>=32)break
+ }
+ return placed
+}
+function slPaintTags(ctx,tags,rects,end,base){
+ if(!tags.length)return
+ ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
+ ctx.font=slChartInk.callout;ctx.textAlign='left';ctx.textBaseline='middle';ctx.setLineDash([])
+ const placed=slPlaceTags(tags,rects,end,base,t=>ctx.measureText(t).width)
+ for(const {ax,ay,sx,sy,color} of placed){
+  const length=Math.hypot(ax-sx,ay-sy),u=(ax-sx)/length,v=(ay-sy)/length
+  const tx=ax-u*4,ty=ay-v*4
+  ctx.strokeStyle=color;ctx.lineWidth=1.2;ctx.lineCap='round'
+  ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(tx,ty)
+  ctx.moveTo(tx-6*u+3*v,ty-6*v-3*u);ctx.lineTo(tx,ty);ctx.lineTo(tx-6*u-3*v,ty-6*v+3*u);ctx.stroke()
+ }
+ ctx.lineJoin='round';ctx.lineWidth=2;ctx.strokeStyle='#ffffffeb'
+ for(const {l,t,title,color} of placed){
+  ctx.strokeText(title,l+7,t+10)
+  ctx.fillStyle=color;ctx.fillText(title,l+7,t+10)
+ }
+ ctx.restore()
+}
 function draw(){
  $('patternKey').hidden=true
  $('tradeReview').hidden=true
@@ -2217,7 +2291,8 @@ function draw(){
   if(axis){
    ctx.fillStyle=c;ctx.fillRect(px,py-8,len,16);ctx.fillStyle='#fff'
   }else{
-   whiteTag(px,py-9,len,18)
+   ctx.save();ctx.lineJoin='round';ctx.lineWidth=2;ctx.strokeStyle='#ffffffeb'
+   ctx.strokeText(s,px+5,py+4);ctx.restore()
    ctx.fillStyle=shape?'#242936':slTagColor(s,c)
   }
   ctx.fillText(s,px+5,py+4)
@@ -2251,7 +2326,7 @@ function draw(){
  }
  // Consolidate successive observations of one impulse. A confirmed
  // breakout takes priority over the earlier developing base on the chart.
- const annotationSpace=[]
+ const callouts=[]
  const breakoutDrawings=[]
  if(detailed&&breakout){
   const now=ex||r.setup
@@ -2269,15 +2344,8 @@ function draw(){
   ctx.save()
   ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
   const px=t=>x(pos.get(t)),ink=slChartInk.pivot,wine=slChartInk.resistance,teal=slChartInk.rally
-  const tags=annotationSpace
   function note(caption,at,py,color){
-   const size=ctx.measureText(caption).width+12
-   const left=Math.max(1,Math.min(end-size,at-size/2))
-   for(const shift of [0,-19,19,-38,38]){
-    const row=py+shift
-    if(row<10||row>base-10||tags.some(([a,b,y])=>a<left+size&&b>left&&Math.abs(row-y)<18))continue
-    tags.push([left,left+size,row]);label(caption,left,row,color);break
-   }
+   callouts.push([caption,at,py,slTagColor(caption,color)])
   }
   // Sparse charts can still show a prior range. It is never an entry,
   // breakout event or an input to the screener.
@@ -2291,7 +2359,7 @@ function draw(){
     for(const [bar,key,name] of [[hi,2,'Resistance'],[lo,3,'Support']]){
      const at=px(bar[0]),py=y(bar[key])
      line(at,py,right,py,slTagColor(name,'#718397'),[4,4])
-     note(name+' '+fmt(bar[key]),(at+right)/2,Math.max(12,Math.min(base-12,py+(key===2?-14:14))),'#51687d')
+     note(name+' '+fmt(bar[key]),(at+right)/2,py,'#51687d')
     }
     $('patternKey').hidden=false
    }
@@ -2324,22 +2392,22 @@ function draw(){
     ctx.setLineDash([4,3]);ctx.strokeStyle=wine;ctx.lineWidth=1.6;ctx.stroke();ctx.setLineDash([])
    }
    if(step>=5||p===now||hover>=0&&hover>=left&&hover<=right){
-    note(p.kind,mid,Math.min(base-12,floor+20),ink)
+    note(p.kind,mid,floor,ink)
     const roof=p.lines.length?Math.min(top,y(p.lines[0][1])):top
-    note((p.lines.length?'Trendline ':'Resistance ')+fmt(p.pivot),mid,Math.max(12,roof-15),wine)
-    if(p.kind!=='Tight range'&&p.tight<=6&&right<end&&right-left>160)note('Tight range',box,low+17,teal)
+    note((p.lines.length?'Trendline ':'Resistance ')+fmt(p.pivot),mid,roof,wine)
+    if(p.kind!=='Tight range'&&p.tight<=6&&right<end&&right-left>160)note('Tight range',box,low,teal)
    }
-   if(step>=5&&p.sweep&&visible(p.sweep[0]))note('Sweep',px(p.sweep[0]),y(p.sweep[1])+16,wine)
+   if(step>=5&&p.sweep&&visible(p.sweep[0]))note('Sweep',px(p.sweep[0]),y(p.sweep[1]),wine)
    if(step>=5&&p.retest&&visible(p.retest[0])){
     const at=px(p.retest[0])
     ctx.fillStyle='#087c6920';ctx.fillRect(right,top-5,at-right+step,10)
-    line(right,top,at,top,teal,[3,3]);note('Retest',at,top+18,teal)
+    line(right,top,at,top,teal,[3,3]);note('Retest',at,top,teal)
    }
    if(p.hint&&step>=6&&p.swings.every(([t])=>pos.has(t))){
     const letters=p.swings.length===6?'012345':p.swings.length===5?'XABCD':'ABCD'
     p.swings.forEach(([t,v],idx)=>{
      if(idx)line(px(p.swings[idx-1][0]),y(p.swings[idx-1][1]),px(t),y(v),'#8057a7',[3,3])
-     if(visible(t))note(letters[idx],px(t),y(v)-10,'#8057a7')
+     if(visible(t))note(letters[idx],px(t),y(v),'#8057a7')
     })
     note(p.hint,mid,top-38,'#8057a7')
    }
@@ -2402,11 +2470,7 @@ function draw(){
    }
    if(accent&&!p.opened&&peak>=0&&peak<a.length){
     const caption=(tinted?'Price only · ':'')+'+'+p.rally.toFixed(1)+'% · '+p.days+' bars'
-    const len=ctx.measureText(caption).width+10
-    const at=Math.max(2,Math.min(end-len-3,right-len/2))
-    const top=Math.max(11,y(high)-17)
-    label(caption,at,top,blue)
-    annotationSpace.push([at,at+len,top])
+    callouts.push([caption,right,y(high),blue])
    }
    if(hit===q&&!p.opened){
     const baseLine=p.stage==='Rally'?'':'\nBase −'+(100*(1-floor/high)).toFixed(1)+'%   ·   Low ₹'+fmt(floor)+'   ·   Pivot ₹'+fmt(p.pivot)
@@ -2524,21 +2588,11 @@ function draw(){
   edge=px+size+15
  })
  if(detailed){
-  const occupied=annotationSpace
   const cursor=hover<0?-1:index(hover)
   const blue=slChartInk.entry,red=slChartInk.stop,green=slChartInk.target,purple=slChartInk.resistance
   const stamps=[]
   function tag(name,value,at,color){
-   const caption=name+' '+fmt(value),size=ctx.measureText(caption).width+10
-   const left=Math.max(0,Math.min(end-size,at))
-   const py=y(value)
-   for(const delta of [0,-18,18,-36,36]){
-    const top=py+delta
-    if(top<9||top>base-9||occupied.some(([x1,x2,y1])=>left<x2+3&&left+size>x1-3&&Math.abs(top-y1)<17))continue
-    occupied.push([left,left+size,top])
-    label(caption,left,top,color)
-    return
-   }
+   callouts.push([name+' '+fmt(value),Math.max(1,at),y(value),color])
   }
   for(const t of trades){
    const begin=pos.get(t.opened),finish=t.day?pos.get(t.day):all.length-first-1
@@ -2587,29 +2641,30 @@ function draw(){
    const at=x(pos.get(active.signal))
    line(at,0,at,base,purple,[2,5])
    const caption=(active.pattern?'Pattern ':'Signal ')+displayDate(active.signal)
-   const size=ctx.measureText(caption).width+10
-   const left=Math.max(0,Math.min(end-size,at-size/2))
-   occupied.push([left,left+size,12])
-   label(caption,left,12,purple)
+   callouts.push([caption,at,y(a[pos.get(active.signal)][2]),purple])
   }
   stamps.sort((a,b)=>Number(b[4])-Number(a[4])).forEach(args=>tag(...args))
  }
- const used=[]
  for(const [title,value,color] of levels){
   const py=y(value)
   if(py<0||py>base)continue
   line(0,py,end,py,color,[5,4],title)
-  let tag=py
-  while(used.some(k=>Math.abs(k-tag)<17))tag+=17
-  if(tag>base){tag=py;while(used.some(k=>Math.abs(k-tag)<17))tag-=17}
-  used.push(tag);label(title+' '+fmt(value),end-(v?.maxEntry?134:100),tag,color)
+  callouts.push([title+' '+fmt(value),Math.min(end-4,x(a.length-1)),py,slTagColor(title,color)])
   if(title==='Entry'||title==='Exit'){
    const day=title==='Exit'?ex.day:ex?.opened||r.opened
    const i=a.findIndex(b=>b[0].slice(0,10)===day)
    if(i>=0&&(title!=='Exit'||a[i][0].length===10)){ctx.beginPath();ctx.fillStyle=color;ctx.arc(x(i),py,4,0,Math.PI*2);ctx.fill()}
   }
  }
- dyDesk?.overlay(pos,x,y,end,base)
+ dyDesk?.overlay(pos,x,y,end,base,callouts,a)
+ if(callouts.length){
+  const half=Math.max(2,step*.35)
+  const rects=a.map((bar,i)=>{
+   const high=ha?studies[i].ha[1]:bar[2],low=ha?studies[i].ha[2]:bar[3]
+   return {l:x(i)-half,r:x(i)+half,t:y(high),b:y(low)}
+  })
+  slPaintTags(ctx,callouts,rects,end,base)
+ }
  const last=a.at(-1),py=y(last[4]),lc=last[4]>=last[1]?chartColors.up:chartColors.down
  if(py>=0&&py<base){line(0,py,end,py,lc,[2,4]);label(fmt(last[4]),end,py,lc,true)}
  const i=hover<0?a.length-1:index(hover),b=a[i]
@@ -2856,7 +2911,9 @@ function drawTile(canvas,rows){
  const lo=Math.min(...rows.map(b=>b[3])),hi=Math.max(...rows.map(b=>b[2]))
  const step=(w-12)/rows.length,y=v=>8+(h-38)*(hi-v)/(hi-lo||1)
  g.fillStyle=slChartInk.axis;g.font=slChartInk.font
- g.fillText(rows[0][0],5,h-5);g.fillText(rows.at(-1)[0],w-g.measureText(rows.at(-1)[0]).width-5,h-5)
+ const right=w-g.measureText(rows.at(-1)[0]).width-5
+ if(right>g.measureText(rows[0][0]).width+12)g.fillText(rows[0][0],5,h-5)
+ g.fillText(rows.at(-1)[0],Math.max(4,right),h-5,Math.max(1,w-8))
  rows.forEach(([,o,high,low,c],i)=>{
   const x=6+(i+.5)*step
   g.fillStyle=c>=o?'#008b72':'#dc5059'
@@ -3228,7 +3285,10 @@ function installDhanayoga(){
  #dyList small{color:#425772;font:12px "Segoe UI",sans-serif}
  #dyList button>:nth-child(even){text-align:right}
  #dyList b{color:#007960;font-size:13px}
- #dyList [data-stage=Exit] b{color:#934b23}
+ #dyList [data-stage=Exit] b{color:#934b23;font-size:14px}
+ #dyList [data-outcome="Target hit"] b{color:#00765e}
+ #dyList [data-outcome="SL hit"] b{color:#be2847}
+ #dyList [data-outcome="Time exit"] b{color:#465772}
  #dyDetail{background:#e7f9f5;color:#134940;white-space:pre-line}
  #dyNotes{max-height:32%;overflow:auto;background:white}
  #dyNotes summary{font-weight:700;cursor:pointer}
@@ -3281,7 +3341,9 @@ function installDhanayoga(){
   const filter=$('dyStage'),old=filter.value
   const entries=list.filter(r=>r.p.entry>0&&r.p.opened&&!r.p.ended).sort((a,b)=>b.p.opened.localeCompare(a.p.opened))
   const pending=list.filter(r=>!r.p.entry&&['Breakout','Dip'].includes(r.p.stage))
-  const groups=new Map([['All',list],['Active entries',entries],['Pending',pending],['Exit',past],...stages.map(k=>[k,list.filter(r=>r.p.stage===k)])])
+  const outcome=p=>p.reason==='30 bars'?'Time exit':p.reason||'Exit'
+  const outcomes=mode==='dip'?['Time exit']:['Target hit','SL hit','Pivot lost','Time exit']
+  const groups=new Map([['All',list],['Active entries',entries],['Pending',pending],['Exit',past],...outcomes.map(k=>[k,past.filter(r=>outcome(r.p)===k)]),...stages.map(k=>[k,list.filter(r=>r.p.stage===k)])])
   const names={All:'Current',Pending:mode==='dip'?'Dip · Pending':'Breakout · Pending'}
   filter.replaceChildren(...Array.from(groups,([k,v])=>new Option((names[k]||k)+' · '+v.length,k)))
   filter.value=groups.has(old)?old:'All'
@@ -3289,8 +3351,8 @@ function installDhanayoga(){
   const host=$('dyList');host.replaceChildren()
   for(const {s,p,close} of visible){
    const row=document.createElement('button')
-   row.dataset.signal=p.day;row.dataset.symbol=s;row.dataset.stage=p.stage;row.setAttribute('aria-current',String(s===chosen&&p.day===review?.p.day))
-   for(const [tag,v] of [['span',s],['b',p.stage],['small',filter.value==='Active entries'?'Entry '+displayDate(p.opened):p.reason||p.kind],['small',p.ended?displayDate(p.ended):'₹'+fmt(filter.value==='Active entries'?p.entry:close)]]){
+   row.dataset.signal=p.day;row.dataset.symbol=s;row.dataset.stage=p.stage;row.dataset.outcome=p.ended?outcome(p):'';row.setAttribute('aria-current',String(s===chosen&&p.day===review?.p.day))
+   for(const [tag,v] of [['span',s],['b',p.ended?outcome(p):p.stage],['small',p.ended?'₹'+fmt(p.entry)+' → ₹'+fmt(p.fill):filter.value==='Active entries'?'Entry '+displayDate(p.opened):p.reason||p.kind],['small',p.ended?displayDate(p.ended):'₹'+fmt(filter.value==='Active entries'?p.entry:close)]]){
     const el=document.createElement(tag);el.textContent=v;row.append(el)
    }
    row.onclick=()=>pickStock({s,p,close});host.append(row)
@@ -3401,7 +3463,7 @@ function installDhanayoga(){
  $('dyStage').onchange=()=>render(true);$('dySearch').oninput=()=>render(false)
  $('dyRefresh').onclick=scan
  for(const m of pane.querySelectorAll('[data-dy]'))m.onclick=()=>switchMode(m.dataset.dy)
- function overlay(pos,x,y,end,base){
+ function overlay(pos,x,y,end,base,tags,visibleBars){
   if(!active()||$('tf').value!==tf()||!$('marks').checked)return
   const p=selected()?.p
   if(!p)return
@@ -3413,7 +3475,6 @@ function installDhanayoga(){
   }
   ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
   const pt=d=>x(pos.get(d)??NaN)
-  const tags=[]
   if(p.origin&&p.bottom&&pos.has(p.origin)&&pos.has(p.day)){
    const left=pt(p.origin),right=pt(p.day)
    ctx.fillStyle='#3979bc10';ctx.fillRect(left,y(p.pivot),right-left,y(p.bottom)-y(p.pivot))
@@ -3425,7 +3486,10 @@ function installDhanayoga(){
    const tail=extend?Math.max(x2,pt(p.day)):x2
    ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.setLineDash([])
    ctx.moveTo(x1,y1);ctx.lineTo(tail,y2+(tail-x2)*(y2-y1)/(x2-x1));ctx.stroke()
-   if(x2>0&&x1<end)tags.push([label,Math.max(3,x1),y1,color])
+   if(x2>0&&x1<end){
+    const mx=(Math.max(0,x1)+Math.min(end,x2))/2
+    tags.push([label,mx,y1+(mx-x1)*(y2-y1)/(x2-x1),color])
+   }
   }
   segment(p.run,slChartInk.rally,'Rally')
   segment(p.support,slChartInk.support,'Support',true)
@@ -3435,7 +3499,7 @@ function installDhanayoga(){
    const a=pt(day),z=y(price),stop=p.ended?pt(p.ended):end
    if(a>end||stop<0)continue
    ctx.strokeStyle=color;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(a,z);ctx.lineTo(stop,z);ctx.stroke()
-   tags.push([name+' '+fmt(price),Math.min(end-100,Math.max(4,a)),z,color])
+   tags.push([name+' '+fmt(price),Math.max(4,a),z,color])
   }
   for(const [day,value,color] of [[p.opened,p.entry,slChartInk.entry],[p.ended,p.fill,p.reason==='Target hit'?slChartInk.target:slChartInk.stop]]){
    if(!day||!value||!pos.has(day))continue
@@ -3446,16 +3510,10 @@ function installDhanayoga(){
    if(!label||!pos.has(day))continue
    const xx=pt(day)
    if(xx<0||xx>end)continue
-   ctx.strokeStyle=color;ctx.setLineDash([2,5]);ctx.beginPath();ctx.moveTo(xx,0);ctx.lineTo(xx,base);ctx.stroke()
-   tags.push([label,xx,20,color])
-  }
-  ctx.font=slChartInk.font;ctx.textAlign='left';ctx.textBaseline='middle'
-  const used=[]
-  for(const [title,left,top,color] of tags){
-   if(top<0||top>base)continue
-   const w=ctx.measureText(title).width+10,l=Math.max(0,Math.min(left,end-w));let t=Math.max(10,top-10)
-   while(used.some(([u,v,r])=>l<u+r&&l+w>u&&Math.abs(t-v)<19))t+=19
-   used.push([l,t,w]);ctx.fillStyle=slChartInk.paper;ctx.fillRect(l,t-9,w,18);ctx.fillStyle=color;ctx.fillText(title,l+5,t)
+   const candle=visibleBars[pos.get(day)]
+   if(!candle)continue
+   const target=label.startsWith('Exit ')?p.fill:label==='Retest'?candle[3]:candle[2]
+   tags.push([label,xx,y(target),color])
   }
   ctx.restore()
  }
