@@ -6,6 +6,21 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_declining_pullback(self):
+        import breakout
+        bars=[[str(i),100,102,99,101,1000] for i in range(12)]
+        bars.extend([[str(i+12),h-2,h,h-5,h-3,v] for i,(h,v) in enumerate(
+            [(115,1200),(130,3000),(126,300),(124,300),(122,300),(120,300)])])
+        line=breakout.pullback('TEST','Small',bars)
+        self.assertEqual(line['pivot'],117.5)
+        self.assertIsNone(line['lines'][0][2])
+        for v,stage in [(300,'Price Break'),(5000,'Breakout')]:
+            p=breakout.setup('TEST','Small',bars+[['18',117,120,116,119,v]])
+            self.assertEqual(p['pivot'],line['pivot'])
+            self.assertEqual(p['stage'],stage)
+        bars[-1][5]=10000
+        self.assertIsNone(breakout.pullback('TEST','Small',bars))
+
     def test_period_breakout_at_close_only(self):
         from datetime import date
         from period_replay import calculate

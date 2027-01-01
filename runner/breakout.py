@@ -45,7 +45,7 @@ def context(rows):
         return direction+' ABCD-like',pts[-4:]
     return '',[]
 
-def setup(symbol,cap,rows):
+def classic(symbol,cap,rows):
     # Last bar is the test. Every pivot, support and trendline uses earlier bars.
     if len(rows)<16:return
     b=rows[:-1]
@@ -125,6 +125,56 @@ def setup(symbol,cap,rows):
         floor=floor[3],sweep=sweep,hint=hint,swings=swings,box=b[-5][0],boxHigh=max(r[2] for r in b[-5:]),
         preferred=bool(sweep or ratio>=1.4))
 
+def pullback(symbol,cap,b,day=None):
+    """Project both wick envelopes one candle forward using closed bars only."""
+    end=len(b)
+    for size in (20,15,10,7,5):
+        if end<size+3:continue
+        left=end-size
+        j=max(range(left,left+max(1,size//3)),key=lambda i:b[i][2])
+        peak=b[j][2]
+        u=min(range(max(0,j-12),j),key=lambda i:b[i][3])
+        low=b[u][3]
+        if low<=0 or peak<low*1.15:continue
+        floor=min(r[3] for r in b[j+1:])
+        if not peak*.70<=floor<=peak*.98:continue
+        impulse=avg(b[u:j+1],5)
+        quiet=avg(b[-3:],5)
+        if not 0<quiet<.8*impulse:continue
+        m=max((b[i][2]-peak)/(i-j) for i in range(j+2,end))
+        if m>=-.001*peak or b[j+1][2]>peak+m+.001*peak:continue
+        pivot=peak+m*(end-j)
+        support=min(r[3] for r in b[-5:])
+        if pivot<=support or b[-1][4]>pivot-m:continue
+        n=min((b[i][3]-low)/(i-u) for i in range(u+1,end))
+        lines=[[b[j][0],peak,day,pivot]]
+        if n>0:
+            # Stop at the last real candle if the projected lines converge.
+            if low+n*(end-u)<pivot:lines.append([b[u][0],low,day,low+n*(end-u)])
+            else:lines.append([b[u][0],low,b[-1][0],low+n*(end-1-u)])
+        return dict(s=symbol,cap=cap,breakout=True,kind='Pullback trendline',
+            start=[b[j][0],peak],peak=[b[j][0],peak],pivot=pivot,support=support,
+            baseline=avg(b[-50:],5),period=min(len(b),50),curves=[],lines=lines,
+            pullbackBars=size,rally=100*(peak/low-1),dry=quiet/impulse)
+
+def setup(symbol,cap,rows):
+    old=classic(symbol,cap,rows)
+    if len(rows)<16 or old and old['stage']=='Breakout':return old
+    day,o,h,l,c,v=rows[-1][:6]
+    b=rows[:-1]
+    if c<=o or h<=l or min(l,v)<=0:return old
+    p=pullback(symbol,cap,b,day)
+    if not p or c<=p['pivot']:return old
+    ratio=v/p['baseline']
+    checks=[]
+    if ratio<1.4:checks.append('Volume below 1.4×')
+    if c>1.03*p['pivot']:checks.append('Above 3% zone')
+    if c<l+.7*(h-l):checks.append('Weak close')
+    if c<=avg(b[-20:],4) or len(b)>=50 and c<=avg(b[-50:],4):checks.append('Below average')
+    if p['support']<.88*p['pivot']:checks.append('Wide stop')
+    return dict(p,stage='Price Break' if checks else 'Breakout',asof=day,
+                close=c,volume=ratio,checks=' · '.join(checks),preferred=not checks)
+
 def replay(symbol,cap,bars,history=True):
     records=[]; latest=None; previous=None; last_signal=-100
     # A 30-session cooldown follows each raw trigger. The extra 30 bars make
@@ -176,6 +226,9 @@ async def run(lens,state):
             else:
                 latest,records=await asyncio.to_thread(replay,symbol,cap,rows,False)
                 if latest:state['rows' if latest.get('signal') else 'watching'].append(latest)
+                if not any(p.get('signal') and p['signal']>=rows[-30:][0][0] for p in records):
+                    trigger=pullback(symbol,cap,rows)
+                    if trigger:state.setdefault('triggers',[]).append(trigger)
                 since=rows[max(0,len(rows)-30)][0]
                 state['exits'].extend(p for p in records if p.get('day') and p['day']>=since)
             state['done']+=1
@@ -194,7 +247,7 @@ def snapshot(lens):
         old=getattr(lens,'breakout_task',None)
         if old:old.cancel()
         state=lens.breakout=dict(generation=lens.geetha_generation,asof=lens.last,status='Scanning bases and volume',
-            busy=True,complete=False,total=len(lens.caps),done=0,missing=0,rows=[],watching=[],exits=[])
+            busy=True,complete=False,total=len(lens.caps),done=0,missing=0,rows=[],watching=[],exits=[],triggers=[])
         lens.breakout_task=asyncio.create_task(run(lens,state))
     return state
 
@@ -204,7 +257,7 @@ async def history(lens,s,markers):
     if not source:return {'error':'Load the daily chart first'}
     page=await lens.chart_history(s,source,'D')
     bars=[r[:6] for r in page['bars'] if r[0]<=lens.last]
-    key=signature('breakout-1',bars,lens.caps.get(s))
+    key=signature('breakout-2',bars,lens.caps.get(s))
     slot='breakout:'+s
     records=await asyncio.to_thread(lens.scans.read,slot,key)
     if records is None:

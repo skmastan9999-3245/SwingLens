@@ -138,7 +138,18 @@ const run=s=>vm.runInContext(s,data)
  }
  console.log('Date, stale price scale, historical overlays and level toggles passed')
  elements.breakoutTab.onclick()
+ elements.showVolume.checked=false
+ elements.showVolume.onchange()
+ assert.equal(elements.vol.checked,false)
  elements.vol.checked=true
+ elements.vol.onchange()
+ assert.equal(elements.showVolume.checked,true)
+ run(`rawDesk={now:Date.parse('2027-01-01T06:00:00Z')/1000};scanG={asof:'2026-12-31'}`)
+ assert.equal(run(`livePullback({tick:rawDesk.now,live:true,price:110,trigger:{pivot:100,lines:[]}}).stage`),'Live Breakout')
+ for(const [live,price] of [[false,110],[true,100]]){
+  assert.equal(run(`livePullback({tick:rawDesk.now,live:${live},price:${price},trigger:{pivot:100,lines:[]}})`),undefined)
+ }
+ run('rawDesk=null;scanG=null')
  assert.equal(elements.strategy.value,'breakout')
  assert.equal(run('scanPath()'),'/api/breakout')
  assert.equal(run('stages.saved'),'Breakout Soon')
@@ -180,10 +191,11 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(run('pastBases.length'),0)
  assert.equal(run('breakout'),false)
  run(`geetha=true;breakout=false;rawDesk={lens:{asof:fixture[119][0],coverage:[{s:'TEST',price:100,prev:90}]}};
-   universe=[{...rawDesk.lens.coverage[0]}];renderCoverage=()=>{};chosen='TEST';
+   universe=[{...rawDesk.lens.coverage[0],dayVolume:98765432}];renderCoverage=()=>{};chosen='TEST';
    chartData=structuredClone(fixture);$('tf').value='D'
    paint=()=>liveBar({...universe[0],bars:chartData})
    updateTicks([['TEST',Date.parse(fixture[119][0]+'T06:00:00Z')/1000,225]])`)
+ assert.equal(run("chartData.at(-1)[5]"),98765432)
  assert.equal(run("chartData.at(-1)[4]"),225)
  assert.equal(run("chartData.at(-1)[2]"),225)
  assert.equal(run("rawDesk.lens.coverage[0].price"),225)

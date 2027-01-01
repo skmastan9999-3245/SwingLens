@@ -13,7 +13,7 @@
 <div class="strategyRow"><label for="strategy">Strategy</label><select id="strategy"><option value="ema">EMA20</option><option value="geetha">VWAP - Geetha</option><option value="breakout">Breakout Stocks</option></select></div>
 <div id="scanG" role="status" hidden></div>
 <progress id="historyProgress" aria-label="Daily history and scan progress" hidden></progress>
-<nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button><button id="strengthTab" hidden>Strength</button><button id="watchTab" hidden>Watchlist</button></nav>
+<nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button><button id="liveBreak" hidden>Live Breakout</button><button id="priceBreak" hidden>Price Break</button><button id="strengthTab" hidden>Strength</button><button id="watchTab" hidden>Watchlist</button></nav>
 <div id="strengthControls" hidden>
 <div><strong>Daily strength</strong><select id="strengthFilter" aria-label="Strength filter"><option value="pass">All matches</option><option value="confirmed">Confirmed only</option><option value="all">All candidates</option><option value="unknown">Missing data</option></select></div>
 <span id="strengthStatus" role="status"></span>
@@ -33,7 +33,7 @@
 <select id="tool" aria-label="Drawing tool"><option value="pan">✥  Pan</option><option value="edit">Edit points</option><option value="erase">Erase drawing</option><option value="line">Trend line</option><option value="ray">Ray</option><option value="level">Horizontal</option><option value="date">Vertical</option><option value="box">Rectangle</option><option value="fib">Fibonacci</option><option value="measure">Measure</option><option value="pen">Freehand</option><option value="note">Text</option></select>
 <input type="color" id="ink" value="#316bd5" title="Drawing colour" aria-label="Drawing colour">
 <button id="undo" title="Undo drawing">↶</button><button id="redo" title="Redo drawing">↷</button><button id="clear">Clear</button>
-<select id="patternScope" aria-label="Pattern timeframe" hidden><option value="native">Chart patterns</option><option value="daily">Daily overlay</option></select><button id="compare" title="Compare daily charts">▦ Compare</button><button id="studies">ƒx Indicators</button><button id="options">Chart settings</button><label><input type="checkbox" id="marks" checked>Levels</label>
+<select id="patternScope" aria-label="Pattern timeframe" hidden><option value="native">Chart patterns</option><option value="daily">Daily overlay</option></select><button id="compare" title="Compare daily charts">▦ Compare</button><button id="studies">ƒx Indicators</button><button id="options">Chart settings</button><label><input type="checkbox" id="marks" checked>Levels</label><label><input type="checkbox" id="showVolume" checked>Volume</label>
 </div>
 <details id="strengthCard" hidden><summary id="strengthTitle"></summary><div id="strengthDetail"></div><a id="filingLink" hidden target="_blank" rel="noopener noreferrer">NSE filing ↗</a></details>
 <div class="legend"><span id="savedState"></span><span id="ohlc"></span></div>
@@ -134,6 +134,7 @@
 <p>Model entry at the next open · Target +14% · Stop −7% · Exit after 30 sessions.</p></div>
 <div id="breakoutRules" hidden>
 <p>Daily model · Long setups only. Scan rounded bases, cups with handles, tight ranges, triangles, pennants and wedges. Short history does not verify an IPO. Swing labels are approximate context. No footprint data.</p>
+<p>After a rally of at least 15%, we check 5, 7, 10, 15 and 20 bars for falling resistance and a 2–30% pullback. Average volume over the last three bars must fall below 80% of rally volume. Live Breakout tracks fresh intraday prices above that line. Price Break marks a green close over the line that missed confirmation. Neither creates a plan.</p>
 <p>Breakout Soon requires price within 3% below resistance, a five-bar range up to 6% and price above recent averages. Breakout requires a green close in the top 30%, up to 3% above resistance, with ≥1.4× prior volume (up to 50 bars). Retest marks a later dip near the pivot and a close back above it.</p>
 <p>Model entry at the next open within 0–3% above the pivot. Stop at five-bar support. Exit on stop, failed close, weak follow-through by day three or after 30 bars. Half at 2R, trailing balance, 3R reference. 30 sessions between raw triggers. No orders.</p></div>
 <div id="geethaRules" hidden><p>Rally requires a 15% impulse. Consolidation tracks a 2–30% pullback. Ready requires a tightening, quiet base near resistance. Breakout lists confirmed and open plans. A close above the five-bar pivot must be within 3%, green, in the top 30% of the candle and at least 1.4× prior 50-day volume.</p>

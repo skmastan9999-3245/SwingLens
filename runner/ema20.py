@@ -535,7 +535,7 @@ class Lens:
             if source in ('Snapshot','Quote fetched'):
                 prev=self.quote_prev.get(s) or prev
             coverage[s]=dict(s=s,marketCap=self.market.get(s,[None])[0],prev=prev,cap=self.caps.get(s,"NSE"),live=fresh,price=price,tick=stamp,source=source,
-                stream=s in selected,match=s in matched,history=bars[-1][0] if bars else None)
+                dayVolume=q.get('volume') if fresh else None,stream=s in selected,match=s in matched,history=bars[-1][0] if bars else None)
             if source=='Stale' and date==today and last_price:
                 coverage[s]['lastPrice']=last_price
         clock=datetime.fromtimestamp(now,IST)
