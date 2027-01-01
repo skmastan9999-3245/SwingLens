@@ -33,6 +33,10 @@ async def test():
     assert desk.resolve('CRUDEOIL',{'MCX:CRUDEOIL27JANFUT':(100,100),'MCX:CRUDEOILM27JANFUT':(90,10)},40)=='MCX:CRUDEOIL27JANFUT'
     lens.limit=5000
     root='NSE:NIFTY50-INDEX'
+    assert desk.parse_tick({'symbol':root,'ltp':25042},600)==[root,600,25042,True]
+    assert desk.parse_tick({'symbol':root,'ltp':25042,'exch_feed_time':599},600)==[root,599,25042,False]
+    assert desk.parse_tick({'symbol':contract,'ltp':98},600) is None
+    assert desk.parse_tick({'symbol':contract,'ltp':98,'last_traded_time':990},600) is None
     d.symbols=[contract,root]
     d.worker=asyncio.create_task(asyncio.sleep(60))
     frames=d.frames(lens,contract,root)

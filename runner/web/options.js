@@ -39,35 +39,65 @@ const openOptions=(()=>{
   refreshInbox()
   if(desktop)try{new Notification(row.s+' · '+kind,{body,tag:id})}catch{}
  }
- function chart(id,rows){
-  const g=el(id),data=rows.slice(-52).map(b=>[stamp(b[0]).slice(-5),...b.slice(1)])
-  if(!data.length){g.width=1;return}
-  drawTile(g,data)
+ const money=new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})
+ const priceText=x=>Number.isFinite(x)?money.format(x):'—'
+ const cursor={}
+ function chart(id,rows,forming){
+  const g=el(id),w=g.clientWidth,h=g.clientHeight
+  const data=rows.slice(-52),last=data.at(-1)
+  const selected=cursor[id]==null?last:data[Math.floor(cursor[id]*data.length)]||last
+  put(id+'Label',selected?stamp(selected[0])+'  '+(selected===last&&forming?'Partial':selected===previousBar[chain?.root]||selected===previousBar[row?.s]?'Unconfirmed':'Closed')+'   O '+priceText(selected[1])+'   H '+priceText(selected[2])+'   L '+priceText(selected[3])+'   C '+priceText(selected[4]):'Waiting for candles')
+  if(!last){g.width=1;return}
+  if(!(w>120&&h>80))return
+  const d=devicePixelRatio||1,ctx=g.getContext('2d')
+  if(g.width!==Math.round(w*d)||g.height!==Math.round(h*d)){g.width=Math.round(w*d);g.height=Math.round(h*d)}
+  ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h)
+  const lo=Math.min(...data.map(b=>b[3])),hi=Math.max(...data.map(b=>b[2]))
+  const span=Math.max(.05,hi-lo),mid=(hi+lo)/2
+  const end=w-76,step=end/data.length,x=i=>(i+.5)*step,y=p=>(h-22)/2+(mid-p)*(h-54)/span
+  ctx.font='11px system-ui';ctx.textBaseline='middle'
+  for(let i=0;i<=4;i++){
+   const price=mid+span*(.5-i/4),py=y(price)
+   ctx.fillStyle='#e8edf4';ctx.fillRect(0,py,end,1)
+   if(Math.abs(py-y(last[4]))>16){ctx.fillStyle='#65738a';ctx.fillText(priceText(price),end+6,py)}
+  }
+  data.forEach(([t,o,high,low,c],i)=>{
+   const px=x(i),cw=Math.max(1,Math.min(12,step*.68))
+   ctx.fillStyle=c>=o?'#089981':'#ef5350'
+   ctx.fillRect(px-.5,y(high),1,Math.max(1,y(low)-y(high)))
+   ctx.fillRect(px-cw/2,Math.min(y(o),y(c)),cw,Math.max(1,Math.abs(y(o)-y(c))))
+   if(!i||i===data.length-1||i%Math.ceil(70/step)===0&&px<end-60){
+    ctx.fillStyle='#65738a';ctx.fillText(stamp(t).slice(-5),Math.max(0,px-15),h-10)
+   }
+  })
+  const py=y(last[4])
+  ctx.fillStyle=forming?'#1265b3':'#51647c'
+  for(let i=0;i<end;i+=6)ctx.fillRect(i,py,3,1)
+  ctx.fillRect(end,py-9,76,18);ctx.fillStyle='white';ctx.fillText(priceText(last[4]),end+5,py)
+  if(cursor[id]!=null){ctx.fillStyle='#51647c';ctx.fillRect(x(data.indexOf(selected)),0,1,h-22)}
+  g.onpointermove=e=>{cursor[id]=Math.min(.999,Math.max(0,e.offsetX/end));charts()}
+  g.onpointerleave=()=>{delete cursor[id];charts()}
  }
- let partial={}
+ let partial={},previousBar={},lastTicks={},verified=false
  function charts(){
   if(!desk.open)return
-  // Partial bars come only from observed ticks and never enter signal history.
-  const draw=(id,series=[],bar)=>{
-   const forming=bar&&(!series.length||bar[0]>series.at(-1)[0])
-   chart(id,forming?[...series.slice(-51),bar]:series)
-   const g=el(id)
-   if(forming){
-    const ctx=g.getContext('2d')
-    ctx.fillStyle='#1264ad';ctx.font='11px sans-serif'
-    ctx.fillText('Forming · '+stamp(bar[0]).slice(-5),6,13)
-   }
+  const draw=(id,series=[],symbol)=>{
+   const data=series.slice(-52)
+   const prev=previousBar[symbol],bar=partial[symbol]
+   if(prev&&prev[0]>(data.at(-1)?.[0]??0))data.push(prev)
+   if(bar&&bar[0]>(data.at(-1)?.[0]??0))data.push(bar)
+   chart(id,data,bar&&data.at(-1)===bar)
   }
-  draw('U',bars?.under,partial[chain?.root])
-  draw('P',bars?.premium,partial[row?.s])
-  if(partial[row?.s])put('Price','5m premium · Forming · ₹'+f(partial[row.s][4]))
+  draw('U',bars?.under,chain?.root)
+  draw('P',bars?.premium,row?.s)
+  if(partial[row?.s])put('Price','5m premium · Forming · ₹'+priceText(partial[row.s][4]))
   else if(bars)put('Price','5m · Last closed '+(bars.premium.length?stamp(bars.premium.at(-1)[0]):'Unavailable'))
  }
  new ResizeObserver(charts).observe(el('U'))
  function stats(){
   if(!row)return
   const r=row
-  put('Stats',[m.regime(r.ltpch,r.oich),'Bid '+f(r.bid),'Ask '+f(r.ask),'IV '+f(r.iv),...['delta','gamma','theta','vega'].map(k=>k+' '+(r[k]?.toFixed(4)??'—'))].join('   ·   '))
+  put('Stats',['Snapshot '+time(chain.at),m.regime(r.ltpch,r.oich),'Bid '+f(r.bid),'Ask '+f(r.ask),'IV '+f(r.iv),...['delta','gamma','theta','vega'].map(k=>k+' '+(r[k]?.toFixed(4)??'—'))].join('   ·   '))
  }
  function list(){
   el('Rows').replaceChildren()
@@ -78,7 +108,7 @@ const openOptions=(()=>{
    tr.classList.toggle('active',r.s===row?.s)
    tr.insertCell().append(button)
    for(const k of ['ltp','oi','oich','volume','iv'])tr.insertCell().textContent=f(r[k])
-   r.cell=tr.cells[1]
+   r.cell=tr.cells[1];r.last=null;r.current=null
   }
   stats()
  }
@@ -91,7 +121,7 @@ const openOptions=(()=>{
  function pick(r){
   if(position&&position.s!==r?.s)return
   const under=bars?.under
-  disconnect();partial={};retryAt=0;serial++
+  disconnect();partial={};previousBar={};lastTicks={};retryAt=0;serial++
   row=r;quote=signal=null;bars=under?{under,premium:[]}:null;ready=false;barDue=0
   el('Lot').value=r?.lot||''
   put('Results','');put('Stats','');put('Under','Underlying · 5m');put('Price','Premium · 5m')
@@ -100,7 +130,7 @@ const openOptions=(()=>{
   if(row)cycle()
  }
  function clear(){
-  disconnect();partial={};retryAt=0;serial++;chain=row=quote=bars=signal=context=null;ready=false;barDue=chainDue=0
+  disconnect();partial={};previousBar={};lastTicks={};retryAt=0;serial++;chain=row=quote=bars=signal=context=null;ready=false;barDue=chainDue=0
   el('Rows').replaceChildren()
   for(const id of ['Stats','Spot','PCR','Time','Results','Contract','Signal','Position'])put(id,'')
   el('Buy').disabled=el('Exit').disabled=true
@@ -163,7 +193,7 @@ const openOptions=(()=>{
  }
  function fresh(){
   const age=Date.now()/1000-quote?.[0]
-  return age>=-2&&age<=15&&Date.now()-heartbeat<5000
+  return verified&&age>=-2&&age<=5&&Date.now()-heartbeat<4000
  }
  function budget(){
   const today=m.day(Date.now()/1000)
@@ -171,13 +201,13 @@ const openOptions=(()=>{
  }
  function render(){
   for(const id of ['Market','Name','Side','Expiry','Auto','Rule','Limit'])el(id).disabled=!!position
-  const live=fresh(),price=live?quote[1]:row?.ltp
+  const live=fresh(),price=quote?.[1]??row?.ltp
   const plan=position||m.plan(price,config(),budget())
   const age=Date.now()/1000-signal?.t
   const used=history.some(h=>h.s===row?.s&&h.bar===signal?.t)
   ready=!!(!used&&live&&row&&signal?.signal&&age>=300&&age<600&&quote[0]>=signal.t+300)
   const missing=+value('Rule')===1&&!signal?.vw?'No underlying volume':+value('Rule')===2&&!signal?.p?.[6]?'No contract OI':null
-  if(row)put('Contract',row.s+'  ₹'+f(price)+(live?' · Live '+time(quote[0]):' · Snapshot'))
+  if(row)put('Contract',row.s+'  ₹'+priceText(price)+(live?' · Live '+time(quote[0]):quote?' · Last '+time(quote[0]):' · Snapshot'))
   const state=position?'Paper open':!row?'Select a strike':!bars?'Waiting for 5m history':!signal?.p?'Missing aligned bars':missing||(used?'Signal already traded':!live?'Waiting for fresh premium':age>=600?'Waiting for recent close':ready?'Signal confirmed':'No signal')
   put('Signal',state+(row&&plan?'   ·   '+(position?'Entry':'Est. entry')+' ₹'+f(plan.entry)+'   ·   SL ₹'+f(plan.sl)+'   ·   2R ₹'+f(plan.target)+'   ·   '+plan.lots+' lots':row?' · Check multiplier, capital and loss budget':''))
   put('Position',position?position.s+(live?' · Net P&L ₹'+f(m.net(position,price)):' · Monitoring paused'):'Daily loss used ₹'+f(budget()))
@@ -209,29 +239,40 @@ const openOptions=(()=>{
  }
  desk.onclose=()=>{if(!position)disconnect()}
  function receive({ticks,now,forming={}}){
-  heartbeat=Date.now();quote=ticks[row.s]
+  heartbeat=Date.now()
+  now=Math.max(now,Math.floor(heartbeat/1000))
+  for(const s of Object.keys(ticks)){
+   const tick=ticks[s]
+   if(tick[0]>now+2||!(tick[1]>0)||tick[0]<lastTicks[s]?.[0])delete ticks[s]
+  }
+  verified=!!ticks[row.s]&&now-ticks[row.s][0]<=5
+  ticks=lastTicks={...lastTicks,...ticks}
+  quote=ticks[row.s]
   for(const r of chain.rows)if(r.cell){
-   const tick=ticks[r.s],current=tick&&now-tick[0]<=15&&now>=tick[0]-2
-   const price=current?tick[1]:r.ltp
+   const tick=ticks[r.s],current=tick&&now-tick[0]<=5&&now>=tick[0]-2
+   const price=tick?.[1]??r.ltp
    if(r.last!==price||r.current!==current){
     r.last=price;r.current=current
-    r.cell.textContent=f(price)
+    r.cell.textContent=priceText(price)
     r.cell.style.color=current?'#007b63':''
    }
   }
-  const spot=ticks[chain.root],liveSpot=spot&&now-spot[0]<=15&&now>=spot[0]-2
-  put('Spot',chain.root+'  ₹'+f(liveSpot?spot[1]:chain.spot)+(liveSpot?' · Live':' · Snapshot'))
+  const spot=ticks[chain.root],liveSpot=spot&&now-spot[0]<=5
+  put('Spot',chain.root+'  ₹'+priceText(spot?.[1]??chain.spot)+(spot?' · '+(liveSpot?(spot[2]?'Received ':'Live '):'Last ')+time(spot[0]):' · Snapshot '+time(chain.at)))
   const active={}
   for(const s of [chain.root,row.s]){
-   const bar=forming[s]
-   if(bar&&bar[0]===Math.floor(now/300)*300&&now-ticks[s]?.[0]<=15)active[s]=bar
+   const tick=ticks[s],prev=partial[s]
+   if(!tick||now-tick[0]>5)continue
+   const start=Math.floor(tick[0]/300)*300,p=tick[1]
+   if(start!==Math.floor(now/300)*300)continue
+   const bar=forming[s]?.[0]===start?forming[s]:prev?.[0]===start?prev:null
+   if(prev&&prev[0]<start)previousBar[s]=prev
+   active[s]=bar?[start,bar[1],Math.max(bar[2],p),Math.min(bar[3],p),p]:[start,p,p,p,p]
   }
-  if(Object.keys(active).length||Object.keys(partial).length){
-   const changed=[row.s,chain.root].some(s=>String(active[s])!==String(partial[s]))
-   partial=active
-   if(changed)charts()
-  }
-  if(!busy)put('Status',fresh()?'Live · tick age '+Math.max(0,now-quote[0])+'s':'No recent tick · snapshot')
+  const changed=[row.s,chain.root].some(s=>String(active[s])!==String(partial[s]))
+  partial=active
+  if(changed)charts()
+  if(!busy)put('Status',fresh()?'Premium · tick age '+Math.max(0,now-quote[0])+'s':'No fresh premium · entry paused')
   if(position&&fresh()&&quote[0]>=position.t){
    const x=quote[1],before=position.sl,res=m.step(position,x,x,x,x)
    if(res)finish(res[0],res[1])
@@ -268,14 +309,20 @@ const openOptions=(()=>{
   if(chain&&Date.now()>chainDue&&!busy)load()
   if(!row){render();return}
   if(Date.now()>barDue&&!checking)refreshBars()
-  if(!fresh()&&Object.keys(partial).length&&Date.now()-heartbeat>5000){partial={};charts()}
+  if(heartbeat&&Date.now()-heartbeat>=4000){
+   verified=false
+   heartbeat=0;partial={};charts()
+   put('Spot',chain.root+' · Feed stale')
+   put('Status','Feed stale · awaiting fresh ticks')
+   for(const r of chain.rows)if(r.cell){r.current=false;r.cell.style.color=''}
+  }
   render()
   if(ticking||!chain.stream||channel)return
   const id=serial
   if(chain.push&&Date.now()>=retryAt){subscribe(id);return}
   ticking=true
   try{
-   const frame=await call({op:'ticks',symbol:row.s})
+   const frame=await call({op:'ticks',symbol:row.s,root:chain.root})
    if(id===serial)receive(frame)
   }catch(e){if(id===serial){quote=null;put('Status',message(e))}}
   finally{ticking=false;render()}

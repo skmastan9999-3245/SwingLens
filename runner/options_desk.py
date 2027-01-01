@@ -54,6 +54,18 @@ def normalize(data,contracts):
     if not rows or not spot or not expiries:raise ValueError('No chain')
     return dict(rows=rows,spot=spot,expiries=expiries,call=num(data.get('callOi')),put=num(data.get('putOi')),at=int(time.time()))
 
+def parse_tick(m,received):
+    s=m['symbol']
+    p=num(m.get('ltp'))
+    if not p or p<=0:return
+    t=num(m.get('last_traded_time'))
+    if s.endswith('-INDEX'):
+        t=num(m.get('exch_feed_time')) or t
+        if not t or t<0:return [s,int(received),p,True]
+    if not t or t<0:return
+    t=int(t/1000 if t>1e12 else t)
+    if t<=received+2:return [s,t,p,False]
+
 def socket_child():
     # Keep the SDK global connection and console output isolated from the equity worker.
     out=os.fdopen(os.dup(1),'w',buffering=1)
@@ -63,11 +75,8 @@ def socket_child():
     symbols=json.loads(sys.stdin.readline())
     def update(m):
         if not isinstance(m,dict) or m.get('symbol') not in symbols:return
-        t=num(m.get('last_traded_time'))
-        if not t and m['symbol'].endswith('-INDEX'):t=num(m.get('exch_feed_time'))
-        p=num(m.get('ltp'))
-        if t and p and p>0:
-            out.write(json.dumps([m['symbol'],int(t/1000 if t>1e12 else t),p])+'\n')
+        tick=parse_tick(m,time.time())
+        if tick:out.write(json.dumps(tick)+'\n')
     def ready():
         ws.subscribe(symbols=symbols,data_type='SymbolUpdate')
         ws.keep_running()
@@ -102,9 +111,9 @@ class Desk:
         self.cache.clear()
         self.symbols=[]
 
-    def update(self,s,t,p):
+    def update(self,s,t,p,received=False):
         if s not in self.symbols or t<self.ticks.get(s,[0])[0]:return
-        self.ticks[s]=[t,p]
+        self.ticks[s]=[t,p,received]
         start=t-t%300
         bar=self.forming.get(s)
         if not bar or bar[0]!=start:self.forming[s]=[start,p,p,p,p]
@@ -138,8 +147,7 @@ class Desk:
                     try:line=await asyncio.wait_for(child.stdout.readline(),5)
                     except asyncio.TimeoutError:continue
                     if not line:break
-                    s,t,p=json.loads(line)
-                    self.update(s,t,p)
+                    self.update(*json.loads(line))
             except (OSError,ValueError):pass
             finally:
                 if child and child.returncode is None:
@@ -157,7 +165,8 @@ class Desk:
             if q.get('symbol') not in self.symbols:return {'ticks':{},'now':int(time.time())}
             self.until=time.monotonic()+45
             if not self.worker or self.worker.done():self.worker=asyncio.create_task(self.stream(self.symbols))
-            return dict(ticks=dict(self.ticks),now=int(time.time()))
+            return dict(ticks=dict(self.ticks),now=int(time.time()),
+                        forming={s:list(self.forming[s]) for s in (q.get('symbol'),q.get('root')) if s in self.forming})
         async with self.lock:
             now=datetime.now(IST)
             name=str(q['name']).upper().strip()
@@ -219,8 +228,18 @@ class Desk:
                 res=await lens.request(fn,args)
                 rows=[]
                 for b in res.get('candles',[]):
-                    if len(b)>=6 and all(num(x) is not None for x in b[:6]) and float(b[0])+300<=now.timestamp():
-                        rows.append([float(x) for x in b[:6]]+[num(b[6]) if len(b)>6 else None])
+                    if len(b)<6 or not all(num(x) is not None for x in b[:6]):continue
+                    t,o,h,l,c,v=map(float,b[:6])
+                    if not 0<l<=min(o,c)<=max(o,c)<=h or v<0:continue
+                    if t+300<=now.timestamp():
+                        rows.append([t,o,h,l,c,v,num(b[6]) if len(b)>6 else None])
+                    elif not old and s in self.symbols and t==int(time.time())//300*300:
+                        # Seed a mid-bar subscription from FYERS. Never promote this
+                        # provisional candle into closed history or strategy input.
+                        live=self.forming.get(s)
+                        if live and live[0]==t:
+                            live[1:4]=[o,max(h,live[2]),min(l,live[3])]
+                rows=sorted({r[0]:r for r in rows}.values())
                 if rows:
                     if len(self.cache)>=64:self.cache.pop(next(iter(self.cache)))
                     self.cache[cachekey]=dict(at=now.timestamp(),bars=rows)
