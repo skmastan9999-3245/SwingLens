@@ -3277,21 +3277,25 @@ function installDhanayoga(){
   $('dyStage').disabled=false
   const query=$('dySearch').value.trim().toUpperCase()
   const list=found.filter(r=>r.p.stage!=='Exit'&&r.s.includes(query)),past=history.filter(r=>r.s.includes(query))
-  const stages=mode==='dip'?['Dip','Open','Exit']:['Rally','Consolidation','Near pivot','Price break','Breakout','Retest','Open','Exit']
+  const stages=mode==='dip'?[]:['Rally','Consolidation','Near pivot','Price break','Retest']
   const filter=$('dyStage'),old=filter.value
-  filter.replaceChildren(...['All',...stages].map(k=>new Option((k==='All'?'Current':k)+' · '+(k==='All'?list:k==='Exit'?past:list.filter(r=>r.p.stage===k)).length,k)))
-  filter.value=stages.includes(old)?old:'All'
-  const visible=filter.value==='Exit'?past:list.filter(r=>filter.value==='All'||r.p.stage===filter.value)
+  const entries=list.filter(r=>r.p.entry>0&&r.p.opened&&!r.p.ended).sort((a,b)=>b.p.opened.localeCompare(a.p.opened))
+  const pending=list.filter(r=>!r.p.entry&&['Breakout','Dip'].includes(r.p.stage))
+  const groups=new Map([['All',list],['Active entries',entries],['Pending',pending],['Exit',past],...stages.map(k=>[k,list.filter(r=>r.p.stage===k)])])
+  const names={All:'Current',Pending:mode==='dip'?'Dip · Pending':'Breakout · Pending'}
+  filter.replaceChildren(...Array.from(groups,([k,v])=>new Option((names[k]||k)+' · '+v.length,k)))
+  filter.value=groups.has(old)?old:'All'
+  const visible=groups.get(filter.value)
   const host=$('dyList');host.replaceChildren()
   for(const {s,p,close} of visible){
    const row=document.createElement('button')
    row.dataset.signal=p.day;row.dataset.symbol=s;row.dataset.stage=p.stage;row.setAttribute('aria-current',String(s===chosen&&p.day===review?.p.day))
-   for(const [tag,v] of [['span',s],['b',p.stage],['small',p.reason||p.kind],['small',p.ended?displayDate(p.ended):'₹'+fmt(close)]]){
+   for(const [tag,v] of [['span',s],['b',p.stage],['small',filter.value==='Active entries'?'Entry '+displayDate(p.opened):p.reason||p.kind],['small',p.ended?displayDate(p.ended):'₹'+fmt(filter.value==='Active entries'?p.entry:close)]]){
     const el=document.createElement(tag);el.textContent=v;row.append(el)
    }
    row.onclick=()=>pickStock({s,p,close});host.append(row)
   }
-  if(!visible.length)host.textContent=busy?'  Loading completed bars…':'  No matches in this list.'
+  if(!visible.length)host.textContent=filter.value==='Active entries'?'No open entries in this scan. Check Pending or Exit.':'No matches in this list.'
   if(auto&&visible.length)pickStock(visible[0])
   else if(auto){review=null;draw()}
   info()
