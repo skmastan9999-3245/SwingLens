@@ -1195,10 +1195,18 @@ async function loadChart(s){
  if(queued?.view===viewId)extendLeft(queued.all,queued.pan)
  if(connected&&!$('tracking').hidden)paint()
 }
+function renderTicker(r,lastBar){
+ text('tickerName',r?r.s:'Market watch')
+ $('tickerName').className=r?'green':''
+ const move=r?shownMove(r):''
+ $('tickerQuote').className=move.startsWith('+')?'green':move.startsWith('-')?'red':''
+ if(!r){text('tickerQuote','');return}
+ text('tickerQuote','   '+(shownPrice(r)==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(shownPrice(r))+'   '+move))
+}
 function paint(){
  const quote=universe.find(x=>x.s===chosen)||directory.get(chosen),plan=rows.find(x=>x.s===chosen)
  if(!quote){
-  current=null;text('symbol','Market watch');text('info','');text('levels','');text('why','');$('symbol').className=''
+  current=null;renderTicker(null);text('info','');text('levels','');text('why','')
   text('loading','Loading NSE market caps…');$('loading').hidden=false;draw();return
  }
  if(!reviewG){loadChart(chosen);showPast(chosen)}
@@ -1210,11 +1218,10 @@ function paint(){
  }
  const r=current
  const lastBar=r.bars.at(-1)
- text('symbol',r.s+'   '+(shownPrice(r)==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(shownPrice(r))+'   '+shownMove(r)))
+ renderTicker(r,lastBar)
  const external=r.cap==='NSE'
  const label=directory.get(r.s)?.name
  text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+(r.marketCap?' · ₹'+fmt(r.marketCap)+' cr':'')+' · '+stamp(r)+(selectedExit?.s===r.s?' · Reviewing '+selectedExit.signal:plan?' · Signal '+r.signal:''))
- $('symbol').className=change(r).startsWith('+')?'green':change(r).startsWith('-')?'red':''
  $('star').textContent=watch.includes(r.s)?'★':'☆'
  $('star').className=watch.includes(r.s)?'gold':''
  if($('help').open&&lastQuality!==latestReport){lastQuality=latestReport;showQuality()}

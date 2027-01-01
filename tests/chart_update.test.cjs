@@ -15,6 +15,15 @@ const run=s=>vm.runInContext(s,data)
 ;(async()=>{
  assert.doesNotMatch(html.split('<details id="menu"')[1].split('</details>')[0],/href=|download|review/i)
  const offer={id:'e'.repeat(32),version:'3.0.23',later:false}
+ for(const [price,color] of [[555.85,'red'],[570,'green'],[563.3,'']]){
+  data.renderTicker({s:'BLACKBUCK',price,prev:563.3})
+  assert.equal(elements.tickerName.textContent,'BLACKBUCK')
+  assert.equal(elements.tickerName.className,'green')
+  assert.equal(elements.tickerQuote.className,color)
+ }
+ data.renderTicker(null)
+ assert.equal(elements.tickerQuote.textContent,'')
+ assert.equal(elements.tickerName.className,'')
  const ready={version:'3.0.22',strategy:'ema20-small-v1',status:'Ready',lens:null}
  data.display(ready)
  assert.equal(elements.firstInstall.hidden,true)
