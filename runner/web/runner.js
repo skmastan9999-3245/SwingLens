@@ -1612,6 +1612,34 @@ function renderTicker(r,lastBar){
  if(!r){text('tickerQuote','');return}
  text('tickerQuote','   '+(shownPrice(r)==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(shownPrice(r))+'   '+move))
 }
+function renderBreakoutBar(p,v){
+ const fields=[]
+ const add=(label,style='')=>fields.push([label,style])
+ const price=n=>Number.isFinite(n)&&n>0?'₹'+fmt(n):'—'
+ if(!v.estimate&&p.entry>0){
+  add(p.day?'Exit · '+(p.reason||'Closed'):p.partial?'Half open':'Open')
+  add('Entry date '+(p.opened||'—'))
+  add('Entry '+price(p.entry),'dyEntry')
+  add('Target '+price(v.target)+(p.partial?' · ½ exited at 2R':' · ½ at 2R'),'dyTarget')
+  add((p.trail?.length?'Trail SL ':'SL ')+price(v.stop),'dyStop')
+  if(p.day)add('Exit '+price(p.price)+' · '+p.day)
+ }else{
+  if(p.kind)add(p.kind)
+  add(v.preview?(p.evidence==='daily-high'?'EOD crossing · Not an entry':p.tick?'Observed break · Not a confirmed entry':'Preview · Await daily close'):p.signal?'Confirmed · Next open':'Watching · No entry')
+  if(v.maxEntry)add('Entry zone '+price(v.ref)+'–'+price(v.maxEntry),'dyEntry')
+  else add('Pivot '+price(v.ref))
+  add('Est. target '+price(v.target)+' · ½ at 2R','dyTarget')
+  add('Est. SL '+price(v.stop),'dyStop')
+ }
+ if(p.third||v.third)add('3R ref '+price(p.third||v.third),'dyTarget')
+ const nodes=fields.map(([value,style])=>{
+  const chip=document.createElement('span')
+  chip.className='dyLevel '+style
+  chip.textContent=displayDate(value)+' '
+  return chip
+ })
+ $('levels').replaceChildren(...nodes)
+}
 function paint(){
  $('patternScope').hidden=!higher()||!geetha
  const quote=universe.find(x=>x.s===chosen)||directory.get(chosen)
@@ -1655,17 +1683,8 @@ function paint(){
  const past=selectedExit?.s===r.s?selectedExit:r.closedToday||null
  if(reviewG)text('info','Review · '+setup.review+' · '+setup.stage+' · Select Latest to return')
  const v=tradeLevels(r,reviewG?setup:plan,past)
- if(breakout&&setup&&v&&(v.maxEntry||setup.entry)){
-  const closed=!!setup.day
-  const state=v.preview?(setup.evidence==='daily-high'?'EOD crossing · Not an entry':setup.tick?'Observed break · Not a confirmed entry':'Preview · Await daily close'):v.estimate?'Confirmed · Next open':closed?'Exit ₹'+fmt(setup.price)+' · '+setup.reason:'Open · '+setup.opened
-  const fields=[[state,'stage'],[v.estimate?'Entry zone ₹'+fmt(v.ref)+'–'+fmt(v.maxEntry):'Entry ₹'+fmt(v.ref),''],
-   [(v.estimate?'Est. SL ':setup.trail?.length?'Trail SL ':'SL ')+'₹'+fmt(v.stop),'red'],
-   [(v.estimate?'Est. ½ exit at 2R ':setup.partial?'½ exited at 2R ':'½ exit at 2R ')+'₹'+fmt(v.target),'green']]
-  if(setup.third||v.third)fields.push(['3R ref ₹'+fmt(setup.third||v.third),'green'])
-  $('levels').replaceChildren(...fields.map(([value,style])=>{
-   const chip=document.createElement('span')
-   chip.className=style;chip.textContent=displayDate(value);return chip
-  }))
+ if(breakout&&v&&(past||plan||setup)){
+  renderBreakoutBar(past||(reviewG?setup:plan)||setup,v)
  }else if(geetha){
   text('levels',breakout&&setup&&!v?setup.kind+' · Resistance ₹'+fmt(setup.pivot)+' · '+(setup.checks||setup.reason||'Watching'):setup&&v?[
    breakout?setup.kind:'',
