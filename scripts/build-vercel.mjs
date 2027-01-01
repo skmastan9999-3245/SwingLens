@@ -4,7 +4,7 @@ await rm('dist-vercel',{recursive:true,force:true})
 await mkdir('dist-vercel/ui',{recursive:true})
 // Only the hosted dashboard shows the Runner menu. Pin a published installer
 // so a pending Windows build never leaves the download pointing to a missing file.
-const published='3.0.51'
+const published='3.0.52'
 const installer=`https://github.com/skmastan9999-3245/SwingLens/releases/download/hybrid-v${published}/SwingLensHybridSetup.exe`
 const page=await readFile('runner/web/index.html','utf8')
 const localLink='<a id="openLocal" href="http://127.0.0.1:8765/" rel="noreferrer">Open local dashboard</a>'
