@@ -1,6 +1,7 @@
 import os,sys,subprocess,time,json,tempfile,shutil,urllib.request,urllib.error
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
+subprocess.run([sys.executable,str(root/"tests"/"manual_order_check.py")],check=True)
 sys.path.insert(0,str(root))
 from strategies import backtest,eps_for,IST
 from datetime import datetime,timedelta
@@ -61,6 +62,9 @@ with tempfile.TemporaryDirectory() as temp:
         assert json.loads(get('/api/runner'))["dashboardActive"]
         with remote('/api/geetha') as response:
             assert 'Waiting' in json.load(response)['status']
+        try:remote('/api/manual-orders',method='POST')
+        except urllib.error.HTTPError as e:assert e.code==403
+        else:raise AssertionError('Hosted access to local trading route')
         def change_policy(value,token):
             req=urllib.request.Request(url+'/api/control/automatic',data=json.dumps(dict(enabled=value)).encode(),
                 headers={'Origin':hosted,'X-SwingLens-Bridge':token,'Content-Type':'application/json'})

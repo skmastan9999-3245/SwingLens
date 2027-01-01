@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live option order · SwingLens</title><link rel="stylesheet" href="/ui/orders.css"></head>
+<body><header><b>SwingLens</b><strong>LIVE · REAL MONEY</strong></header>
+<main>
+<nav><span id="session">Checking FYERS connection…</span> <a href="/broker" target="_blank" rel="noopener">Connect FYERS ↗</a></nav>
+<section id="setup"><h2>Enable manual trading</h2>
+Activate the Algo Trading App on the <a href="https://fyers.in/web/api-dashboard/user-apps" target="_blank" rel="noreferrer">FYERS dashboard</a> with your registered static public IP. Connect the new trading ID ending in -200 on this PC and complete daily authentication.
+<p>Redirect URL <code>https://trade.fyers.in/api-login/redirect-uri/index.html</code></p></section>
+<section id="ticket" hidden><small>INTRADAY &nbsp; / &nbsp; DAY</small><h1 id="symbol"></h1>
+<p>Keep this strike streaming in Options. Paper stops and targets do not protect live trades. Avoid changing positions elsewhere while submitting an exit.</p>
+<div class="grid">
+<label>Side<select id="action"><option>BUY</option><option value="SELL">SELL · exit long</option></select></label>
+<label>Order type<select id="kind"><option value="1">Limit</option><option value="2">Market</option><option value="4">Stop limit</option></select></label>
+<label>Lots<input id="lots" type="number" min="1" step="1" placeholder="Whole lots"></label>
+<label id="limitBox">Limit ₹<input id="limit" inputmode="decimal"></label>
+<label id="triggerBox" hidden>Trigger ₹<input id="trigger" inputmode="decimal"></label>
+</div><button id="review">Review live order</button></section>
+<section hidden id="preview"><small>CONFIRM WITHIN 30 SECONDS</small><h2 id="details"></h2>
+<p id="terms"></p><label id="instruction" for="word"></label><input autocomplete="off" id="word">
+<button id="confirm" disabled>Confirm live request</button> <button id="discard">Discard</button></section>
+<p role="status" id="status"></p>
+<section hidden id="account"><button id="refresh">Refresh FYERS book</button>
+<div hidden id="warning"><p id="unknown"></p><button id="resolve">Check order tag</button></div>
+<h2>Option positions</h2><div id="positions"></div><h2>Option orders</h2><div id="orders"></div></section>
+</main><script src="/ui/orders.js"></script></body></html>

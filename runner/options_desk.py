@@ -7,6 +7,7 @@ INDEX = {'NIFTY':'NSE:NIFTY50-INDEX','BANKNIFTY':'NSE:NIFTYBANK-INDEX','SENSEX':
 MCX = ('NATURALGAS','CRUDEOIL')
 OPTION = re.compile(r'(NSE|BSE|MCX):[A-Z0-9&_.-]{1,48}(CE|PE)')
 masters = {}
+tick_sizes = {}
 
 def num(v):
     try:
@@ -22,6 +23,7 @@ def master(segment):
         with urllib.request.urlopen('https://public.fyers.in/sym_details/'+segment+'.csv',timeout=8) as f:
             for r in csv.reader(io.TextIOWrapper(f,encoding='utf-8-sig')):
                 if len(r)>9 and num(r[8]) and num(r[3]):
+                    if num(r[4]) and float(r[4])>0:tick_sizes[r[9]]=r[4]
                     result[r[9]]=(int(float(r[8])),int(float(r[3])))
     except (OSError,ValueError,csv.Error):pass
     masters[segment]=(now+(3600 if result else 180),result)

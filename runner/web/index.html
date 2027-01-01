@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk30"></head>
+<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk31"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="opTab">Options</button><button id="inboxTab" aria-haspopup="dialog" aria-controls="inbox">Alerts <span id="alertCount" hidden></span></button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -150,13 +150,13 @@
 <p>Same NSE market cap range as EMA20. Close above 50, 150 and 200 simple averages in descending order. Rising 200 DMA, within 25% of the 52-week high, beating Nifty 50 over 63 sessions. Nifty must close above its rising 50 DMA. No VWAP crossing required.</p>
 <p>Next open within 0–3% above pivot. Initial stop at five-bar support. Failed pivot close or no follow-through by day three exits the model. Half at 2R, then trail the balance above breakeven using three-day lows. 3R is a reference. Completed candles only. No orders.</p></div></dialog>
 <dialog id="agent"><div class="intro"><h2>Runner assistant</h2><button id="hideAgent">Close ×</button></div>
-<p>Local rules · Market data only · No orders</p>
+<p>Strategy alerts never send orders</p>
 <div id="quick"><button>Daily summary</button><button>Analyse selected</button><button>Health check</button><button>Signals</button><button>Help</button></div>
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
 <dialog id="optDesk" aria-label="Options desk">
-<div class="opBar"><strong>Options</strong><small>Paper only</small>
+<div class="opBar"><strong>Options</strong><small>Paper simulation</small><a id="opLive" hidden target="_blank" rel="noopener noreferrer" style="color:#ffccbf;font-weight:600">Live order ↗</a>
 <select id="opMarket" aria-label="Market"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>NSE stock</option><option>NATURALGAS</option><option>CRUDEOIL</option></select>
 <input hidden id="opName" placeholder="NSE ticker" aria-label="Stock" maxlength="25">
 <select id="opExpiry" aria-label="Expiry"><option value="">Nearest expiry</option></select>
@@ -188,4 +188,4 @@
 <div id="opResults"></div></details>
 <details><summary>Paper journal</summary><div id="opLog"></div></details>
 </section></div></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk30"></script><script src="/ui/option-model.js?v=desk30"></script><script src="/ui/options.js?v=desk30"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk31"></script><script src="/ui/option-model.js?v=desk31"></script><script src="/ui/options.js?v=desk31"></script></body></html>

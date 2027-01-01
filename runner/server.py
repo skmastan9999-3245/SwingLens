@@ -1,5 +1,6 @@
 import breakout
 from options_desk import Desk
+from manual_orders import Tickets,Blocked,live_app
 options_desk=Desk()
 import geetha
 import asyncio,contextlib,functools,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets,importlib.util
@@ -21,6 +22,7 @@ from broker_auth import AuthFlow,exchange,verify_market_token,RECOMMENDED,LOOPBA
 from broker_vault import Vault,read_preferences,save_preferences,daily_expiry
 
 DATA.mkdir(exist_ok=True)
+tickets=Tickets(DATA)
 channel=open_channel()
 from stream_bridge import Link
 stream_link=Link() if channel is not None else None
@@ -63,7 +65,7 @@ def market_guard():
     return MODE in MODES and now.weekday()<5 and 540<=now.hour*60+now.minute<950
 
 def maintenance_busy(manual=False):
-    return bool((not manual and market_guard()) or notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
+    return bool(tickets.lock.locked() or (not manual and market_guard()) or notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
                 or broker_lock.locked() or transition_lock.locked())
 
 updates=Policy(DATA,update_offer,maintenance_busy)
@@ -220,6 +222,7 @@ async def start_services():
         tasks.append(asyncio.create_task(guard('Redis',redis_loop())))
     tasks.extend([asyncio.create_task(guard('Feed',recover_service('Feed',feed_loop))),asyncio.create_task(guard('Database',persist()))])
 async def stop_services():
+    tickets.pending=None
     await options_desk.close()
     task=getattr(hub.lens,'research_task',None)
     if task:task.cancel();await asyncio.gather(task,return_exceptions=True)
@@ -500,6 +503,27 @@ async def notification_settings(req:Request):
         return notifications.view()
     except (ValueError, OSError):
         return JSONResponse({'error':'Check the Simple Webhook URL, notification-only confirmation and local storage.'},400)
+
+# Trading stays on loopback. These routes are never in the hosted bridge.
+@app.get('/orders')
+async def order_page():
+    return FileResponse(ROOT/'web/orders.html')
+
+@app.post('/api/manual-orders')
+async def manual_orders(req:Request):
+    if req.url.hostname not in ('127.0.0.1','localhost') or req.headers.get('sec-fetch-site')!='same-origin':return Response(status_code=403)
+    if tickets.lock.locked():return {'error':'One request is in progress. Check FYERS before retrying.'}
+    try:
+        q=await req.json()
+        async with tickets.lock,transition_lock:
+            identity=os.getenv('FYERS_ACCESS_TOKEN','').partition(':')[0]
+            if q.get('op')=='status':
+                return dict(trading=live_app(identity),connected=bool(identity and MODE in MODES and hub.lens and hub.lens.api and time.time()<hub.expires))
+            if not live_app(identity) or MODE not in MODES or not hub.lens or not hub.lens.api or time.time()>=hub.expires:
+                return {'error':'Sign in with your active FYERS Trading app ending in -200.'}
+            return await tickets.handle(hub.lens.api,q,options_desk)
+    except Blocked as e:return {'error':str(e)}
+    except Exception:return {'error':'Request not confirmed. Check FYERS before retrying.'}
 
 @app.get('/broker')
 async def broker_page():

@@ -257,6 +257,7 @@ const openOptions=(()=>{
   const used=history.some(h=>h.s===row?.s&&h.bar===signal?.t)
   ready=!!(!loading&&!barError&&!cachedParts.size&&!used&&live&&row&&signal?.signal&&age>=300&&age<600&&quote[0]>=signal.t+300)
   const missing=+value('Rule')===1&&!signal?.vw?'No underlying volume':+value('Rule')===2&&!signal?.p?.[6]?'No contract OI':null
+  if(el('Live')){el('Live').hidden=!row || (typeof installedVersion==='string' && installedVersion && compareVersion(installedVersion,'3.0.52')<0);el('Live').href='http://127.0.0.1:8765/orders#'+encodeURIComponent(row?.s||'')}
   if(row)put('Contract',row.s+'  ₹'+priceText(price)+(live?' · Live '+time(quote[0]):quote?' · Last '+time(quote[0]):' · Snapshot'))
   const state=position?'Paper open':!row?'Select a strike':barError?barError+' · Refresh to retry':loading?(cachedParts.size&&bars&&(bars.under.length||bars.premium.length)?'Updating 5m history':'Loading 5m history'):!live&&outside()?'Outside regular hours · Last prices · Entry paused':!bars?'History unavailable':!signal?.p?'Missing aligned bars':missing||(used?'Signal already traded':!live?'Charts loaded · Premium stale · Entry paused':age>=600?'Waiting for recent close':ready?'Signal confirmed':'No signal')
   put('Signal',state+(!position&&(!live||loading||barError)?'':row&&plan?'   ·   '+(position?'Entry':'Est. entry')+' ₹'+f(plan.entry)+'   ·   SL ₹'+f(plan.sl)+'   ·   2R ₹'+f(plan.target)+'   ·   '+plan.lots+' lots':row?' · Check multiplier, capital and loss budget':''))

@@ -28,7 +28,7 @@ async function loadSaved(){
   by('savedConnection').hidden=!d.saved;by('newApp').hidden=!!d.saved
   by('usePrime').hidden=!d.saved||d.mode==='fyers-prime'||!!d.pendingLogin
   if(d.saved)by('plan').value=d.mode==='fyers-prime'?'fyers-prime':'fyers-smart'
-  if(d.saved)by('savedSummary').textContent='Saved on this Windows account · '+d.app_id+' · '+(d.session_current?'today’s session may be reused':'daily sign-in required')
+  if(d.saved)by('savedSummary').textContent='Saved on this Windows account · '+d.app_id+(String(d.app_id).endsWith('-200')?' · Trading · ':' · Data only · ')+(d.session_current?'today’s session may be reused':'daily sign-in required')
   if(d.pendingLogin&&!prepared){
    setPrepared(true)
    feedback('authFeedback','Paste the full FYERS result URL here to finish this login.')
