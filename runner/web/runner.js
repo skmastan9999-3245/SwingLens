@@ -3157,6 +3157,27 @@ function dyDips(series,rLimit=100,observe=null){
  return {answer,peers}
 }
 
+function dyBars(data,day){
+ if(!Array.isArray(data?.bars)||!data.bars.length)return {error:data?.error?'History unavailable':'No bars'}
+ const byDay=new Map()
+ for(const row of data.bars){
+  if(!Array.isArray(row)||typeof row[0]!=='string')continue
+  const date=row[0].slice(0,10)
+  if(date<=day&&/^\d{4}-\d{2}-\d{2}$/.test(date))byDay.set(date,row)
+ }
+ if(!byDay.has(day))return {error:'Missing scan date'}
+ const b=[]
+ for(const date of [...byDay.keys()].sort().slice(-205)){
+  const r=byDay.get(date)
+  const numbers=r.slice(1,6).map(v=>typeof v==='string'&&v.trim()?Number(v):v)
+  if(numbers.length!==5||!numbers.every(Number.isFinite)||Math.min(...numbers.slice(0,4))<=0||numbers[4]<0){
+   if(date===day)return {error:'Invalid last candle'}
+   b.length=0;continue
+  }
+  b.push([date,...numbers])
+ }
+ return b.length<12?{error:'Short history'}:{b}
+}
 function installDhanayoga(){
  const btn=document.createElement('button'),pane=document.createElement('div')
  btn.id='dyBtn';btn.textContent='Dhanayoga';btn.setAttribute('aria-pressed','false')
@@ -3199,7 +3220,7 @@ function installDhanayoga(){
  @media(max-width:800px){body.dyMode #tracking:not(.wide) aside{height:430px;max-height:60vh}}
  `
  document.head.append(css)
- let mode='dip',version=0,cache=[],found=[],history=[],review=null,asof='',busy=false,fail=0,token=null,waiting=false,complete=false
+ let diagnostic='',blocked='',mode='dip',version=0,cache=[],found=[],history=[],review=null,asof='',busy=false,fail=0,token=null,waiting=false,complete=false
  const active=()=>!pane.hidden
  const tf=()=>mode==='W'?'W':'D'
  const selected=()=>review?.s===chosen?review:found.find(r=>r.s===chosen&&r.p.stage!=='Exit')
@@ -3210,6 +3231,7 @@ function installDhanayoga(){
  W:'Weekly bases over 6, 14 or 26 bars. The current week waits for Friday or the next week. Dates label the first trading day. '}
  function info(){
   if(!active())return
+  if(busy||waiting||blocked){set("modelName","Dhanayoga");set("levels",blocked||"Waiting for daily scan…");return}
   const p=selected()?.p
   const label=mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns'
   const detail=p?[p.stage,p.kind,p.day,p.rv!=null?fmt(p.rv)+'× vol':'',p.rs?'RS '+Math.round(p.rs)+' · Breadth '+Math.round(p.breadth)+'%':p.rise?'Prior leg '+Math.round(100*p.rise)+'%':'',p.retest?'Retest '+p.retest:''].filter(Boolean).join(' · '):'Select a result to see the annotated chart.'
@@ -3227,6 +3249,14 @@ function installDhanayoga(){
  }
  function render(auto=false){
   if(!active())return
+  if(busy||waiting||blocked){
+   const label=busy?'Scanning…':waiting?'Waiting for history…':'Scan unavailable'
+   $('dyStage').replaceChildren(new Option(label,'All'));$('dyStage').disabled=true
+   $('dyList').textContent=blocked||label
+   set('dyDetail',blocked?'Check runner status and rescan.':'The list will appear after the scan.')
+   return
+  }
+  $('dyStage').disabled=false
   const query=$('dySearch').value.trim().toUpperCase()
   const list=found.filter(r=>r.p.stage!=='Exit'&&r.s.includes(query)),past=history.filter(r=>r.s.includes(query))
   const stages=mode==='dip'?['Dip','Open','Exit']:['Rally','Consolidation','Near pivot','Price break','Breakout','Retest','Open','Exit']
@@ -3262,7 +3292,9 @@ function installDhanayoga(){
   history.sort((a,b)=>b.p.ended.localeCompare(a.p.ended))
   found.sort((a,b)=>(b.p.ended||b.p.day).localeCompare(a.p.ended||a.p.day)||a.s.localeCompare(b.s))
   const n=dips?.peers.get(asof)?.returns.length||0
-  set('dyStatus',asof+' close · '+cache.length+' daily histories · '+fail+' skipped'+(dips?' · '+n+' small-cap peers'+(n<150?' · Insufficient peers':''):'')+' · Model only')
+  const tested=dips?cache.filter(r=>r.b.length>=62).length:cache.filter(r=>(mode==='W'?dyWeekly(r.b,asof):r.b).length>=(mode==='W'?12:14)).length
+  blocked=!cache.length?'No daily histories loaded. No stocks evaluated.':!tested?'Not enough completed candles.':dips&&n<150?'EMA20 needs 150 small-cap peers with 62 bars. Try Daily patterns.':''
+  set('dyStatus',[asof+' close',cache.length+' loaded',blocked?'Scan unavailable':tested+' checked',dips?n+' small-cap peers':'',diagnostic].filter(Boolean).join(' · '))
   render(true)
  }
  function switchMode(next){
@@ -3278,37 +3310,52 @@ function installDhanayoga(){
  async function scan(){
   cancel()
   const l=rawDesk?.lens
-  complete=false;cache=[];found=[];history=[];review=null;fail=0
+  blocked=diagnostic="";complete=false;cache=[];found=[];history=[];review=null;fail=0
   if(!connected||!l?.ready||!l.asof){
    waiting=true;set('dyStatus','Waiting for completed runner history…');render();return
   }
   asof=l.asof
   const all=l.coverage.filter(q=>['Small','Mid'].includes(q.cap))
-  const eligible=all.filter(q=>q.history>=asof)
-  fail=all.length-eligible.length
-  const id=version,controller=token=new AbortController()
+  const skipped=new Map()
+  const skip=key=>{fail++;skipped.set(key,(skipped.get(key)||0)+1)}
+  const eligible=all.filter(q=>{
+   if(!q.history){skip('No history');return false}
+   return true
+  })
+  const id=version
   let at=0,done=0
   busy=true;render()
   const progress=$('dyProgress')
   progress.hidden=false;progress.max=eligible.length||1;progress.value=0
-  set('dyStatus','Reading daily candles from your paired runner…')
+  set('dyStatus','Reading completed candles from the runner…')
+  async function readDaily(s){
+   const key=[epoch,s,'D',asof].join('|')
+   const cached=candleCache.get(key)
+   if(cached?.bars?.some(b=>b[0]===asof))return cached
+   // Match the chart URL and transport, without sharing its cancellation token.
+   return api('/api/chart?symbol='+encodeURIComponent(s)+'&interval=D')
+  }
   async function worker(){
    while(id===version&&at<eligible.length){
     const q=eligible[at++]
     try{
-     const data=await api('/api/chart?interval=D&symbol='+encodeURIComponent(q.s),'GET',null,null,AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]))
+     const data=await readDaily(q.s)
      if(id!==version)return
-     const b=data.bars.filter(k=>k[0]<=asof).slice(-205)
-     if(b.length<12||b.at(-1)[0]!==asof||b.some(k=>!k.slice(1,6).every(Number.isFinite)))fail++
-     else cache.push({s:q.s,cap:q.cap,b})
-    }catch{if(id!==version)return;fail++}
+     const result=dyBars(data,asof)
+     if(result.error)skip(result.error)
+     else cache.push({s:q.s,cap:q.cap,b:result.b})
+    }catch(err){
+     if(id!==version)return
+     skip(err?.status?'HTTP '+err.status:err?.name==='TimeoutError'?'Timeout':err?.name==='SyntaxError'?'Invalid response':'Request failed ('+(err?.name||'unknown')+')')
+    }
     progress.value=++done
-    if(done%20===0)set('dyStatus','Local history · '+done+' / '+eligible.length+' · '+fail+' skipped')
+    if(done%20===0)set('dyStatus','Daily histories · '+done+' / '+eligible.length+' · '+cache.length+' loaded')
    }
   }
   await Promise.all([worker(),worker(),worker()])
   if(id!==version)return
   busy=false;complete=true;progress.hidden=true
+  diagnostic=[...skipped].map(([k,n])=>k+' '+n).join(' · ')
   compute()
  }
  function toggle(on){
@@ -3319,7 +3366,7 @@ function installDhanayoga(){
    $('tracking').classList.remove('wide')
    selectG=false;manual=true
    $('breakoutTab').setAttribute('aria-pressed','false')
-   if(asof!==rawDesk?.lens?.asof)complete=false
+   if(!cache.length||asof!==rawDesk?.lens?.asof)complete=false
    switchMode(mode)
    if(!complete)scan()
   }else{
