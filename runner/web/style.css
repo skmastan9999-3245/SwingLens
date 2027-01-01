@@ -279,9 +279,9 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 #optDesk td:first-child{text-align:left}
 #optDesk td button{border:0;background:transparent;font-weight:600}
 #opStats,#opSignal{padding:10px;background:#eff6ff;line-height:1.8;border-radius:5px}
-#optDesk .opCharts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-#optDesk .opCharts div{min-width:0}
-#optDesk canvas{display:block;width:100%;height:clamp(175px,31vh,370px);touch-action:auto}
+#optDesk .opCharts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#optDesk .opCharts div{min-width:0;overflow:hidden}
+#optDesk canvas{position:static;display:block;max-width:100%;width:100%;height:clamp(175px,31vh,370px);touch-action:auto}
 #optDesk small{color:#5b6c83;font-size:12px}#optDesk summary{padding:9px 0;font-weight:600;color:#1656aa}
 #opRisk input[type=number]{width:92px;display:block}#opRisk label{font-size:12px}
 #opTest .opBar{margin:8px 0}#opOld{width:240px}

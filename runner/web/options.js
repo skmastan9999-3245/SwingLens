@@ -44,9 +44,24 @@ const openOptions=(()=>{
   if(!data.length){g.width=1;return}
   drawTile(g,data)
  }
+ let partial={}
  function charts(){
   if(!desk.open)return
-  chart('U',bars?.under||[]);chart('P',bars?.premium||[])
+  // Partial bars come only from observed ticks and never enter signal history.
+  const draw=(id,series=[],bar)=>{
+   const forming=bar&&(!series.length||bar[0]>series.at(-1)[0])
+   chart(id,forming?[...series.slice(-51),bar]:series)
+   const g=el(id)
+   if(forming){
+    const ctx=g.getContext('2d')
+    ctx.fillStyle='#1264ad';ctx.font='11px sans-serif'
+    ctx.fillText('Forming · '+stamp(bar[0]).slice(-5),6,13)
+   }
+  }
+  draw('U',bars?.under,partial[chain?.root])
+  draw('P',bars?.premium,partial[row?.s])
+  if(partial[row?.s])put('Price','5m premium · Forming · ₹'+f(partial[row.s][4]))
+  else if(bars)put('Price','5m · Last closed '+(bars.premium.length?stamp(bars.premium.at(-1)[0]):'Unavailable'))
  }
  new ResizeObserver(charts).observe(el('U'))
  function stats(){
@@ -75,15 +90,17 @@ const openOptions=(()=>{
  }
  function pick(r){
   if(position&&position.s!==r?.s)return
-  serial++;row=r;quote=bars=signal=null;ready=false;barDue=0
+  const under=bars?.under
+  disconnect();partial={};retryAt=0;serial++
+  row=r;quote=signal=null;bars=under?{under,premium:[]}:null;ready=false;barDue=0
   el('Lot').value=r?.lot||''
   put('Results','');put('Stats','');put('Under','Underlying · 5m');put('Price','Premium · 5m')
   if(!r)put('Contract','Choose a strike')
   charts();list();render()
-  if(row&&!busy)cycle()
+  if(row)cycle()
  }
  function clear(){
-  serial++;chain=row=quote=bars=signal=context=null;ready=false;barDue=chainDue=0
+  disconnect();partial={};retryAt=0;serial++;chain=row=quote=bars=signal=context=null;ready=false;barDue=chainDue=0
   el('Rows').replaceChildren()
   for(const id of ['Stats','Spot','PCR','Time','Results','Contract','Signal','Position'])put(id,'')
   el('Buy').disabled=el('Exit').disabled=true
@@ -111,7 +128,7 @@ const openOptions=(()=>{
    const r=data.rows.find(x=>x.s===target)
    if(r){
     el('Side').value=r.side
-    if(row?.s===r.s){row=r;list()}
+    if(row?.s===r.s){row=r;list();cycle()}
     else pick(r)
    }else if(target){
     if(!position)pick(null)
@@ -139,10 +156,10 @@ const openOptions=(()=>{
    const data=await call({...context,symbol:row.s,op:'bars'})
    if(id!==serial)return
    bars=data;evaluate()
-   barDue=(Math.floor(Date.now()/300000)+1)*300000+6000
-   if(!signal||!signal.p)barDue=Math.min(barDue,Date.now()+95000)
-  }catch(e){if(id===serial){bars=signal=null;charts();put('Price',message(e))}}
-  finally{checking=false}
+   barDue=(Math.floor(Date.now()/300000)+1)*300000+2500
+   if(!signal?.p||signal.t<Math.floor(Date.now()/300000)*300-300)barDue=Math.min(barDue,Date.now()+95000)
+  }catch(e){if(id===serial){signal=null;put('Price',message(e))}}
+  finally{checking=false;if(id!==serial&&row&&(desk.open||position))refreshBars()}
  }
  function fresh(){
   const age=Date.now()/1000-quote?.[0]
@@ -186,31 +203,80 @@ const openOptions=(()=>{
   position=null;persist();journal();render();if(chain)list()
  }
  el('Exit').onclick=()=>{if(position&&fresh())finish(quote[1],'Manual')}
- let ticking=false
+ let ticking=false,channel=null,retryAt=0
+ function disconnect(){
+  channel?.abort();channel=null
+ }
+ desk.onclose=()=>{if(!position)disconnect()}
+ function receive({ticks,now,forming={}}){
+  heartbeat=Date.now();quote=ticks[row.s]
+  for(const r of chain.rows)if(r.cell){
+   const tick=ticks[r.s],current=tick&&now-tick[0]<=15&&now>=tick[0]-2
+   const price=current?tick[1]:r.ltp
+   if(r.last!==price||r.current!==current){
+    r.last=price;r.current=current
+    r.cell.textContent=f(price)
+    r.cell.style.color=current?'#007b63':''
+   }
+  }
+  const spot=ticks[chain.root],liveSpot=spot&&now-spot[0]<=15&&now>=spot[0]-2
+  put('Spot',chain.root+'  ₹'+f(liveSpot?spot[1]:chain.spot)+(liveSpot?' · Live':' · Snapshot'))
+  const active={}
+  for(const s of [chain.root,row.s]){
+   const bar=forming[s]
+   if(bar&&bar[0]===Math.floor(now/300)*300&&now-ticks[s]?.[0]<=15)active[s]=bar
+  }
+  if(Object.keys(active).length||Object.keys(partial).length){
+   const changed=[row.s,chain.root].some(s=>String(active[s])!==String(partial[s]))
+   partial=active
+   if(changed)charts()
+  }
+  if(!busy)put('Status',fresh()?'Live · tick age '+Math.max(0,now-quote[0])+'s':'No recent tick · snapshot')
+  if(position&&fresh()&&quote[0]>=position.t){
+   const x=quote[1],before=position.sl,res=m.step(position,x,x,x,x)
+   if(res)finish(res[0],res[1])
+   else if(position.sl!==before)persist()
+  }
+  render()
+ }
+ async function subscribe(id){
+  const ctl=channel=new AbortController()
+  let timer
+  try{
+   timer=setTimeout(()=>ctl.abort(),6000)
+   const body=await api('/api/options','POST',{op:'stream',symbol:row.s,root:chain.root},ctl.signal)
+   const reader=body.pipeThrough(new TextDecoderStream()).getReader()
+   let buffer=''
+   while(channel===ctl&&id===serial){
+    const {done,value}=await reader.read()
+    if(done||channel!==ctl||id!==serial)break
+    clearTimeout(timer);timer=setTimeout(()=>ctl.abort(),6000)
+    buffer+=value
+    const frames=buffer.split('\n')
+    buffer=frames.pop()
+    for(const frame of frames)if(frame)receive(JSON.parse(frame))
+   }
+  }catch(e){
+   if(channel===ctl)put('Status','Feed interrupted · reconnecting')
+  }finally{
+   clearTimeout(timer)
+   if(channel===ctl){disconnect();retryAt=Date.now()+5000}
+  }
+ }
  async function cycle(){
-  if(!desk.open&&!position)return
+  if(!desk.open&&!position){disconnect();return}
   if(chain&&Date.now()>chainDue&&!busy)load()
   if(!row){render();return}
   if(Date.now()>barDue&&!checking)refreshBars()
+  if(!fresh()&&Object.keys(partial).length&&Date.now()-heartbeat>5000){partial={};charts()}
   render()
-  if(ticking||!chain.stream)return
+  if(ticking||!chain.stream||channel)return
   const id=serial
+  if(chain.push&&Date.now()>=retryAt){subscribe(id);return}
   ticking=true
   try{
-   const {ticks,now}=await call({op:'ticks',symbol:row.s})
-   if(id!==serial)return
-   heartbeat=Date.now();quote=ticks[row.s]
-   for(const r of chain.rows)if(r.cell){
-    const tick=ticks[r.s],current=tick&&now-tick[0]<=15
-    r.cell.textContent=f(current?tick[1]:r.ltp)
-    r.cell.style.color=current?'#007b63':''
-   }
-   if(!busy)put('Status',fresh()?'Streaming · green premiums live':'No recent tick · snapshot')
-   if(position&&fresh()&&quote[0]>=position.t){
-    const x=quote[1],before=position.sl,res=m.step(position,x,x,x,x)
-    if(res)finish(res[0],res[1])
-    else if(position.sl!==before)persist()
-   }
+   const frame=await call({op:'ticks',symbol:row.s})
+   if(id===serial)receive(frame)
   }catch(e){if(id===serial){quote=null;put('Status',message(e))}}
   finally{ticking=false;render()}
  }

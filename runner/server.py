@@ -704,7 +704,11 @@ async def options_data(req:Request):
     lens=hub.lens
     if not lens or not lens.api:return {'error':'Connect FYERS to load derivatives'}
     try:
-        result=await options_desk.get(lens,await req.json())
+        q=await req.json()
+        if q.get('op')=='stream':
+            return StreamingResponse(options_desk.frames(lens,q['symbol'],q['root']),
+                media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+        result=await options_desk.get(lens,q)
         if hub.lens is lens:return result
         await options_desk.close()
         return {'error':'Runner restarted. Refresh the chain.'}

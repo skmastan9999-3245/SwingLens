@@ -31,5 +31,24 @@ async def test():
     except ValueError:pass
     else:raise AssertionError()
     assert desk.resolve('CRUDEOIL',{'MCX:CRUDEOIL27JANFUT':(100,100),'MCX:CRUDEOILM27JANFUT':(90,10)},40)=='MCX:CRUDEOIL27JANFUT'
+    lens.limit=5000
+    root='NSE:NIFTY50-INDEX'
+    d.symbols=[contract,root]
+    d.worker=asyncio.create_task(asyncio.sleep(60))
+    frames=d.frames(lens,contract,root)
+    assert not desk.json.loads(await anext(frames))['ticks']
+    start=time.monotonic()
+    d.update(contract,600,100)
+    d.update(contract,601,107)
+    d.update(contract,602,95)
+    d.update(contract,601,300)
+    d.update(root,602,25042)
+    data=desk.json.loads(await asyncio.wait_for(anext(frames),.8))
+    print('Local tick burst to frame',round((time.monotonic()-start)*1000),'ms')
+    assert data['forming'][contract]==[600,100,107,95,95] and data['ticks'][root][1]==25042
+    d.update(contract,900,98)
+    assert d.forming[contract]==[900,98,98,98,98]
+    await frames.aclose()
+    assert not d.listeners
     await d.close()
 asyncio.run(test())

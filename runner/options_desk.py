@@ -64,6 +64,7 @@ def socket_child():
     def update(m):
         if not isinstance(m,dict) or m.get('symbol') not in symbols:return
         t=num(m.get('last_traded_time'))
+        if not t and m['symbol'].endswith('-INDEX'):t=num(m.get('exch_feed_time'))
         p=num(m.get('ltp'))
         if t and p and p>0:
             out.write(json.dumps([m['symbol'],int(t/1000 if t>1e12 else t),p])+'\n')
@@ -82,6 +83,8 @@ def socket_child():
 class Desk:
     def __init__(self):
         self.lock=asyncio.Lock()
+        self.listeners=set()
+        self.forming={}
         self.cache={}
         self.ticks={}
         self.worker=None
@@ -94,8 +97,34 @@ class Desk:
             await asyncio.gather(self.worker,return_exceptions=True)
         self.worker=None
         self.ticks.clear()
+        self.forming.clear()
+        for event in self.listeners:event.set()
         self.cache.clear()
         self.symbols=[]
+
+    def update(self,s,t,p):
+        if s not in self.symbols or t<self.ticks.get(s,[0])[0]:return
+        self.ticks[s]=[t,p]
+        start=t-t%300
+        bar=self.forming.get(s)
+        if not bar or bar[0]!=start:self.forming[s]=[start,p,p,p,p]
+        else:bar[2:]=[max(bar[2],p),min(bar[3],p),p]
+        for event in self.listeners:event.set()
+
+    async def frames(self,lens,symbol,root):
+        changed=asyncio.Event()
+        self.listeners.add(changed)
+        try:
+            while symbol in self.symbols:
+                changed.clear()
+                data=await self.get(lens,dict(op='ticks',symbol=symbol))
+                data['forming']={s:self.forming[s] for s in (symbol,root) if s in self.forming and s in data['ticks']}
+                yield json.dumps(data,separators=(',',':'))+'\n'
+                # Coalesce tick bursts while keeping a heartbeat during idle periods.
+                await asyncio.sleep(.10)
+                try:await asyncio.wait_for(changed.wait(),1.5)
+                except asyncio.TimeoutError:pass
+        finally:self.listeners.discard(changed)
 
     async def stream(self,symbols):
         while time.monotonic()<self.until:
@@ -110,7 +139,7 @@ class Desk:
                     except asyncio.TimeoutError:continue
                     if not line:break
                     s,t,p=json.loads(line)
-                    if s in symbols and t>=self.ticks.get(s,[0])[0]:self.ticks[s]=[t,p]
+                    self.update(s,t,p)
             except (OSError,ValueError):pass
             finally:
                 if child and child.returncode is None:
@@ -133,7 +162,9 @@ class Desk:
             now=datetime.now(IST)
             name=str(q['name']).upper().strip()
             segment='MCX_COM' if name in MCX else 'BSE_FO' if name=='SENSEX' else 'NSE_FO'
-            contracts=await asyncio.to_thread(master,segment)
+            # Resolve commodity futures first. Other markets can fetch their lot
+            # metadata concurrently with the first broker request.
+            contracts=await asyncio.to_thread(master,segment) if name in MCX else {}
             root=resolve(name,contracts,now.timestamp())
             expiry=str(q.get('expiry',''))
             if expiry and not re.fullmatch(r'\d{10}',expiry):raise ValueError()
@@ -141,23 +172,26 @@ class Desk:
             cached=self.cache.get(key)
             if op=='chain':
                 if not cached or time.time()-cached['at']>=55:
-                    data=await lens.request(lens.api.optionchain,dict(symbol=root,strikecount=8,timestamp=expiry,greeks='1'))
+                    request=lens.request(lens.api.optionchain,dict(symbol=root,strikecount=8,timestamp=expiry,greeks='1'))
+                    if name in MCX:data=await request
+                    else:data,contracts=await asyncio.gather(request,asyncio.to_thread(master,segment))
                     cached=normalize(data['data'],contracts)
                     cached['root']=root
                     if len(self.cache)>=36:self.cache.pop(next(iter(self.cache)))
                     self.cache[key]=cached
                     if not expiry:self.cache[root,cached['expiries'][0]['id']]=cached
-                names=[r['s'] for r in cached['rows']]
+                names=[root]+[r['s'] for r in cached['rows']]
                 live=lens.limit>100 and len(lens.selected)+len(names)<=lens.limit
                 if live and (set(self.symbols)!=set(names) or not self.worker or self.worker.done()):
                     if self.worker:
                         self.worker.cancel()
                         await asyncio.gather(self.worker,return_exceptions=True)
                     self.ticks.clear()
+                    self.forming.clear()
                     self.symbols=names
                     self.until=time.monotonic()+45
                     self.worker=asyncio.create_task(self.stream(names))
-                return dict(cached,stream=live)
+                return dict(cached,stream=live,push=live)
             symbol=str(q['symbol'])
             if op!='bars' or not OPTION.fullmatch(symbol):raise ValueError()
             expired=bool(q.get('end'))
@@ -170,7 +204,10 @@ class Desk:
             async def bars(s,old):
                 cachekey=(s,end,days,old)
                 hit=self.cache.get(cachekey)
-                if hit and time.time()-hit['at']< (3600 if old else 90):return hit['bars']
+                if hit:
+                    age=time.time()-hit['at']
+                    if old and age<3600:return hit['bars']
+                    if not old and int(hit['at'])//300==int(now.timestamp())//300 and age<90:return hit['bars']
                 args=dict(symbol=s,resolution='5',date_format='1',range_from=str(end-timedelta(days=days-1)),range_to=str(end))
                 if old:
                     args['include_oi']=1
@@ -186,7 +223,7 @@ class Desk:
                         rows.append([float(x) for x in b[:6]]+[num(b[6]) if len(b)>6 else None])
                 if rows:
                     if len(self.cache)>=64:self.cache.pop(next(iter(self.cache)))
-                    self.cache[cachekey]=dict(at=time.time(),bars=rows)
+                    self.cache[cachekey]=dict(at=now.timestamp(),bars=rows)
                 return rows
             if expired and name in MCX:
                 root=str(q.get('future',''))

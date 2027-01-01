@@ -278,7 +278,7 @@ function offline(reason){
   'Open SwingLens Hybrid on this PC. The runner will pair this browser and return you to your dashboard.':
   'Start SwingLens Hybrid on this PC. We’ll reconnect automatically when the runner responds.')
 }
-async function api(path,method='GET',payload){
+async function api(path,method='GET',payload,streamSignal){
  const headers={}
  if(hosted){
   const k=pair.get();if(!k)throw Error('SwingLens will connect automatically when the Windows runner is ready.')
@@ -288,9 +288,9 @@ async function api(path,method='GET',payload){
   headers['Content-Type']='application/json'
   if(!hosted)headers['X-SwingLens']='1'
  }
- const r=await fetch(base+path,{method,headers,keepalive:!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
+ const r=await fetch(base+path,{method,headers,keepalive:!streamSignal&&!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:streamSignal||AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
  if(!r.ok)throw Object.assign(Error('Waiting for a valid pairing from this PC.'),{status:r.status})
- return r.json()
+ return streamSignal?r.body:r.json()
 }
 $('forget').onclick=()=>{sending=null;updateError='';epoch++;stream?.abort();pair.forget();staged=false;try{session?.removeItem(optKey)}catch{};$('menu').open=false;$('setup').close();offline('This browser has been unpaired.')}
 $('stop').onclick=async()=>{
