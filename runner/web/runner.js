@@ -2079,7 +2079,24 @@ function nearSegment(px,py,x1,y1,x2,y2,tolerance){
  const x=x1+t*dx,y=y1+t*dy,gap=Math.hypot(px-x,py-y)
  if(gap<=tolerance)return {x,y,gap}
 }
-const chartColors={up:'#089981',down:'#f23645',grid:'#f0f3fa',axis:'#434651',cross:'#758696',
+// Shared canvas typography for strategy views, comparisons, and options.
+const slChartInk=Object.freeze({
+ font:'bold 12px "Segoe UI", sans-serif',paper:'#fffffff0',axis:'#374861',
+ rally:'#0b9279',support:'#2663b8',pivot:'#2563bc',resistance:'#8a54c5',
+ entry:'#6d49be',target:'#008661',stop:'#be2847'
+})
+function slTagColor(name,fallback){
+ const key=String(name).replace(/^Past |^Est\.?(?: |$)/,'')
+ if(/^Rally\b/.test(key))return slChartInk.rally
+ if(/^Support\b/.test(key))return slChartInk.support
+ if(/^(Resistance|Trendline)\b/.test(key))return slChartInk.resistance
+ if(/^Pivot\b/.test(key))return slChartInk.pivot
+ if(/^Entry\b/.test(key))return slChartInk.entry
+ if(/^(Target|2R|3R)\b/.test(key))return slChartInk.target
+ if(/^(SL|Stop|Trail SL)\b/.test(key))return slChartInk.stop
+ return fallback
+}
+const chartColors={up:'#089981',down:'#f23645',grid:'#f0f3fa',axis:slChartInk.axis,cross:'#758696',
  ema20:'#2962ff',ema50:'#ff9800',ema200:'#7e57c2',sma200:'#37474f',vwap:'#00897b'}
 function draw(){
  $('patternKey').hidden=true
@@ -2178,7 +2195,7 @@ function draw(){
   ctx.fillStyle='#f8faff';ctx.fillRect(split,0,end-split,bottom)
   line(split,0,split,bottom,'#adc3e1',[3,4])
  }
- ctx.font='11px "Segoe UI",sans-serif';ctx.lineWidth=1
+ ctx.font=slChartInk.font;ctx.lineWidth=1
  function line(x1,y1,x2,y2,c,dash=[],name=''){
   if(inspect&&name){
    const hit=nearSegment(hover,mouseY,x1,y1,x2,y2,6)
@@ -2190,9 +2207,7 @@ function draw(){
  }
  function whiteTag(x,y,width,height){
   ctx.save()
-  ctx.fillStyle='#fff';ctx.fillRect(x,y,width,height)
-  ctx.strokeStyle='#dce2eb';ctx.lineWidth=1
-  ctx.strokeRect(x+.5,y+.5,width-1,height-1)
+  ctx.fillStyle=slChartInk.paper;ctx.fillRect(x,y,width,height)
   ctx.restore()
  }
  function label(s,px,py,c,axis=false){
@@ -2202,15 +2217,15 @@ function draw(){
   if(axis){
    ctx.fillStyle=c;ctx.fillRect(px,py-8,len,16);ctx.fillStyle='#fff'
   }else{
-   whiteTag(px,py-8,len,16)
-   ctx.fillStyle=shape?'#242936':c
+   whiteTag(px,py-9,len,18)
+   ctx.fillStyle=shape?'#242936':slTagColor(s,c)
   }
   ctx.fillText(s,px+5,py+4)
  }
  const maxVol=Math.max(1,...a.map(b=>b[5]))
  for(let i=0;i<6;i++){
   const gy=10+i*(base-20)/5
-  if($('grid').checked)line(0,gy,end,gy,chartColors.grid);ctx.fillStyle=chartColors.axis;ctx.fillText(fmt(price(gy)),end+6,gy+4)
+  if($('grid').checked)line(0,gy,end,gy,chartColors.grid);ctx.fillStyle=chartColors.axis;ctx.fillText(fmt(price(gy)),end+5,gy+4,69)
  }
  ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
  if(area){
@@ -2253,7 +2268,7 @@ function draw(){
   }
   ctx.save()
   ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
-  const px=t=>x(pos.get(t)),ink='#2b527c',wine='#aa4251',teal='#007d73'
+  const px=t=>x(pos.get(t)),ink=slChartInk.pivot,wine=slChartInk.resistance,teal=slChartInk.rally
   const tags=annotationSpace
   function note(caption,at,py,color){
    const size=ctx.measureText(caption).width+12
@@ -2275,7 +2290,7 @@ function draw(){
     const right=px(closed.at(-1)[0])
     for(const [bar,key,name] of [[hi,2,'Resistance'],[lo,3,'Support']]){
      const at=px(bar[0]),py=y(bar[key])
-     line(at,py,right,py,'#718397',[4,4])
+     line(at,py,right,py,slTagColor(name,'#718397'),[4,4])
      note(name+' '+fmt(bar[key]),(at+right)/2,Math.max(12,Math.min(base-12,py+(key===2?-14:14))),'#51687d')
     }
     $('patternKey').hidden=false
@@ -2292,11 +2307,11 @@ function draw(){
    ctx.strokeStyle='#13877d';ctx.lineWidth=1
    ctx.strokeRect(box,y(p.boxHigh),right-step/2-box,low-y(p.boxHigh))
    }
-   if(!p.lines.length)line(left,top,last,top,ink,[],'Resistance')
+   if(!p.lines.length)line(left,top,last,top,slChartInk.resistance,[],'Resistance')
    if(!p.lines.length&&!p.curves.length){
     const floor=y(p.floor??p.support)
     ctx.fillStyle='#0f85631a';ctx.fillRect(left,floor-3,last-left,6)
-    line(left,floor,last,floor,teal,[4,3],'Support')
+    line(left,floor,last,floor,slChartInk.support,[4,3],'Support')
    }
    for(const [d1,v1,d2,v2] of p.lines)line(px(d1),y(v1),px(d2),y(v2),ink,[],p.kind||'Trendline')
    let floor=low
@@ -2347,14 +2362,14 @@ function draw(){
   geometry.bases=picks
    $('patternKey').hidden=!picks.some(q=>q.p.priceOnly)
   ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
-  ctx.font='600 11px "Segoe UI",sans-serif'
+  ctx.font=slChartInk.font
   for(const q of picks){
    const {p,lo,hi,peak}=q
    const left=x(lo),right=x(peak),last=x(hi)
    const high=p.peak[1],low=p.start[1]
    const floor=p.waves?.length?Math.min(...p.waves.map(w=>w[2])):p.support
    const tinted=p.priceOnly
-   const blue=tinted?'#718397':'#296dc1',teal=tinted?'#718397':'#087e72'
+   const blue=tinted?'#718397':slChartInk.rally,teal=tinted?'#718397':slChartInk.support
    const accent=q===focus&&(step>=5||hit===q)
    const full=accent&&!tinted
    const mark=tinted?[3,4]:[]
@@ -2370,7 +2385,7 @@ function draw(){
     const ai=anchor&&pos.get(anchor[0])
     const slope=ai>peak?(anchor[1]-high)/(ai-peak):0
     const roof=high+slope*(hi-peak)
-    line(right,y(high),last,y(roof>floor?roof:high),blue,mark,'Resistance')
+    line(right,y(high),last,y(roof>floor?roof:high),tinted?blue:slChartInk.resistance,mark,'Resistance')
     line(right,y(floor),last,y(floor),teal,[3,3],'Support')
     if(full)for(const [from,at,pr,to] of p.waves||[]){
      const bottom=y(pr)+4
@@ -2511,7 +2526,7 @@ function draw(){
  if(detailed){
   const occupied=annotationSpace
   const cursor=hover<0?-1:index(hover)
-  const blue='#235fa9',red='#be394c',green='#007e68',purple='#7546a3'
+  const blue=slChartInk.entry,red=slChartInk.stop,green=slChartInk.target,purple=slChartInk.resistance
   const stamps=[]
   function tag(name,value,at,color){
    const caption=name+' '+fmt(value),size=ctx.measureText(caption).width+10
@@ -2606,7 +2621,7 @@ function draw(){
   const nearest=[...hits.values()].sort((a,b)=>a.gap-b.gap)
   const tips=nearest.filter(t=>t.gap<=nearest[0].gap+1.5).slice(0,3)
   ctx.save()
-  ctx.font='600 12px "Segoe UI",sans-serif'
+  ctx.font=slChartInk.font
   const names=tips.map(t=>t.name+'  ₹'+fmt(price(t.y)))
   const tw=Math.min(w-4,Math.ceil(Math.max(...names.map(t=>ctx.measureText(t).width)))+30)
   const th=9+tips.length*20
@@ -2618,7 +2633,7 @@ function draw(){
    ctx.fillStyle=color;ctx.strokeStyle='#fff';ctx.lineWidth=1.5
    ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fill();ctx.stroke()
    ctx.fillRect(left+8,cy-5,4,10)
-   ctx.fillStyle='#1e222d';ctx.fillText(names[i],left+18,cy+4,tw-24)
+   ctx.fillStyle=slTagColor(tips[i].name,'#1e314d');ctx.fillText(names[i],left+18,cy+4,tw-24)
   })
   ctx.restore()
  }
@@ -2840,8 +2855,8 @@ function drawTile(canvas,rows){
  const g=canvas.getContext('2d');g.scale(d,d)
  const lo=Math.min(...rows.map(b=>b[3])),hi=Math.max(...rows.map(b=>b[2]))
  const step=(w-12)/rows.length,y=v=>8+(h-38)*(hi-v)/(hi-lo||1)
- g.fillStyle='#61768e';g.font='11px sans-serif'
- g.fillText(rows[0][0],5,h-5);g.fillText(rows.at(-1)[0],w-70,h-5)
+ g.fillStyle=slChartInk.axis;g.font=slChartInk.font
+ g.fillText(rows[0][0],5,h-5);g.fillText(rows.at(-1)[0],w-g.measureText(rows.at(-1)[0]).width-5,h-5)
  rows.forEach(([,o,high,low,c],i)=>{
   const x=6+(i+.5)*step
   g.fillStyle=c>=o?'#008b72':'#dc5059'
@@ -3408,9 +3423,9 @@ function installDhanayoga(){
    ctx.moveTo(x1,y1);ctx.lineTo(tail,y2+(tail-x2)*(y2-y1)/(x2-x1));ctx.stroke()
    if(x2>0&&x1<end)tags.push([label,Math.max(3,x1),y1,color])
   }
-  segment(p.run,'#0b9279','Rally')
-  segment(p.support,'#2663b8','Support',true)
-  if(p.kind==='Symmetrical triangle'||p.kind==='Falling resistance')segment(p.resistance,'#8a54c5','Resistance',true)
+  segment(p.run,slChartInk.rally,'Rally')
+  segment(p.support,slChartInk.support,'Support',true)
+  if(p.kind==='Symmetrical triangle'||p.kind==='Falling resistance')segment(p.resistance,slChartInk.resistance,'Resistance',true)
   for(const [name,price,day,color] of [['Pivot',p.rs?null:p.pivot,p.origin,'#2563bc'],['SL',p.stop,p.day,'#be2847'],['2R',p.target,p.opened,'#008661'],['Entry',p.entry,p.opened,'#6d49be']]){
    if(!price||!pos.has(day))continue
    const a=pt(day),z=y(price),stop=p.ended?pt(p.ended):end
@@ -3425,13 +3440,13 @@ function installDhanayoga(){
    ctx.strokeStyle=color;ctx.setLineDash([2,5]);ctx.beginPath();ctx.moveTo(xx,0);ctx.lineTo(xx,base);ctx.stroke()
    tags.push([label,xx,20,color])
   }
-  ctx.font='bold 12px Segoe UI, sans-serif';ctx.textAlign='left';ctx.textBaseline='middle'
+  ctx.font=slChartInk.font;ctx.textAlign='left';ctx.textBaseline='middle'
   const used=[]
   for(const [title,left,top,color] of tags){
    if(top<0||top>base)continue
    const w=ctx.measureText(title).width+10,l=Math.max(0,Math.min(left,end-w));let t=Math.max(10,top-10)
    while(used.some(([u,v,r])=>l<u+r&&l+w>u&&Math.abs(t-v)<19))t+=19
-   used.push([l,t,w]);ctx.fillStyle='#fffffff0';ctx.fillRect(l,t-9,w,18);ctx.fillStyle=color;ctx.fillText(title,l+5,t)
+   used.push([l,t,w]);ctx.fillStyle=slChartInk.paper;ctx.fillRect(l,t-9,w,18);ctx.fillStyle=color;ctx.fillText(title,l+5,t)
   }
   ctx.restore()
  }
