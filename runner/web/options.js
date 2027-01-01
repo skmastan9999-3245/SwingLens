@@ -159,11 +159,12 @@ const openOptions=(()=>{
   const lo=Math.min(...data.map(b=>b[3])),hi=Math.max(...data.map(b=>b[2]))
   const span=Math.max(.05,hi-lo),mid=(hi+lo)/2
   const end=w-76,step=end/data.length,x=i=>(i+.5)*step,y=p=>(h-22)/2+(mid-p)*(h-54)/span
-  ctx.font='11px system-ui';ctx.textBaseline='middle'
+  const ink=typeof slChartInk==='undefined'?{font:'bold 12px "Segoe UI", sans-serif',axis:'#374861'}:slChartInk
+  ctx.font=ink.font;ctx.textBaseline='middle'
   for(let i=0;i<=4;i++){
    const price=mid+span*(.5-i/4),py=y(price)
    ctx.fillStyle='#e8edf4';ctx.fillRect(0,py,end,1)
-   if(Math.abs(py-y(last[4]))>16){ctx.fillStyle='#65738a';ctx.fillText(priceText(price),end+6,py)}
+   if(Math.abs(py-y(last[4]))>16){ctx.fillStyle=ink.axis;ctx.fillText(priceText(price),end+5,py,69)}
   }
   data.forEach(([t,o,high,low,c],i)=>{
    const px=x(i),cw=Math.max(1,Math.min(12,step*.68))
@@ -171,13 +172,13 @@ const openOptions=(()=>{
    ctx.fillRect(px-.5,y(high),1,Math.max(1,y(low)-y(high)))
    ctx.fillRect(px-cw/2,Math.min(y(o),y(c)),cw,Math.max(1,Math.abs(y(o)-y(c))))
    if(!i||i===data.length-1||i%Math.ceil(70/step)===0&&px<end-60){
-    ctx.fillStyle='#65738a';ctx.fillText(stamp(t).slice(-5),Math.max(0,px-15),h-10)
+    ctx.fillStyle=ink.axis;ctx.fillText(stamp(t).slice(-5),Math.max(0,px-15),h-10)
    }
   })
   const py=y(last[4])
   ctx.fillStyle=forming?'#1265b3':'#51647c'
   for(let i=0;i<end;i+=6)ctx.fillRect(i,py,3,1)
-  ctx.fillRect(end,py-9,76,18);ctx.fillStyle='white';ctx.fillText(priceText(last[4]),end+5,py)
+  ctx.fillRect(end,py-9,76,18);ctx.fillStyle='white';ctx.fillText(priceText(last[4]),end+5,py,69)
   if(cursor[id]!=null){ctx.fillStyle='#51647c';ctx.fillRect(x(data.indexOf(selected)),0,1,h-22)}
   g.onpointermove=e=>{cursor[id]=Math.min(.999,Math.max(0,e.offsetX/end));id.endsWith("Replay")?frame():charts()}
   g.onpointerleave=()=>{delete cursor[id];id.endsWith("Replay")?frame():charts()}
