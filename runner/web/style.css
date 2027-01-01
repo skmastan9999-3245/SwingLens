@@ -403,3 +403,15 @@ aside .search :is(input,select),aside #strategy{padding:4px 7px;font-size:13px}
 @container (max-width:355px){
  .strategyRow:has(#stagePicker:not([hidden])){flex-direction:column;align-items:stretch}
 }
+
+#dailyDesk{width:min(920px,96vw);padding:0;border:0;border-radius:10px;color:#173351}
+#dailyDesk section{display:grid;gap:12px;padding:16px;min-width:0}
+#dailyChoices,.dailyControls{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+#dailyChoices button[aria-pressed=true]{background:#125dd2;color:white;border-color:#125dd2}
+#dailyDesk p{margin:0;padding:12px;background:#eef5ff;line-height:1.55;border-radius:6px}
+#dailyRows{height:min(42vh,430px);overflow:auto;min-width:0}
+#dailyRows button{display:grid;grid-template-columns:1fr 1fr 2fr;width:100%;border:0;border-bottom:1px solid #e5edf5;text-align:left;gap:8px;padding:11px;font-variant-numeric:tabular-nums;white-space:normal;height:auto}
+#dailyRows button:hover{background:#eef5ff}
+#dailyRows span:first-child{font-weight:650;color:#115aae}
+#dailyRows span:last-child,#dailyDesk small,#dailyCount{color:#526881}
+@media(max-width:600px){#dailyRows button{grid-template-columns:1fr 1fr}#dailyRows span:last-child{grid-column:1/-1}}

@@ -58,7 +58,7 @@ const openOptions=(()=>{
   candidates.sort((a,b)=>b.rise-a.rise)
   const selected=candidates.find(c=>c.args.row.s===row.s)
   let result
-  if(selected&&fresh()&&!loading&&!cachedParts.size&&!barError&&bars){
+  if(selected&&verified&&fresh()&&!loading&&!cachedParts.size&&!barError&&bars){
    result=m.gammaPlan({...selected.args,premium:bars.premium})
    gammaStatus=result.why
   }
@@ -83,7 +83,7 @@ const openOptions=(()=>{
   persist()
   if(!storageOK){position=null;stopGamma();return}
   windows.clear();retry.clear()
-  notify('Gamma Blast paper entry',quote[0],row.s+' · ₹'+f(position.entry))
+  notify('Gamma Blast paper entry',quote[0],row.s+' · ₹'+f(position.entry)+' · SL ₹'+f(position.sl)+' · Target ₹'+f(position.target))
   list()
  }
  function persist(){
@@ -359,7 +359,7 @@ const openOptions=(()=>{
   const state=position?'Paper open':!row?'Select a strike':barError?barError+' · Refresh to retry':loading?(cachedParts.size&&bars&&(bars.under.length||bars.premium.length)?'Updating 5m history':'Loading 5m history'):!live&&outside()?'Outside regular hours · Last prices · Entry paused':!bars?'History unavailable':!signal?.p?'Missing aligned bars':missing||(used?'Signal already traded':!live?'Charts loaded · Premium stale · Entry paused':age>=600?'Waiting for recent close':ready?'Signal confirmed':'No signal')
   put('Signal',state+(!position&&(!live||loading||barError)?'':row&&plan?'   ·   '+(position?'Entry':'Est. entry')+' ₹'+f(plan.entry)+'   ·   SL ₹'+f(plan.sl)+'   ·   2R ₹'+f(plan.target)+'   ·   '+plan.lots+' lots':row?' · Check multiplier, capital and loss budget':''))
   put('Position',position?position.s+(live?' · Net P&L ₹'+f(m.net(position,price)):' · Monitoring paused'):'Daily loss used ₹'+f(budget()))
-  if(armed&&!position)put('Signal','Paper auto · 1 lot · ₹10,000 cap · SL 15% · target 30% · 2/day · loss limit ₹1,500 or lower')
+  if(armed&&!position)put('Signal','Paper auto · 1 lot · ₹10,000 cap · SL 12% · target 24% · ₹500 planned risk · 2/day · loss limit ₹1,000 or lower')
   el('Buy').disabled=running||!!gamma||!ready||!!position||!plan||!storageOK
   el('Exit').disabled=!position||!live
   el('Discard').hidden=!position||live
@@ -635,8 +635,8 @@ const openOptions=(()=>{
    under.push([t,under.at(-1)?.[4]||x,x+50,x-50,x,0])
    for(const r of legs){
     const j=i-(r.side==='CE'?21:46)
-    const c=j<0?60:j===0?70:r.side==='CE'?Math.min(95,70+j*5):Math.max(48,70-j*4)
-    const o=r.bars.at(-1)?.[4]||60
+    const c=j<0?35:j===0?42:r.side==='CE'?Math.min(60,42+j*2):Math.max(27,42-j*2)
+    const o=r.bars.at(-1)?.[4]||35
     r.bars.push([t,o,Math.max(o,c)+1,Math.min(o,c)-1,c,j>=-6&&j<0?300:100,r.strike===25000?.002:.001])
    }
   }

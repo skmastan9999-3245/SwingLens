@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk58"></head>
+<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk59"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
-<div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="opTab">Options</button><button id="inboxTab" aria-haspopup="dialog" aria-controls="inbox">Alerts <span id="alertCount" hidden></span></button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
+<div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="dailyFilters" aria-haspopup="dialog">Scanners</button><button id="opTab">Options</button><button id="inboxTab" aria-haspopup="dialog" aria-controls="inbox">Alerts <span id="alertCount" hidden></span></button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
 
 <main>
 <div id="upgrade" hidden role="status"><span id="offer"></span><a id="marketInstaller" hidden target="_blank" rel="noopener noreferrer">Windows release</a><button id="approve" class="primary">Update</button><button id="later">Later</button></div>
@@ -162,6 +162,17 @@
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
+<dialog id="dailyDesk" aria-labelledby="dailyTitle">
+<div class="intro"><h2 id="dailyTitle">Daily scanners</h2><button id="dailyRefresh">Refresh</button><form method="dialog"><button>Close ×</button></form></div>
+<section>
+<div id="dailyStatus" role="status"></div>
+<div id="dailyChoices"></div>
+<p><span id="dailyRule"></span> <a id="dailyLink" target="_blank" rel="noopener noreferrer">Chartink ↗</a></p>
+<div class="dailyControls"><input type="search" placeholder="Filter symbols" id="dailyFind" aria-label="Filter scanner results"><span id="dailyCount"></span></div>
+<div id="dailyRows"></div>
+<small>Completed daily bars · SwingLens universe only · History and adjustments may differ from Chartink. Matches are research filters. Select a symbol to open its chart.</small>
+</section>
+</dialog>
 <dialog id="optDesk" aria-label="Options desk">
 <div class="opTop">
 <strong>Options</strong><span class="opPill">Paper mode</span>
@@ -186,7 +197,7 @@
 <div class="opBar opAutoBar"><b>Gamma Blast</b><button id="opGamma">Start paper auto</button><small id="opGammaState" role="status">NIFTY · nearest expiry · scan CE + PE</small></div>
 <details id="opGammaRules"><summary>Gamma Blast rules and limits</summary>
 <small>Scan calls and puts within 0.5% of spot · gamma ≥80% of same-side peak · spread ≤2% on chain snapshot. Last closed 5m volume ≥1.5× prior three-bar average. Over 60s, spot moves ≥0.1% in direction and premium rises ≥10% above its starting value and clears the last 5m high.<br>
-Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target · ₹1,500 daily loss budget or tighter risk settings · two entries/day · five-minute cooldown. Entries 09:35–15:00 IST. Time exit on first fresh tick from 15:15. Closing Options stops new entries. Keep this browser running for exits. Gaps can exceed limits.</small></details>
+Paper only · one broker lot · ₹10,000 premium cap · 12% stop · 24% target · ₹500 planned risk cap · ₹1,000 daily loss budget or tighter risk settings · two entries/day · five-minute cooldown. Entries 09:35–15:00 IST. Time exit on first fresh tick from 15:15. Closing Options stops new entries. Keep this browser running for exits. Gaps can exceed limits.</small></details>
 <div id="opSignal" role="status"></div>
 <div class="opCharts"><div><b id="opUnder">Underlying · 5m</b><div id="opULabel" class="opQuote"></div><canvas id="opU"></canvas></div><div><b id="opPrice">Premium · 5m</b><div id="opPLabel" class="opQuote"></div><canvas id="opP"></canvas></div></div>
 <div class="opBar"><button class="primary" disabled id="opBuy">Paper entry</button><button disabled id="opExit">Paper exit</button><button hidden id="opDiscard">Abandon simulation</button><span id="opPosition"></span></div>
@@ -209,7 +220,7 @@ Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target 
 <details><summary>Lot sizes &amp; test rules</summary><div class="opBar">
 <label>Through 30 Dec 2025 <input type="number" min="1" value="75" id="opEarlyLot"></label>
 <label>Later lot <input type="number" min="1" value="65" id="opLateLot"></label></div>
-<small>One lot · 15% stop · 30% target · 15:15 IST exit. Up to three calls and three puts within 1% of the opening index. Gamma is compared within that sample. Entry at the next minute’s open after a signal, using completed 5m volume. Stop first on ties. Historical bid/ask spreads unavailable. Verify costs under Risk settings. Each expiry may use six expired contract requests plus index and date lookups.</small></details>
+<small>One lot · 12% stop · 24% target · ₹500 planned risk cap · 15:15 IST exit. Up to three calls and three puts within 1% of the opening index. Gamma is compared within that sample. Entry at the next minute’s open after a signal, using completed 5m volume. Stop first on ties. Historical bid/ask spreads unavailable. Verify costs under Risk settings. Each expiry may use six expired contract requests plus index and date lookups.</small></details>
 <small id="opBudget" hidden></small>
 <progress id="opMeter" hidden aria-label="Expiry progress"></progress>
 <p id="opProgress" role="status"></p>
@@ -234,4 +245,4 @@ Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target 
 </div>
 <div id="opReport" class="opCard" hidden></div></div>
 </dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk32"></script><script src="/ui/option-model.js?v=replay2"></script><script src="/ui/options.js?v=desk60"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk33"></script><script src="/ui/option-model.js?v=replay3"></script><script src="/ui/options.js?v=desk61"></script></body></html>

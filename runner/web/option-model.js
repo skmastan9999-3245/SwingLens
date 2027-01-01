@@ -132,7 +132,7 @@ const OptionModel=(()=>{
  function gammaLot(price,lot,cfg,loss){
   if(!(cfg.risk>0&&cfg.risk<=100))return null
   const planOne=plan(price,{...cfg,lot,capital:Math.min(cfg.capital,10000),
-   limit:Math.min(cfg.limit,1500,cfg.capital*cfg.risk/100+loss),risk:100,stop:15,trail:false},loss)
+   limit:Math.min(cfg.limit,1000,500+loss,cfg.capital*cfg.risk/100+loss),risk:100,stop:12,trail:false},loss)
   return planOne&&{...planOne,lots:1,qty:lot}
  }
  // Expiry-day replay. Index and option timestamps are minute opens.

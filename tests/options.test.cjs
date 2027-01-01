@@ -40,7 +40,9 @@ const args={now,expiry,row,quote:[now,70,false],spot:[now,25030,false],
  history:[],cfg:{...cfg,limit:1500}}
 const blast=m.gammaPlan(args).trade
 assert.equal(blast.qty,50)
-assert.equal(blast.sl,59.5)
+assert.equal(m.gammaPlan({...args,row:{...row,lot:60}}).trade,undefined)
+assert.equal(m.gammaPlan({...args,history:[{t:now-600,pnl:-600}]}).trade,undefined)
+assert.equal(blast.sl,61.6)
 assert.equal(m.gammaExit(blast,now,58)[1],'Gap stop')
 assert.equal(m.gammaExit(blast,now,92)[1],'Target')
 assert.equal(m.gammaExit({...blast,t:now},now+285*60,68)[1],'Time exit')

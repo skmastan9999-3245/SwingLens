@@ -350,7 +350,7 @@ async function api(path,method='GET',payload,streamSignal,requestSignal){
   headers['Content-Type']='application/json'
   if(!hosted)headers['X-SwingLens']='1'
  }
- const r=await fetch(base+path,{method,headers,keepalive:!requestSignal&&!streamSignal&&!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:requestSignal||streamSignal||AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
+ const r=await fetch(base+path,{method,headers,keepalive:!requestSignal&&!streamSignal&&!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:requestSignal||streamSignal||AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path==='/api/scanners'||path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
  if(!r.ok)throw Object.assign(Error('Waiting for a valid pairing from this PC.'),{status:r.status})
  return streamSignal?r.body:r.json()
 }
@@ -2887,3 +2887,64 @@ $('compare').onclick=()=>{$('compareDesk').showModal();compareCharts()}
 $('tiles').onchange=$('tileBars').onchange=compareCharts
 $('compareDesk').onclose=()=>tileGrid.replaceChildren()
 new ResizeObserver(()=>{for(const g of tileGrid.querySelectorAll('canvas'))if(g.bars)drawTile(g,g.bars)}).observe(tileGrid)
+
+if ($('dailyFilters')) {
+ const urls=["https://chartink.com/screener/all-time-breakout-scanner-sunil-gurjar","https://chartink.com/screener/rsi-breakout-swing-trading-strategy-sunil-gurjar","https://chartink.com/screener/sunil-gurjar-9-ema-indicator","https://chartink.com/screener/momentum-swing-scanner-18","https://chartink.com/screener/momentum-swing-strategy-scanner-sunil-gurjar"]
+ const rules=[
+  ['High breakout','Close above any prior high (1,250 days, 960 weeks or 240 months), open above 80% of the 1,250-day high and volume above its 20-day average. Requires 1,251 daily bars.'],
+  ['RSI breakout','RSI 14 crosses above 60, close ≥ ₹100, volume ≥ 10,000 and volume above the 20-day average closing price, as specified in the source.'],
+  ['9 EMA','Close above EMA 9. A crossover is optional.'],
+  ['Swing selection','Close above all three daily EMAs. Values shown in order of 20, 50 and 200 sessions.'],
+  ['High momentum','Weekly EMA 13 > EMA 26 > SMA 50, SMA 40 rising at 5-week intervals. Close ≥ 130% of 50-week low and ≥ 75% of high, above SMA 50 and ₹10. EMA 13 from 20 days ago > EMA 26 from 20 weeks ago. Weekly (WMA 8 − SMA 8) × 6/29 < 0.5.']
+ ]
+ let selected=0,report,request
+ function render(){
+  const g=report?.groups[selected],q=$('dailyFind').value.trim().toUpperCase()
+  $('dailyChoices').replaceChildren(...rules.map(([title],i)=>{
+   const b=document.createElement('button')
+   const data=report?.groups[i]
+   b.textContent=title+'  '+(data?.checked?data.matches.length:'—')
+   b.setAttribute('aria-pressed',String(i===selected))
+   b.onclick=()=>{selected=i;render()}
+   return b
+  }))
+  text('dailyRule',rules[selected][1])
+  $('dailyLink').href=urls[selected]
+  const list=$('dailyRows')
+  list.replaceChildren()
+  text('dailyCount','')
+  if(!g)return
+  const matches=g.matches.filter(([s])=>s.includes(q))
+  text('dailyCount',matches.length+' shown · '+g.checked+' checked · '+(report.total-g.checked)+' missing or insufficient history')
+  if(!matches.length)list.textContent=!g.checked?'Waiting for sufficient history':q?'No matching symbols':'No matches among checked stocks'
+  for(const [s,c,detail] of matches){
+   const row=document.createElement('button')
+   for(const value of [s,'₹'+c.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}),detail]){
+    const el=document.createElement('span');el.textContent=value;row.append(el)
+   }
+   row.onclick=()=>openChartTab(s)
+   list.append(row)
+  }
+  list.scrollTop=0
+ }
+ async function reload(){
+  request?.abort()
+  const current=request=new AbortController()
+  const timeout=setTimeout(()=>current.abort(),45000)
+  report=null;render();text('dailyStatus','Checking completed bars and local NSE history…')
+  try{
+   const data=await api('/api/scanners','GET',null,null,current.signal)
+   if(current!==request)return
+   if(data.error){text('dailyStatus',data.error);return}
+   report=data
+   text('dailyStatus',data.day+' · '+data.aligned+' / '+data.total+' stocks aligned to this close')
+   render()
+  }catch(e){
+   if(current===request)text('dailyStatus',e.status===404?'Open Runner and install the latest version to use scanners.':'Check the runner connection and press Refresh.')
+  }finally{clearTimeout(timeout)}
+ }
+ $('dailyFilters').onclick=()=>{$('dailyFind').value='';$('dailyDesk').showModal();reload()}
+ $('dailyFind').oninput=render
+ $('dailyRefresh').onclick=reload
+ $('dailyDesk').onclose=()=>{request?.abort();request=null;report=null;$('dailyRows').replaceChildren()}
+}

@@ -68,7 +68,8 @@ class Archive:
                 failures=streak=0
                 expected=sum(str(first)<=d<=str(end) for d in calendar)
                 suffix=f'/{expected}' if first>=date(2022,1,1) and end<=date(2026,12,31) else ''
-                for i in range((end-first).days+1):
+                # Extra sessions for the prior 1,250-day high, after the chart cache.
+                for i in range((end-first).days+61):
                     d=end-timedelta(days=i)
                     if str(d) in known and (known[str(d)] or str(d) not in calendar):continue
                     if '2022-01-01'<=str(d)<='2026-12-31' and str(d) not in calendar:continue
@@ -83,7 +84,7 @@ class Archive:
                         rows=None
                     if rows:
                         await asyncio.to_thread(self.store,str(d),rows)
-                        count+=1
+                        count+=int(d>=first)
                         streak=0
                     elif rows is not None and i>7 and str(d) not in calendar:
                         await asyncio.to_thread(self.store,str(d),{})
