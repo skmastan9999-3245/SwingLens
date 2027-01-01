@@ -1967,11 +1967,24 @@ function draw(){
   if(shape)shape.lines.push([x1,y1,x2,y2])
   ctx.beginPath();ctx.strokeStyle=c;ctx.setLineDash(dash);ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([])
  }
- function label(s,px,py,c){
+ function whiteTag(x,y,width,height){
+  ctx.save()
+  ctx.fillStyle='#fff';ctx.fillRect(x,y,width,height)
+  ctx.strokeStyle='#dce2eb';ctx.lineWidth=1
+  ctx.strokeRect(x+.5,y+.5,width-1,height-1)
+  ctx.restore()
+ }
+ function label(s,px,py,c,axis=false){
   const len=ctx.measureText(s).width+10
   px=Math.max(0,Math.min(w-len,px));py=Math.max(9,Math.min(h-9,py))
   if(shape)shape.label=[px,py-8,len,16]
-  ctx.fillStyle=c;ctx.fillRect(px,py-8,len,16);ctx.fillStyle='white';ctx.fillText(s,px+5,py+4)
+  if(axis){
+   ctx.fillStyle=c;ctx.fillRect(px,py-8,len,16);ctx.fillStyle='#fff'
+  }else{
+   whiteTag(px,py-8,len,16)
+   ctx.fillStyle=shape?'#242936':c
+  }
+  ctx.fillText(s,px+5,py+4)
  }
  const maxVol=Math.max(1,...a.map(b=>b[5]))
  for(let i=0;i<6;i++){
@@ -2334,12 +2347,16 @@ function draw(){
     $('tradeReview').hidden=false
    }
   }
-  stamps.sort((a,b)=>Number(b[4])-Number(a[4])).forEach(args=>tag(...args))
   if(visible(active.signal)){
    const at=x(pos.get(active.signal))
    line(at,0,at,base,purple,[2,5])
-   label((active.pattern?'Pattern ':'Signal ')+displayDate(active.signal),at-50,12,purple)
+   const caption=(active.pattern?'Pattern ':'Signal ')+displayDate(active.signal)
+   const size=ctx.measureText(caption).width+10
+   const left=Math.max(0,Math.min(end-size,at-size/2))
+   occupied.push([left,left+size,12])
+   label(caption,left,12,purple)
   }
+  stamps.sort((a,b)=>Number(b[4])-Number(a[4])).forEach(args=>tag(...args))
  }
  const used=[]
  for(const [title,value,color] of levels){
@@ -2357,11 +2374,11 @@ function draw(){
   }
  }
  const last=a.at(-1),py=y(last[4]),lc=last[4]>=last[1]?chartColors.up:chartColors.down
- if(py>=0&&py<base){line(0,py,end,py,lc,[2,4]);label(fmt(last[4]),end,py,lc)}
+ if(py>=0&&py<base){line(0,py,end,py,lc,[2,4]);label(fmt(last[4]),end,py,lc,true)}
  const i=hover<0?a.length-1:index(hover),b=a[i]
  if(hover>=0){
-  line(x(i),0,x(i),bottom,chartColors.cross,[3,3]);label((b?'':'≈ ')+chartTime(dates[i]),x(i)-44,h-10,'#363a45')
-  if(mouseY<base){line(0,mouseY,end,mouseY,chartColors.cross,[3,3]);label(fmt(price(mouseY)),end,mouseY,'#363a45')}
+  line(x(i),0,x(i),bottom,chartColors.cross,[3,3]);label((b?'':'≈ ')+chartTime(dates[i]),x(i)-44,h-10,'#363a45',true)
+  if(mouseY<base){line(0,mouseY,end,mouseY,chartColors.cross,[3,3]);label(fmt(price(mouseY)),end,mouseY,'#363a45',true)}
  }
  if(hits.size){
   const nearest=[...hits.values()].sort((a,b)=>a.gap-b.gap)
@@ -2373,13 +2390,13 @@ function draw(){
   const th=9+tips.length*20
   const left=Math.max(2,hover+tw+16<w?hover+14:hover-tw-14)
   const top=Math.max(2,Math.min(h-th-2,mouseY>th+14?mouseY-th-12:mouseY+14))
-  ctx.fillStyle='#1e222d';ctx.fillRect(left,top,tw,th)
+  whiteTag(left,top,tw,th)
   tips.forEach(({x,y,color},i)=>{
    const cy=top+14+i*20
    ctx.fillStyle=color;ctx.strokeStyle='#fff';ctx.lineWidth=1.5
    ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fill();ctx.stroke()
    ctx.fillRect(left+8,cy-5,4,10)
-   ctx.fillStyle='#fff';ctx.fillText(names[i],left+18,cy+4,tw-24)
+   ctx.fillStyle='#1e222d';ctx.fillText(names[i],left+18,cy+4,tw-24)
   })
   ctx.restore()
  }
