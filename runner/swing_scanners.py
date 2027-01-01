@@ -157,7 +157,7 @@ def fourth_high(rows):
             for bar in after[2:]:
                 if bar[4]<support and bar[4]<bar[1]:
                     confirm=bar[0]
-                    stage='Reversal confirmed'
+                    stage='Stall low broken'
                     break
             if confirm and rows[-1][4]>=support:continue
         return dict(stage=stage,peaks=[[rows[i][0],rows[i][2]] for i in indices],

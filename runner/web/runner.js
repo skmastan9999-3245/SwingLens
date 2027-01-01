@@ -2952,7 +2952,7 @@ if ($('dailyFilters')) {
   ['9 EMA','Close above EMA 9. A crossover is optional.'],
   ['Swing selection','Close above all three daily EMAs. Values shown in order of 20, 50 and 200 sessions.'],
   ['High momentum','Weekly EMA 13 > EMA 26 > SMA 50, SMA 40 rising at 5-week intervals. Close ≥ 130% of 50-week low and ≥ 75% of high, above SMA 50 and ₹10. EMA 13 from 20 days ago > EMA 26 from 20 weeks ago. Weekly (WMA 8 − SMA 8) × 6/29 < 0.5.'],
-  ['4th high','SwingLens experiment · Three rising bases of 3–15 bars, each 2–12% deep. Higher peaks ≥1% apart. Fourth green breakout on ≥1.5× prior 20-day volume. Two sessions below the high with closes within 3% below the breakout close define the stall. A later red close below both lows confirms weakness. Expires after seven bars or a higher high.']
+  ['4th high','SwingLens experiment · Three rising bases of 3–15 bars, each 2–12% deep. Higher peaks ≥1% apart. Fourth green breakout on ≥1.5× prior 20-day volume. Two sessions below the high with closes within 3% below the breakout close define the stall. A later red close below both lows marks a break, not a prediction. Expires after seven bars or a higher high.']
  ]
  let selected=0,report,request
  function render(){
@@ -2966,6 +2966,7 @@ if ($('dailyFilters')) {
    return b
   }))
   text('dailyRule',rules[selected][1])
+  $('fourReplay').hidden=selected!==5
   $('dailyLink').hidden=!urls[selected]
   if(urls[selected])$('dailyLink').href=urls[selected]
   const list=$('dailyRows')

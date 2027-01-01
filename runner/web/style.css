@@ -417,3 +417,6 @@ aside .search :is(input,select),aside #strategy{padding:4px 7px;font-size:13px}
 @media(max-width:600px){#dailyRows button{grid-template-columns:1fr 1fr}#dailyRows span:last-child{grid-column:1/-1}}
 #dailyRows>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
 #dailyRows a{font-size:12px;color:#105db9;padding:8px}
+#fourReplay summary{color:#96471e;font-weight:600;cursor:pointer}
+#fourReplay table{width:100%;font-size:13px;margin:8px 0;text-align:left;font-variant-numeric:tabular-nums}
+#fourReplay td,#fourReplay th{padding:6px;border-bottom:1px solid #e1e9f3}
