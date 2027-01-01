@@ -135,7 +135,7 @@ const openOptions=(()=>{
   const g=el(id),w=g.clientWidth,h=g.clientHeight
   const data=rows.slice(-52),last=data.at(-1)
   const selected=cursor[id]==null?last:data[Math.floor(cursor[id]*data.length)]||last
-  put(id+'Label',selected?stamp(selected[0])+'  '+(selected===last&&forming?'Partial':cachedParts.has(id==='U'?'under':'premium')?'Cached':selected===previousBar[chain?.root]||selected===previousBar[row?.s]?'Unconfirmed':'Closed')+'   O '+priceText(selected[1])+'   H '+priceText(selected[2])+'   L '+priceText(selected[3])+'   C '+priceText(selected[4]):barError?'History unavailable':loading?'Loading 5m history…':'Select a strike')
+  put(id+'Label',selected?stamp(selected[0])+'  '+(selected===last&&forming?'Partial':id.endsWith('Replay')?'Closed':cachedParts.has(id==='U'?'under':'premium')?'Cached':selected===previousBar[chain?.root]||selected===previousBar[row?.s]?'Unconfirmed':'Closed')+'   O '+priceText(selected[1])+'   H '+priceText(selected[2])+'   L '+priceText(selected[3])+'   C '+priceText(selected[4]):barError?'History unavailable':loading?'Loading 5m history…':'Select a strike')
   if(!last){g.width=1;return}
   if(!(w>120&&h>80))return
   const d=devicePixelRatio||1,ctx=g.getContext('2d')
@@ -164,8 +164,8 @@ const openOptions=(()=>{
   for(let i=0;i<end;i+=6)ctx.fillRect(i,py,3,1)
   ctx.fillRect(end,py-9,76,18);ctx.fillStyle='white';ctx.fillText(priceText(last[4]),end+5,py)
   if(cursor[id]!=null){ctx.fillStyle='#51647c';ctx.fillRect(x(data.indexOf(selected)),0,1,h-22)}
-  g.onpointermove=e=>{cursor[id]=Math.min(.999,Math.max(0,e.offsetX/end));charts()}
-  g.onpointerleave=()=>{delete cursor[id];charts()}
+  g.onpointermove=e=>{cursor[id]=Math.min(.999,Math.max(0,e.offsetX/end));id.endsWith("Replay")?frame():charts()}
+  g.onpointerleave=()=>{delete cursor[id];id.endsWith("Replay")?frame():charts()}
  }
  let partial={},previousBar={},lastTicks={},verified=false
  function charts(){
@@ -323,24 +323,26 @@ const openOptions=(()=>{
  function render(){
   const gamma=armed||position?.gamma
   for(const id of ['Market','Name','Side','Expiry','Auto','Rule','Limit'])el(id).disabled=!!position||armed
-  for(const id of ['Capital','RiskPct','Stop','Fee','Slip','Trail','Lot'])el(id).disabled=!!gamma
-  el('Gamma').disabled=!armed&&(!!position||!row||!storageOK)
+  for(const id of ['Capital','RiskPct','Stop','Fee','Slip','Trail','Lot'])el(id).disabled=!!gamma||running
+  for(const id of ['EarlyLot','LateLot','Sessions'])el(id).disabled=running
+  el('Replay').hidden=!!position||armed
+  el('Gamma').disabled=running||!armed&&(!!position||!row||!storageOK)
   put('Gamma',armed?'Stop paper auto':'Gamma Blast · Start paper auto')
   put('GammaState',position?.gamma?'Gamma Blast · Monitoring paper exit':gammaStatus||'NIFTY · nearest expiry · scan CE + PE')
-  el('Test').hidden=!!gamma
+  el('Test').hidden=!!gamma||running
   const live=fresh(),price=quote?.[1]??row?.ltp
   const plan=position||m.plan(price,config(),budget())
   const age=Date.now()/1000-signal?.t
   const used=history.some(h=>h.s===row?.s&&h.bar===signal?.t)
   ready=!!(!loading&&!barError&&!cachedParts.size&&!used&&live&&row&&signal?.signal&&age>=300&&age<600&&quote[0]>=signal.t+300)
   const missing=+value('Rule')===1&&!signal?.vw?'No underlying volume':+value('Rule')===2&&!signal?.p?.[6]?'No contract OI':null
-  if(el('Live')){el('Live').hidden=!!gamma||!row || (typeof installedVersion==='string' && installedVersion && compareVersion(installedVersion,'3.0.52')<0);el('Live').href='http://127.0.0.1:8765/orders#'+encodeURIComponent(row?.s||'')}
+  if(el('Live')){el('Live').hidden=running||!!gamma||!row || (typeof installedVersion==='string' && installedVersion && compareVersion(installedVersion,'3.0.52')<0);el('Live').href='http://127.0.0.1:8765/orders#'+encodeURIComponent(row?.s||'')}
   if(row)put('Contract',row.s+'  ₹'+priceText(price)+(live?' · Live '+time(quote[0]):quote?' · Last '+time(quote[0]):' · Snapshot'))
   const state=position?'Paper open':!row?'Select a strike':barError?barError+' · Refresh to retry':loading?(cachedParts.size&&bars&&(bars.under.length||bars.premium.length)?'Updating 5m history':'Loading 5m history'):!live&&outside()?'Outside regular hours · Last prices · Entry paused':!bars?'History unavailable':!signal?.p?'Missing aligned bars':missing||(used?'Signal already traded':!live?'Charts loaded · Premium stale · Entry paused':age>=600?'Waiting for recent close':ready?'Signal confirmed':'No signal')
   put('Signal',state+(!position&&(!live||loading||barError)?'':row&&plan?'   ·   '+(position?'Entry':'Est. entry')+' ₹'+f(plan.entry)+'   ·   SL ₹'+f(plan.sl)+'   ·   2R ₹'+f(plan.target)+'   ·   '+plan.lots+' lots':row?' · Check multiplier, capital and loss budget':''))
   put('Position',position?position.s+(live?' · Net P&L ₹'+f(m.net(position,price)):' · Monitoring paused'):'Daily loss used ₹'+f(budget()))
   if(armed&&!position)put('Signal','Paper auto · 1 lot · ₹10,000 cap · SL 15% · target 30% · 2/day · loss limit ₹1,500 or lower')
-  el('Buy').disabled=!!gamma||!ready||!!position||!plan||!storageOK
+  el('Buy').disabled=running||!!gamma||!ready||!!position||!plan||!storageOK
   el('Exit').disabled=!position||!live
   el('Discard').hidden=!position||live
   if(!gamma&&ready&&plan&&!position)notify('Setup',signal.t,m.rules[+value('Rule')]+' · '+el('Signal').textContent)
@@ -367,7 +369,7 @@ const openOptions=(()=>{
  function disconnect(){
   channel?.abort();channel=null
  }
- desk.onclose=()=>{stopGamma();if(!position)disconnect()}
+ desk.onclose=()=>{cancelled=true;stopPlay();stopGamma();if(!position)disconnect()}
  function receive({ticks,now,forming={}}){
   heartbeat=Date.now()
   now=Math.max(now,Math.floor(heartbeat/1000))
@@ -474,13 +476,13 @@ const openOptions=(()=>{
  el('Settings').onclick=()=>el('Risk').hidden=!el('Risk').hidden
  for(const id of [...settings,'Lot'])el(id).onchange=()=>{persist();put('Results','');evaluate();render()}
  el('Close').onclick=()=>desk.close()
- function resultTable(head,lines){
+ function resultTable(head,lines,target=el('Results')){
   const table=document.createElement('table')
   for(const a of [head,...lines]){
    const tr=table.insertRow()
    for(const v of a){const cell=document.createElement(a===head?'th':'td');cell.textContent=v;tr.append(cell)}
   }
-  el('Results').append(table)
+  target.append(table)
  }
  el('Run').onclick=async()=>{
   const old=value('Old').trim().toUpperCase(),symbol=old||row?.s,cfg=config(),id=serial
@@ -506,6 +508,153 @@ const openOptions=(()=>{
   }catch(e){if(id===serial)put('Results',message(e))}
   finally{el('Run').disabled=false}
  }
+ // Historical sessions never enter the live quote, order or paper journal paths.
+ const historyCache=new Map()
+ let sessions=[],running=false,cancelled=false,playTimer,source=''
+ const stopPlay=()=>{if(playTimer)clearInterval(playTimer);playTimer=null;put('Play','Play')}
+ const selectedSession=()=>sessions[+value('Session')]
+ function frame(){
+  const d=selectedSession()
+  if(!d)return
+  const t=d.under[+value('Minute')][0],leg=d.legs[+value('Leg')]
+  const visible=rows=>rows.filter(b=>b[0]<=t)
+  const p=visible(leg.bars),last=p.at(-1)
+  chart('IndexReplay',visible(d.under));chart('LegReplay',p)
+  const a=d.events.find(a=>a.s===leg.s&&a.t<=t&&!(d.trades.find(b=>b.t===a.t)?.end<t))
+  const exit=d.trades.find(a=>a.s===leg.s&&a.end===t)
+  const state=d.unresolved===leg.s&&a&&!last?.[5]?'Unresolved':exit?'Exit · '+exit.reason+' ₹'+f(exit.exit)+' · Net ₹'+f(exit.pnl):a?'BUY ₹'+f(a.entry)+' · SL '+f(a.sl)+' · target '+f(a.target):'Watching'
+  put('Event',source+' · '+stamp(t)+' IST · γ '+fGamma(last?.[0]===t?last[6]:null)+' · '+(last?.[0]===t?state:'Premium missing'))
+ }
+ const fGamma=x=>Number.isFinite(x)?x.toFixed(6):'—'
+ function selectSession(){
+  stopPlay()
+  const d=selectedSession()
+  if(!d)return
+  el('Leg').replaceChildren(...d.legs.map((a,i)=>new Option(a.s,i)))
+  el('Leg').value='0'
+  el('Minute').max=d.under.length-1;el('Minute').value=0
+  frame()
+ }
+ el('Session').onchange=selectSession
+ el('Leg').onchange=el('Minute').oninput=frame
+ el('Play').onclick=()=>{
+  if(playTimer){stopPlay();return}
+  const slider=el('Minute')
+  if(+slider.value>=+slider.max)slider.value=0
+  put('Play','Pause')
+  playTimer=setInterval(()=>{
+   if(!desk.open||!el('Replay').open||+slider.value>=+slider.max){stopPlay();return}
+   slider.value=+slider.value+1;frame()
+  },250)
+ }
+ el('Next').onclick=()=>{
+  stopPlay()
+  const d=selectedSession(),t=d.under[+value('Minute')][0]
+  const a=d.events.find(a=>a.t>t)||d.events[0]
+  if(!a){put('Event','No entries this session');return}
+  el('Leg').value=d.legs.findIndex(r=>r.s===a.s)
+  el('Minute').value=d.under.findIndex(b=>b[0]>=a.t)
+  frame()
+ }
+ function report(cfg){
+  const target=el('Report')
+  target.replaceChildren()
+  const table=(head,lines)=>resultTable(head,lines,target)
+  const trades=sessions.flatMap(d=>d.trades).sort((a,b)=>a.t-b.t)
+  const textLine=v=>{const p=document.createElement('p');p.textContent=v;target.append(p)}
+  const unresolved=sessions.filter(d=>d.unresolved).length
+  textLine(source+' · '+sessions.length+' loaded · '+unresolved+' unresolved · '+sessions.reduce((v,d)=>v+d.skipped,0)+' budget skips · ₹'+cfg.fee+' cost/trade · '+cfg.slip+'% slip/side')
+  const groups=['All','CE','PE','09:35–11','11–13','13–15']
+  const splits=[trades,...['CE','PE'].map(side=>trades.filter(a=>a.side===side)),
+   ...[[575,660],[660,780],[780,900]].map(([lo,hi])=>trades.filter(a=>{
+    const t=(a.t+19800)%86400/60;return t>=lo&&t<hi
+   }))]
+  if(trades.length){
+   textLine('Closed trades only · average premium change from simulated entry to 1/3/5/10 minute close, including after exit. DD uses realized net P&L.')
+   table(['Group','Trades','Win %','Net ₹','DD ₹','1m %','3m %','5m %','10m %'],splits.map((rows,i)=>{
+    const a=m.gammaStats(rows)
+    return [groups[i],a.count,f(a.win),f(a.pnl),f(a.dd),...a.returns.map(f)]
+   }))
+   const timed=splits.slice(3).map((rows,i)=>({...m.gammaStats(rows),name:groups[i+3]})).filter(r=>r.count)
+   const best=timed.sort((a,b)=>b.pnl/b.count-a.pnl/a.count)[0]
+   if(best&&timed.length>1)textLine('Highest sample average net per trade · '+best.name+' IST · ₹'+f(best.pnl/best.count)+' across '+best.count+' trades')
+   const highs=trades.filter(a=>a.max10!=null)
+   textLine('Peak premium gain within 10 minutes · '+[10,20,30,50,100].map(v=>v+'% ↑ '+highs.filter(a=>a.max10>=v-1e-9).length+'/'+highs.length).join(' · '))
+   table(['Trade · IST','Strike','Qty','Gamma','Vol ×','Buy ₹','Exit bar','Exit ₹','Reason','Net ₹'],trades.map(a=>[stamp(a.t),a.s,a.qty,fGamma(a.greek),f(a.ratio),f(a.entry),stamp(a.end),f(a.exit),a.reason,f(a.pnl)]))
+  }else textLine('No completed trades. Check gamma coverage and budget.')
+  if(source!=='Synthetic demo'){
+   const dates=new Set(sessions.map(d=>d.date))
+   const live=history.filter(h=>h.gamma&&Number.isFinite(h.pnl)&&dates.has(new Date((h.t+19800)*1000).toISOString().slice(0,10)))
+   textLine('Browser paper journal on these expiry dates · '+live.length+' closed Gamma trades · ₹'+f(live.reduce((v,h)=>v+h.pnl,0))+' net')
+  }
+  table(['Expiry','Legs with γ','Scanned min','Missing min','Trades','Open data gap'],sessions.map(d=>[d.date,d.legs.filter(r=>r.bars.some(b=>b[6]>0)).length,d.coverage,d.missing,d.trades.length,d.unresolved||'—']))
+  el('Player').hidden=!sessions.length
+  if(!sessions.length)return
+  el('Session').replaceChildren(...sessions.map((d,i)=>new Option(d.date+' · '+d.trades.length+' trades',i)))
+  el('Session').value=String(Math.max(0,sessions.findIndex(d=>d.events.length)))
+  selectSession()
+ }
+ function demoSession(){
+  const start=Date.UTC(2026,11,29,3,45)/1000
+  const under=[],legs=['CE','PE'].flatMap(side=>[24950,25000,25050].map(strike=>({side,strike,s:'Demo '+strike+side,bars:[]})))
+  for(let i=0;i<75;i++){
+   const t=start+i*60,x=i<21?25000:i<46?25036:24990
+   under.push([t,under.at(-1)?.[4]||x,x+50,x-50,x,0])
+   for(const r of legs){
+    const j=i-(r.side==='CE'?21:46)
+    const c=j<0?60:j===0?70:r.side==='CE'?Math.min(95,70+j*5):Math.max(48,70-j*4)
+    const o=r.bars.at(-1)?.[4]||60
+    r.bars.push([t,o,Math.max(o,c)+1,Math.min(o,c)-1,c,j>=-6&&j<0?300:100,r.strike===25000?.002:.001])
+   }
+  }
+  return {date:'2026-12-29',under,legs}
+ }
+ el('Cancel').onclick=()=>{cancelled=true;put('Progress','Stopping after current request…')}
+ async function runHistory(demo){
+  if(running||armed||position)return
+  const cfg=config(),early=+value('EarlyLot'),late=+value('LateLot')
+  if(![early,late].every(x=>Number.isSafeInteger(x)&&x>0)||!(cfg.capital>0&&cfg.risk>0&&cfg.risk<=100&&cfg.limit>0&&cfg.fee>=0&&cfg.slip>=0&&cfg.slip<100)){
+   put('Progress','Verify lots and risk settings');return
+  }
+  stopPlay();running=true;cancelled=false;sessions=[]
+  source=demo?'Synthetic demo':'FYERS 1m approximation'
+  el('Player').hidden=true;el('Report').replaceChildren()
+  el('History').disabled=el('Demo').disabled=true;el('Cancel').hidden=false
+  render()
+  let status='',omitted=0
+  const count=demo?1:+value('Sessions')
+  try{
+   put('Progress','Loading NIFTY expiries…')
+   const dates=demo?['2026-12-29']:(await call({op:'gamma-dates',count})).dates.slice(0,count)
+   for(const date of dates){
+    if(cancelled)break
+    put('Progress',date+' · '+sessions.length+' loaded · '+omitted+' unavailable · '+count+' requested')
+    const cached=historyCache.get(date)
+    const d=demo?demoSession():cached||await call({op:'gamma-session',date})
+    if(!d.under.length||!d.legs.length){omitted++;continue}
+    if(!demo&&!cached)for(const r of d.legs){
+     if(cancelled)break
+     r.bars=(await call({op:'gamma-leg',date,symbol:r.s})).bars
+    }
+    if(cancelled)break
+    if(!demo&&!cached&&d.legs.every(r=>r.bars.some(b=>b[6]>0))){
+     if(historyCache.size>=60)historyCache.delete(historyCache.keys().next().value)
+     historyCache.set(date,d)
+    }
+    const lot=date<='2025-12-30'?early:late
+    sessions.push({...d,...m.gammaReplay({...d,date},{...cfg,lot})})
+   }
+   status=cancelled?'Stopped':sessions.length!==count?'Partial coverage':!demo&&sessions.some(d=>!d.coverage||d.unresolved||d.missing||d.legs.length<6)?'Loaded with gaps':'Complete'
+  }catch(e){status='Incomplete · '+message(e)}
+  finally{
+   running=false;el('History').disabled=el('Demo').disabled=false;el('Cancel').hidden=true
+   put('Progress',status+' · '+sessions.length+'/'+count+' sessions · '+source)
+   report(cfg);render()
+  }
+ }
+ el('Replay').ontoggle=()=>{if(!el('Replay').open)stopPlay();else if(!el('Player').hidden)frame()}
+ el('History').onclick=()=>runHistory(false)
+ el('Demo').onclick=()=>runHistory(true)
  function open(a){
   desk.showModal();journal()
   if(!position){stopGamma();if(chain)list()}

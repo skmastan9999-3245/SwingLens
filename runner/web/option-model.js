@@ -114,9 +114,7 @@ const OptionModel=(()=>{
   if(move<.001||rise<.10)return {why:'60s directional spot '+(move*100).toFixed(2)+'% · premium '+(rise*100).toFixed(1)+'% · need 0.1%, 10% and prior high break'}
   if(!Number.isSafeInteger(row.lot)||row.lot<=0)return {why:'Waiting for broker lot size'}
   const loss=today.reduce((a,h)=>a+Math.max(0,-h.pnl),0)
-  if(!(cfg.risk>0&&cfg.risk<=100))return {why:'Check risk percentage'}
-  const planOne=plan(quote[1],{...cfg,lot:row.lot,capital:Math.min(cfg.capital,10000),
-   limit:Math.min(cfg.limit,1500,cfg.capital*cfg.risk/100+loss),risk:100,stop:15,trail:false},loss)
+  const planOne=gammaLot(quote[1],row.lot,cfg,loss)
   if(!planOne)return {why:'One lot exceeds premium or risk budget'}
   if(!premium)return {candidate:true,rise,why:'Checking volume and prior high'}
   const bars=premium.slice(-4),end=Math.floor(now/300)*300
@@ -131,5 +129,88 @@ const OptionModel=(()=>{
   if(hit)return hit
   if(day(t)!==day(a.t)||(t+19800)%86400>=915*60)return [x,'Time exit']
  }
- return {gammaPlan,gammaExit,rules,series,nearest,regime,plan,step,net,replay,day}
+ function gammaLot(price,lot,cfg,loss){
+  if(!(cfg.risk>0&&cfg.risk<=100))return null
+  const planOne=plan(price,{...cfg,lot,capital:Math.min(cfg.capital,10000),
+   limit:Math.min(cfg.limit,1500,cfg.capital*cfg.risk/100+loss),risk:100,stop:15,trail:false},loss)
+  return planOne&&{...planOne,lots:1,qty:lot}
+ }
+ // Expiry-day replay. Index and option timestamps are minute opens.
+ // Evaluate only completed bars and keep forward outcomes out of signal selection.
+ function gammaReplay({under,legs,date},cfg){
+  const byTime=rows=>new Map(rows.map(b=>[b[0],b]))
+  const index=byTime(under),trades=[],events=[]
+  const series=legs.map(r=>({...r,map:byTime(r.bars),five:new Map()}))
+  let active,unresolved,skipped=0,missing=0,coverage=0
+  const start=under[0][0],cut=start+360*60
+  for(const leg of series){
+   for(let t=start;t<cut;t+=300){
+    const a=Array.from({length:5},(_,i)=>leg.map.get(t+i*60))
+    if(a.every(Boolean))leg.five.set(t,[t,a[0][1],Math.max(...a.map(b=>b[2])),Math.min(...a.map(b=>b[3])),a[4][4],a.reduce((v,b)=>v+b[5],0)])
+   }
+  }
+  const result=()=>({date,trades,events,skipped,missing,coverage,unresolved})
+  for(let t=start+1200;t<=cut;t+=60){
+   if(active){
+    const bar=active.leg.map.get(t)
+    if(!bar||!bar[5]){unresolved=active.s;break}
+    const hit=t===cut?[bar[1],'Time exit']:step(active,...bar.slice(1,5))
+    if(hit){
+     const {leg,...a}=active
+     trades.push({...a,end:t,pnl:net(a,hit[0]),exit:hit[0]*(1-a.slip/100),reason:hit[1]})
+     active=null
+    }
+    continue
+   }
+   if(t>=start+345*60||trades.length>=2||t-(trades.at(-1)?.end??0)<300)continue
+   const spot=index.get(t-60),prev=index.get(t-120)
+   if(!spot||!prev){missing++;continue}
+   const side=spot[4]>prev[4]?'CE':'PE'
+   const peers=series.filter(r=>r.side===side&&r.map.get(t-60)?.[6]>0)
+   if(peers.length<2){missing++;continue}
+   coverage++
+   const move=Math.abs(spot[4]/prev[4]-1)
+   if(move<.001)continue
+   const peak=Math.max(...peers.map(r=>r.map.get(t-60)[6])),candidates=[]
+   for(const leg of peers){
+    const b=leg.map.get(t-60),p=leg.map.get(t-120)
+    if(!p||!p[5]||!b[5]||b[6]<.8*peak||Math.abs(leg.strike/spot[4]-1)>.005)continue
+    const rise=b[4]/p[4]-1
+    if(rise<.10)continue
+    const end=t-t%300
+    const a=[4,3,2,1].map(n=>leg.five.get(end-n*300))
+    if(!a.every(x=>x?.[5]>0)||b[4]<=a[3][2])continue
+    const ratio=3*a[3][5]/(a[0][5]+a[1][5]+a[2][5])
+    if(ratio>=1.5)candidates.push({leg,ratio,rise,greek:b[6]})
+   }
+   const pick=candidates.sort((a,b)=>b.rise-a.rise)[0]
+   if(!pick)continue
+   const {leg,ratio,rise,greek}=pick,entry=leg.map.get(t)
+   if(!entry||!entry[5]){missing++;continue}
+   const loss=trades.reduce((sum,a)=>sum+Math.max(0,-a.pnl),0)
+   const planOne=gammaLot(entry[1],cfg.lot,cfg,loss)
+   if(!planOne){skipped++;continue}
+   const a={...planOne,t,s:leg.s,side,date,ratio,rise,greek,move}
+   events.push(a)
+   const hit=step(a,...entry.slice(1,5))
+   if(hit)trades.push({...a,end:t,pnl:net(a,hit[0]),exit:hit[0]*(1-a.slip/100),reason:hit[1]})
+   else active={...a,leg}
+  }
+  // Outcomes describe the underlying premium even after an early simulated exit.
+  for(const a of trades){
+   const leg=series.find(r=>r.s===a.s)
+   const next=Array.from({length:10},(_,i)=>leg.map.get(a.t+i*60))
+   a.returns=[1,3,5,10].map(n=>next.slice(0,n).every(b=>b?.[5]>0)?100*(next[n-1][4]/a.entry-1):null)
+   a.max10=a.returns[3]===null?null:100*(Math.max(...next.map(b=>b[2]))/a.entry-1)
+  }
+  return result()
+ }
+ function gammaStats(trades){
+  let pnl=0,peak=0,dd=0
+  for(const a of trades){pnl+=a.pnl;peak=Math.max(peak,pnl);dd=Math.max(dd,peak-pnl)}
+  const mean=values=>values.length?values.reduce((a,v)=>a+v,0)/values.length:null
+  return {count:trades.length,pnl,dd,win:mean(trades.map(a=>a.pnl>0?100:0)),
+   returns:[0,1,2,3].map(i=>mean(trades.map(a=>a.returns[i]).filter(Number.isFinite)))}
+ }
+ return {gammaReplay,gammaStats,gammaPlan,gammaExit,rules,series,nearest,regime,plan,step,net,replay,day}
 })()

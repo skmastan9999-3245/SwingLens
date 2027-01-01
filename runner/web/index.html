@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk31"></head>
+<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=replay1"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="opTab">Options</button><button id="inboxTab" aria-haspopup="dialog" aria-controls="inbox">Alerts <span id="alertCount" hidden></span></button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -182,6 +182,22 @@ Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target 
 <div class="opCharts"><div><b id="opUnder">Underlying · 5m</b><div id="opULabel" class="opQuote"></div><canvas id="opU"></canvas></div><div><b id="opPrice">Premium · 5m</b><div id="opPLabel" class="opQuote"></div><canvas id="opP"></canvas></div></div>
 <div class="opBar"><button class="primary" disabled id="opBuy">Paper entry</button><button disabled id="opExit">Paper exit</button><button hidden id="opDiscard">Abandon simulation</button><span id="opPosition"></span></div>
 <small>One position · LTP simulation · Keep this tab running. Missing ticks and closed tabs can miss exits. No automatic square-off.</small>
+<details id="opReplay"><summary>Gamma Blast · Market Replay &amp; Backtest</summary>
+<div class="opBar"><label>NIFTY expiries <select id="opSessions"><option value="1">Last 1</option><option value="30">Last 30</option><option value="60">Last 60</option></select></label>
+<label>Lot through 30 Dec 2025 <input type="number" min="1" value="75" id="opEarlyLot"></label>
+<label>Later lot <input type="number" min="1" value="65" id="opLateLot"></label>
+<button id="opHistory" class="primary">Run FYERS backtest</button><button id="opDemo">Try demo</button><button id="opCancel" hidden>Stop</button></div>
+<small>Expiry days only · three calls and three puts nearest the opening index. Relative gamma within that sample. 1m close → next open, completed 5m volume, no historical bid/ask check. Stop first on ties. Time exit 15:15 IST. Verify lot sizes, costs and risk settings. Allow up to 6 expired intraday requests per expiry plus index and lookup calls. Loaded contracts are reused until page reload.</small>
+<p id="opProgress" role="status"></p>
+<div id="opPlayer" hidden>
+<div class="opBar"><select id="opSession" aria-label="Replay session"></select><select id="opLeg" aria-label="Replay contract"></select>
+<button id="opPlay">Play</button><button id="opNext">Next trade</button>
+<input id="opMinute" type="range" min="0" value="0" aria-label="Minute of session"></div>
+<b id="opEvent"></b>
+<div class="opCharts"><div><b>NIFTY · 1m</b><div class="opQuote" id="opIndexReplayLabel"></div><canvas id="opIndexReplay"></canvas></div>
+<div><b>Premium · 1m</b><div class="opQuote" id="opLegReplayLabel"></div><canvas id="opLegReplay"></canvas></div></div>
+</div>
+<div id="opReport"></div></details>
 <details id="opTest"><summary>Compare 7 strategies · Backtest</summary>
 <div class="opBar"><select aria-label="Days" id="opDays"><option value="5">5 days</option><option value="15">15 days</option><option value="30">30 days</option></select>
 <input id="opOld" placeholder="Expired FYERS symbol (optional)" aria-label="Expired contract">
@@ -192,4 +208,4 @@ Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target 
 <div id="opResults"></div></details>
 <details><summary>Paper journal</summary><div id="opLog"></div></details>
 </section></div></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk31"></script><script src="/ui/option-model.js?v=gamma1"></script><script src="/ui/options.js?v=gamma1"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk31"></script><script src="/ui/option-model.js?v=replay1"></script><script src="/ui/options.js?v=replay1"></script></body></html>

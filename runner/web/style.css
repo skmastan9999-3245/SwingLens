@@ -288,3 +288,8 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 @media(max-width:1020px){#optDesk .opGrid{grid-template-columns:1fr}#optDesk .opScroll{max-height:220px}}
 @media(max-width:650px){#optDesk .opCharts{grid-template-columns:1fr}#optDesk section{padding:8px}}
 #optDesk .opQuote{font-size:11px;color:#485e77;line-height:1.55;padding:5px 0;min-height:28px;font-variant-numeric:tabular-nums}
+#opReplay{padding:10px;border:1px solid #ccdfeb;border-radius:8px;background:#f7fbff}
+#opReplay .opBar{margin:10px 0}#opReplay input[type=number]{width:66px}
+#opMinute{flex:1;min-width:110px}#opEvent,#opProgress{font-size:13px;color:#155975}
+#opPlayer .opCharts{margin:10px 0;background:white;padding:8px}
+#opReport{overflow:auto;max-height:48vh}#opReport table{margin:8px 0;background:white}

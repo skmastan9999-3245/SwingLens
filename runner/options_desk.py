@@ -94,6 +94,8 @@ def socket_child():
 class Desk:
     def __init__(self):
         self.lock=asyncio.Lock()
+        self.expiries=[]
+        self.replay_symbols={}
         self.master_tasks={}
         self.listeners=set()
         self.forming={}
@@ -108,6 +110,8 @@ class Desk:
             self.worker.cancel()
             await asyncio.gather(self.worker,return_exceptions=True)
         self.worker=None
+        self.expiries.clear()
+        self.replay_symbols.clear()
         self.ticks.clear()
         self.forming.clear()
         for event in self.listeners:event.set()
@@ -159,8 +163,69 @@ class Desk:
                     await child.wait()
             await asyncio.sleep(10)
 
+    async def gamma_history(self,lens,q):
+        """Read only expired NIFTY sessions. Keep requests on the shared FYERS budget."""
+        today=datetime.now(IST).date()
+        root=INDEX['NIFTY']
+        api=lens.api
+        async def fetch(fn,**params):
+            result=await lens.request(fn,dict(symbol=root,**params))
+            if result.get('s')=='no_data':return {}
+            if result.get('s')!='ok':raise ValueError('History unavailable')
+            return result
+        if q['op']=='gamma-dates':
+            # Bound the lookback and split requests to keep date windows small.
+            dates=set()
+            end=today-timedelta(days=1)
+            for _ in range(5):
+                start=end-timedelta(days=94)
+                result=await fetch(api.expiry_dates,date_format='1',range_from=str(start),range_to=str(end))
+                items=result.get('data',{}).get('expiry_dates',{}).get('options',[])
+                dates.update(d for d in items if str(start)<=d<=str(end))
+                if len(dates)>=int(q.get('count',1)):break
+                end=start-timedelta(days=1)
+            self.expiries=sorted(dates,reverse=True)[:60]
+            return dict(dates=self.expiries)
+        date=q.get('date')
+        if date not in self.expiries or date>=str(today):raise ValueError()
+        start=int(datetime.strptime(date,'%Y-%m-%d').replace(hour=9,minute=15,tzinfo=IST).timestamp())
+        params=dict(resolution='1',date_format='1',range_from=date,range_to=date)
+        def clean(result,option=False):
+            columns=result.get('columns') or []
+            # Without OI the documented Greek layout is IV, delta, gamma, theta, vega.
+            col=columns.index('gamma') if 'gamma' in columns else None if columns else 8
+            out={}
+            for b in result.get('candles',[]):
+                if len(b)<6:continue
+                t,o,h,l,c,v=map(num,b[:6])
+                if None in (t,o,h,l,c,v) or t%60 or not start<=t<start+375*60:continue
+                if not 0<l<=min(o,c)<=max(o,c)<=h or v<0:continue
+                gamma=num(b[col]) if option and col is not None and col<len(b) else None
+                out[t]=[int(t),o,h,l,c,v,gamma]
+            return [out[t] for t in sorted(out)]
+        if q['op']=='gamma-session':
+            under=clean(await fetch(api.history,**params))
+            if not under or under[0][0]!=start:return dict(under=[],legs=[])
+            listing=await fetch(api.history_underlying_symbols,expiry_date=date)
+            symbols=listing.get('data',{}).get('contracts',{}).get('options',[])
+            legs=[]
+            for symbol in set(symbols):
+                match=re.fullmatch(r'NSE:NIFTY\d{2}(?:[A-Z]{3}|[1-9OND]\d{2})(\d+)(CE|PE)',symbol)
+                if match:legs.append(dict(s=symbol,strike=int(match[1]),side=match[2]))
+            legs.sort(key=lambda x:(abs(x['strike']-under[0][1]),x['strike'],x['s']))
+            chosen=[r for side in ('CE','PE') for r in [x for x in legs if x['side']==side][:3]]
+            self.replay_symbols[date]={r['s'] for r in chosen}
+            return dict(under=under,legs=chosen)
+        symbol=q.get('symbol')
+        if q['op']!='gamma-leg' or symbol not in self.replay_symbols.get(date,set()):raise ValueError()
+        result=await lens.request(api.fno_historical_data,dict(symbol=symbol,include_greeks='1',**params))
+        if result.get('s') not in ('ok','no_data') or result.get('symbol',symbol)!=symbol:raise ValueError()
+        return dict(bars=clean(result,True))
+
     async def get(self,lens,q):
         op=q.get('op')
+        if op in ('gamma-dates','gamma-session','gamma-leg'):
+            return await self.gamma_history(lens,q)
         if op=='ticks':
             if lens.limit<=100 or len(lens.selected)+len(self.symbols)>lens.limit:
                 self.until=0

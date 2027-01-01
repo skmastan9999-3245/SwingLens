@@ -4,6 +4,7 @@ root=Path(__file__).resolve().parents[1]
 subprocess.run([sys.executable,str(root/"tests"/"manual_order_check.py")],check=True)
 subprocess.run([sys.executable,str(root/"tests"/"notification_test_check.py")],check=True)
 subprocess.run([sys.executable,str(root/"tests"/"automate_buy_check.py")],check=True)
+subprocess.run([sys.executable,str(root/"tests"/"option_check.py")],check=True)
 sys.path.insert(0,str(root))
 from strategies import backtest,eps_for,IST
 from datetime import datetime,timedelta

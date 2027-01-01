@@ -106,6 +106,32 @@ const flush=()=>new Promise(r=>setImmediate(r))
  writer.enqueue(Buffer.from(payload.slice(7)))
  await flush()
  assert.match($('opStatus').textContent,/tick age/)
+ $('opEarlyLot').value=75;$('opLateLot').value=65
+ await $('opDemo').onclick()
+ assert.match($('opProgress').textContent,/Complete.*Synthetic demo/)
+ assert.equal($('opReport').children[2].children[1].children[1].textContent,2)
+ $('opNext').onclick()
+ assert.match($('opEvent').textContent,/BUY/)
+ $('opMinute').value=26;$('opMinute').oninput()
+ assert.match($('opEvent').textContent,/Target/)
+ assert.equal($('opLog').children.length,1)
+ // Exercise all 60 sessions and re-run without downloading unchanged contracts.
+ const dates=Array.from({length:60},(_,i)=>new Date(Date.UTC(2026,11,29-7*i)).toISOString().slice(0,10))
+ let legs=0
+ data.api=async(path,method,q)=>{
+  if(q.op==='gamma-dates')return {dates}
+  const start=Date.parse(q.date+'T03:45:00Z')/1000
+  const bars=Array.from({length:375},(_,i)=>[start+i*60,100,101,99,100,20,.002])
+  if(q.op==='gamma-session')return {under:bars,legs:Array.from({length:6},(_,i)=>({s:'N'+i,side:i<3?'CE':'PE',strike:100}))}
+  assert.equal(q.op,'gamma-leg');legs++;return {bars}
+ }
+ for(const count of [1,30,60]){
+  $('opSessions').value=count;await $('opHistory').onclick()
+  assert.match($('opProgress').textContent,/Complete/)
+  assert.equal($('opSession').children.length,count)
+  assert.equal(legs,6*count)
+ }
+ assert.equal($('opLog').children.length,1)
  $('optDesk').onclose();writer.close()
  console.log('Option desk simulation passed')
 })()

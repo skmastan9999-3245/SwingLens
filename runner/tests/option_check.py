@@ -60,3 +60,31 @@ async def test():
     assert not d.listeners
     await d.close()
 asyncio.run(test())
+
+async def replay_test():
+    from datetime import datetime,timedelta
+    d=desk.Desk()
+    dt=datetime.now(desk.IST)-timedelta(days=7)
+    day=str(dt.date())
+    start=int(dt.replace(hour=9,minute=15,second=0,microsecond=0).timestamp())
+    class Replay(Lens):
+        api=type('Mock',(),dict(expiry_dates=1,history_underlying_symbols=2,history=3,fno_historical_data=4))()
+        async def request(self,fn,args):
+            if fn==1:return dict(s='ok',data=dict(expiry_dates=dict(options=[day])))
+            if fn==2:
+                names=['NSE:NIFTY26DEC'+str(k)+side for side in ('CE','PE') for k in (24500,24950,25000,25050)]
+                return dict(s='ok',data=dict(contracts=dict(options=names)))
+            if fn==3:return dict(s='ok',candles=[[start,25000,25200,25000,25200,0]])
+            assert fn==4 and args['include_greeks']=='1' and args['resolution']=='1'
+            return dict(s='ok',candles=[[start,50,51,49,50,10,None],[start+60,50,51,49,50,10,.002]],
+                        columns=['timestamp','open','high','low','close','volume','gamma'])
+    lens=Replay()
+    assert (await d.get(lens,dict(op='gamma-dates')))['dates']==[day]
+    result=await d.get(lens,dict(op='gamma-session',date=day))
+    assert len(result['legs'])==6 and result['legs'][0]['strike']==25000
+    leg=dict(op='gamma-leg',date=day,symbol=result['legs'][0]['s'])
+    assert [r[6] for r in (await d.get(lens,leg))['bars']]==[None,.002]
+    try:await d.get(lens,dict(leg,symbol='NSE:NIFTY26DEC24500PE'))
+    except ValueError:pass
+    else:raise AssertionError('Unexpected contract')
+asyncio.run(replay_test())

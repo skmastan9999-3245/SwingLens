@@ -51,3 +51,34 @@ for(const override of [{quote:[now-6,70,false]},{spot:[now,25030,true]},{row:{..
 const pe={...row,side:'PE'}
 assert(m.gammaPlan({...args,spot:[now,24970,false],row:pe,chain:{...args.chain,rows:[pe,pe]}}).trade)
 console.log('Gamma paper filters, limits and exits passed')
+
+// 09:36 closes through the prior 5m high. Entry must wait until 09:37.
+const start56=Date.UTC(2026,11,29,3,45)/1000
+const session={date:'2026-12-29',under:[],legs:[25000,25050].map(strike=>({strike,side:'CE',s:String(strike),bars:[]}))}
+for(let i=0;i<40;i++){
+ const t=start56+i*60,x=i<21?25000:25035
+ session.under.push([t,x,x,x,x,0])
+ for(const leg of session.legs){
+  const c=i<21?60:i===21?70:72
+  leg.bars.push([t,c,c+1,c-1,c,i>=15&&i<20?200:100,leg.strike===25000?.002:.001])
+ }
+}
+const testReplay=()=>m.gammaReplay(session,cfg)
+const opt=session.legs[0].bars
+assert.equal(testReplay().unresolved,'25000')
+opt[25][2]=100
+const replayed=testReplay().trades[0]
+assert.equal(replayed.entry,72)
+assert.equal(replayed.t,start56+22*60)
+assert.equal(replayed.reason,'Target')
+assert.equal(replayed.returns[0],0)
+assert(replayed.max10>38)
+opt[25][3]=50
+assert.equal(testReplay().trades[0].reason,'Stop')
+opt[25][5]=0
+assert.equal(testReplay().trades.length,0)
+assert.equal(testReplay().unresolved,'25000')
+opt[21][6]=null
+assert.equal(testReplay().events.length,0)
+assert.equal(m.gammaStats([{pnl:100,returns:[]},{pnl:-80,returns:[]}]).dd,80)
+console.log('Gamma history gaps, next open, stop-first and outcomes passed')
