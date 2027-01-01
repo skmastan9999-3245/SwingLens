@@ -2095,7 +2095,8 @@ function draw(){
  const n=Math.min(width,all.length)
  if(focusDay&&!intraday()&&all.length){
   const at=all.findIndex(b=>b[0]===focusDay)
-  if(at>=0)offset=all.length-at-Math.floor(n*.68)
+  // Keep a historical signal in view without panning beyond the latest candle.
+  if(at>=0)offset=Math.max(0,all.length-n-Math.max(0,at-Math.floor(n*.35)))
   else text('notice','Entry candle is outside the available history.')
   focusDay=''
  }
@@ -3243,7 +3244,9 @@ function installDhanayoga(){
   const {s,p}=record
   if(book?.failed||book?.writing){set('dyStatus','Finish saving your drawing before switching.');return}
   $('tf').value=tf();$('marks').checked=true
-  review=record;resetView();choose(s);focusDay=p.day;width=mode==='W'?60:100
+  review=record;resetView();choose(s)
+  width=mode==='W'?60:100
+  offset=0;focusDay=p.ended?p.day:''
   draw();info()
   for(const el of $('dyList').children)el.setAttribute('aria-current',String(el.dataset.symbol===chosen&&el.dataset.signal===p.day))
  }
