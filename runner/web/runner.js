@@ -93,12 +93,13 @@ function renderUpdate(){
  const guarded=!!(latestReport?.marketGuard&&target)
  const legacy=guarded&&!latestReport.manualMarketUpdate
  const automaticInstall=!guarded&&offered&&latestReport?.autoUpdates&&!update.later
- $('marketInstaller').hidden=!legacy||!!sending
- if(legacy)$('marketInstaller').href='https://github.com/skmastan9999-3245/SwingLens/releases/tag/hybrid-v'+target
- text('approve',guarded?'Update now':'Update')
+ const recovery=target&&updateError&&!sending
+ $('marketInstaller').hidden=(!legacy&&!recovery)||!!sending
+ if(legacy||recovery)$('marketInstaller').href='https://github.com/skmastan9999-3245/SwingLens/releases/tag/hybrid-v'+target
+ text('approve',guarded?'Update now':recovery?'Retry':'Update')
  const applying=sending&&['posting','installing'].includes(sending.phase)
  $('upgrade').hidden=!sending&&!updateError&&(!target||offered&&update.later)
- $('checkRelease').disabled=!connected||!!sending||!!automaticInstall||(!target&&!!latestReport?.releaseCheck?.pending)
+ $('checkRelease').disabled=!connected||!!sending||!!automaticInstall
  text('checkRelease',legacy?'After 15:50 IST':sending?'Updating…':automaticInstall?'Auto-updating…':target?'Update':connected?'Check for updates':'Update')
  $('approve').hidden=!target||!!sending||!!automaticInstall
  $('later').hidden=sending?!waiting:(!offered||!!automaticInstall||!!update.later)
@@ -109,8 +110,14 @@ function renderUpdate(){
   $('checkRelease').disabled=true;$('approve').hidden=true
   text('offer','Runner '+target+' · Stop the old runner and install manually now, or update here after 15:50 IST.')
  }else if(applying)text('offer','Updating to '+sending.version+' · Verifying and reconnecting in this tab…')
- else if(waiting)text('offer',updateBlocked()?'Update queued · Finish FYERS setup or save your drawing.':
-    'Waiting for this PC to verify '+sending.version+' · Keep this tab open'+(latestReport?.releaseCheck?'':' (up to 15 min)'))
+ else if(waiting){
+  const elapsed=Math.max(0,Math.floor((Date.now()-sending.started)/1000))
+  const stage=sending.checks>1?'Rechecking':'Checking'
+  const detail=sending.checks?stage+' release '+sending.version+' · '+elapsed+'s / 90s':
+    'Waiting for launcher '+sending.version+' · '+elapsed+'s'
+  text('offer',updateBlocked()?'Update queued · Finish FYERS setup or save your drawing.':
+   offered?'Update ready · Retrying when runner is free':detail+' · Keep this tab open')
+ }
  else if(sending)text('offer','Postponing update…')
  else if(updateError)text('offer',updateError)
  else if(guarded)text('offer','Runner '+target+' · Update now pauses prices and alerts during restart. Automatic updates wait until 15:50 IST.')
@@ -119,6 +126,20 @@ function renderUpdate(){
 }
 // One click approves only this version on this paired runner. Do not persist
 // the request or accept a different offer while waiting for a launcher check.
+async function askLauncher(job){
+ // A pending flag also occurs before the first status file exists. Touching
+ // the launcher's check flag is idempotent and respects its 30s cooldown.
+ job.checks++
+ job.lastCheck=Date.now()
+ try{
+  await api('/api/control/check','POST',{})
+ }catch{
+  if(sending!==job||job.phase!=='waiting'||update?.version===job.version)return
+  sending=null
+  updateError='Could not contact the launcher. Check Runner pairing and retry.'
+  renderUpdate()
+ }
+}
 function advanceUpdate(){
  const job=sending
  if(!job)return
@@ -136,8 +157,48 @@ function advanceUpdate(){
  if(currentTarget&&currentTarget!==job.version){
   sending=null;updateError='Available version changed. Review the latest version in Runner.';return
  }
- if(update?.version===job.version&&!updateBlocked()&&Date.now()>=job.retry)void submitUpdate(job,update,true)
+ const check=latestReport?.releaseCheck
+
+ const recent=check?.checked>job.previousCheck
+ if(job.checks&&Date.now()-job.started>=90000){
+  sending=null
+  updateError=recent&&check.result==='failed'?'Launcher could not fetch releases. Retry or use Windows release.':
+    recent?'Launcher has not offered '+job.version+'. Retry or use Windows release.':
+    'Launcher did not respond. Restart SwingLens Hybrid from Start and retry.'
+  return
+ }
+ if(update?.version===job.version){
+  job.checks=0
+  if(!updateBlocked()&&Date.now()>=job.retry)void submitUpdate(job,update,true)
+  return
+ }
+ if(!check)return
+ if(!job.checks||job.checks===1&&Date.now()-job.lastCheck>=35000)void askLauncher(job)
+
 }
+// Discovery must progress even if the dashboard stream is stalled. Older
+// workers return their full report here. Only consume the update fields.
+async function refreshUpdateStatus(){
+ const job=sending
+ if(!job||job.phase!=='waiting'||job.reading)return
+ advanceUpdate();renderUpdate()
+ if(sending!==job||job.phase!=='waiting'||!connected||update?.version===job.version)return
+ job.reading=true
+ try{
+  const d=await api('/api/runner?desk=1&update=1')
+  if(sending!==job||job.phase!=='waiting'||!connected||job.key!==pair.get())return
+  if(d.version!==job.from){
+   sending=null;updateError='Runner changed. Check the installed version.';renderUpdate();return
+  }
+  latestReport={...latestReport,releaseCheck:d.releaseCheck,marketGuard:d.marketGuard,
+   maintenanceBusy:d.maintenanceBusy,manualMarketUpdate:d.manualMarketUpdate,updateOffer:d.updateOffer}
+  update=d.updateOffer
+  advanceUpdate();renderUpdate()
+ }catch{
+  // The regular stream may still deliver the offer before the deadline.
+ }finally{job.reading=false}
+}
+setInterval(refreshUpdateStatus,3000)
 async function submitUpdate(job,offer,accept){
  job.phase=accept?'posting':'later'
  job.until=Date.now()+10*60000
@@ -168,15 +229,15 @@ async function requestUpdate(){
   const marketRestart=!!latestReport?.marketGuard
   if(marketRestart&&(!latestReport.manualMarketUpdate||!confirm('Update to '+version+' during market hours? Prices, scans and alerts may pause during restart. The dashboard will reconnect.')))return
   const deadline=Date.now()+(marketRestart?3:18)*60000
-  sending={from:installedVersion,version,marketRestart,key:pair.get(),phase:'waiting',deadline,until:deadline,retry:0}
+  sending={from:installedVersion,version,marketRestart,key:pair.get(),phase:'waiting',deadline,until:deadline,retry:0,started:Date.now(),checks:0,previousCheck:latestReport?.releaseCheck?.checked||0}
   advanceUpdate();renderUpdate()
-  if(sending?.phase!=='waiting'||update?.version===version)return
+  return
  }else{
   await checkVersion()
   if(!connected||sending||targetVersion())return
   text('versionNote',latestReport?.releaseCheck?'Checking for a verified update…':'Installed '+installedVersion+' · Launcher checks periodically')
  }
- if(latestReport?.releaseCheck&&!latestReport.releaseCheck.pending){
+ if(latestReport?.releaseCheck){
   try{await api('/api/control/check','POST',{})}catch{
    text('versionNote','Check failed · Waiting for the next launcher check')
   }

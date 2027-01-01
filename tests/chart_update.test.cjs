@@ -69,6 +69,44 @@ const run=s=>vm.runInContext(s,data)
  await flush()
  assert.equal(calls.at(-1)[1].marketRestart,true)
  data.display({...ready,version:'3.0.25'})
+ // Initial pending status must not suppress discovery. Retries never approve a different release.
+ elements.versionNote.textContent=''
+ const pending={...ready,version:'3.0.25',releaseCheck:{pending:true,checked:0,result:''}}
+ run("published='3.0.26'")
+ data.display(pending)
+ await elements.approve.onclick()
+ assert.match(calls.at(-1)[0],/control\/check$/)
+ const beforeRetry=calls.length
+ data.display(pending)
+ assert.equal(calls.length,beforeRetry)
+ run('sending.lastCheck-=36000;sending.started-=36000')
+ data.display(pending)
+ assert.equal(calls.length,beforeRetry+1)
+ assert.match(elements.offer.textContent,/Rechecking/)
+ run('sending.started-=55000')
+ data.display({...pending,releaseCheck:{checked:1,result:'failed',pending:false}})
+ assert.match(elements.offer.textContent,/could not fetch/)
+ assert.equal(elements.approve.textContent,'Retry')
+ assert.equal(elements.marketInstaller.hidden,false)
+ assert.match(elements.marketInstaller.href,/hybrid-v3[.]0[.]26$/)
+ await elements.approve.onclick()
+ await elements.later.onclick()
+ data.display({...pending,updateOffer:{...offer,version:'3.0.26'}})
+ assert.match(calls.at(-1)[0],/control\/check$/)
+ // The current tab can finish discovery without another dashboard frame.
+ data.display(pending)
+ await elements.approve.onclick()
+ const originalFetch=data.fetch
+ data.fetch=async(path,opts)=>{
+  if(path.endsWith('/api/runner?desk=1&update=1'))return {ok:true,json:async()=>({...pending,updateOffer:{...offer,version:'3.0.26'}})}
+  return originalFetch(path,opts)
+ }
+ await data.refreshUpdateStatus()
+ await flush()
+ assert.match(calls.at(-1)[0],/control\/update$/)
+ assert.equal(calls.at(-1)[1].version,'3.0.26')
+ data.fetch=originalFetch
+ data.display({...ready,version:'3.0.26'})
  elements.tf.value='D';elements.tool.value='pan';elements.showInk.checked=true;elements.future.value='20'
  data.fixture=Array.from({length:120},(_,i)=>[new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10),100+i,102+i,99+i,101+i,400,100+i])
  assert.match(html,/value="30" selected>30%/)

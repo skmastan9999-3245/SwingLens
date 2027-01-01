@@ -45,7 +45,7 @@ def release_check():
     try:
         data=json.loads((DATA/'release-check.json').read_text())
         return dict(checked=int(data['checked']),result=str(data['result'])[:32],pending=(DATA/'check-update').exists())
-    except (OSError,ValueError,KeyError,TypeError):return dict(checked=0,result='',pending=True)
+    except (OSError,ValueError,KeyError,TypeError):return dict(checked=0,result='',pending=(DATA/'check-update').exists())
 
 def update_offer():
     try:
@@ -774,5 +774,9 @@ async def snapshot(req:Request):
     # Browser polling is distinct from the supervisor health probe.
     if req.query_params.get("desk")=="1" or req.headers.get("sec-fetch-mode")=="cors":
         last_dashboard=time.monotonic()
+    if req.query_params.get('update')=='1':
+        return dict(version=os.getenv('SWING_VERSION','2.0.0'),updateOffer=update_offer(),
+                    releaseCheck=release_check(),marketGuard=market_guard(),
+                    manualMarketUpdate=True,maintenanceBusy=maintenance_busy(manual=True))
     return hub.snapshot()
 app.mount('/ui',StaticFiles(directory=ROOT/'web'))
