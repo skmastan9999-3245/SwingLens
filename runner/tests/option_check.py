@@ -25,6 +25,10 @@ async def test():
     r=await d.get(lens,dict(op='chain',name='NIFTY'))
     assert not r['stream'] and r['rows'][0]['lot']==65 and r['rows'][0]['delta']==.53
     q=dict(op='bars',name='NIFTY',expiry=r['expiries'][0]['id'],symbol=contract)
+    assert r['splitBars']
+    assert set(await d.get(lens,dict(q,part='under')))=={'under'}
+    single=await d.get(lens,dict(q,part='premium'))
+    assert single['lot']==65 and single['premium'] and 'under' not in single
     b=await d.get(lens,q)
     assert len(b['premium'])==1 and b['under'][0][6]==32
     try:await d.get(lens,dict(q,symbol='NSE:SBIN27105600CE'))

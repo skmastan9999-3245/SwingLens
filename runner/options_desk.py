@@ -92,6 +92,7 @@ def socket_child():
 class Desk:
     def __init__(self):
         self.lock=asyncio.Lock()
+        self.master_tasks={}
         self.listeners=set()
         self.forming={}
         self.cache={}
@@ -183,12 +184,22 @@ class Desk:
                 if not cached or time.time()-cached['at']>=55:
                     request=lens.request(lens.api.optionchain,dict(symbol=root,strikecount=8,timestamp=expiry,greeks='1'))
                     if name in MCX:data=await request
-                    else:data,contracts=await asyncio.gather(request,asyncio.to_thread(master,segment))
+                    else:
+                        # Slow instrument downloads must not block prices or history.
+                        task=self.master_tasks.get(segment)
+                        if not task or task.done():
+                            task=asyncio.create_task(asyncio.to_thread(master,segment))
+                            self.master_tasks[segment]=task
+                        data=await request
+                        contracts=masters.get(segment,(0,{}))[1]
                     cached=normalize(data['data'],contracts)
                     cached['root']=root
                     if len(self.cache)>=36:self.cache.pop(next(iter(self.cache)))
                     self.cache[key]=cached
                     if not expiry:self.cache[root,cached['expiries'][0]['id']]=cached
+                lots=masters.get(segment,(0,{}))[1]
+                for r in cached['rows']:
+                    if r['s'] in lots:r['lot']=lots[r['s']][1]
                 names=[root]+[r['s'] for r in cached['rows']]
                 live=lens.limit>100 and len(lens.selected)+len(names)<=lens.limit
                 if live and (set(self.symbols)!=set(names) or not self.worker or self.worker.done()):
@@ -200,7 +211,7 @@ class Desk:
                     self.symbols=names
                     self.until=time.monotonic()+45
                     self.worker=asyncio.create_task(self.stream(names))
-                return dict(cached,stream=live,push=live)
+                return dict(cached,stream=live,push=live,splitBars=True)
             symbol=str(q['symbol'])
             if op!='bars' or not OPTION.fullmatch(symbol):raise ValueError()
             expired=bool(q.get('end'))
@@ -216,7 +227,13 @@ class Desk:
                 if hit:
                     age=time.time()-hit['at']
                     if old and age<3600:return hit['bars']
-                    if not old and int(hit['at'])//300==int(now.timestamp())//300 and age<90:return hit['bars']
+                    if not old and not q.get('refresh'):
+                        bucket=int(now.timestamp())//300
+                        complete=hit['bars'][-1][0]>=(bucket-1)*300
+                        if int(hit['at'])//300==bucket and (complete or age<30):return hit['bars']
+                        # Only reuse a post-session fetch from this same local date.
+                        if name not in MCX and datetime.fromtimestamp(hit['at'],IST).hour>=16 and age<1800:
+                            return hit['bars']
                 args=dict(symbol=s,resolution='5',date_format='1',range_from=str(end-timedelta(days=days-1)),range_to=str(end))
                 if old:
                     args['include_oi']=1
@@ -247,6 +264,11 @@ class Desk:
             if expired and name in MCX:
                 root=str(q.get('future',''))
                 if not re.fullmatch('MCX:'+name+'[0-9]{2}[A-Z]{3}FUT',root):raise ValueError()
+            if not expired and q.get('part')=='under':return dict(under=await bars(root,False))
+            if not expired and q.get('part')=='premium':
+                candles=await bars(symbol,False)
+                lot=masters.get(segment,(0,{}))[1].get(symbol,(0,None))[1]
+                return dict(premium=candles,lot=lot)
             return dict(under=await bars(root,expired and name in MCX),premium=await bars(symbol,expired))
 
 if __name__=='__main__':socket_child()
