@@ -323,6 +323,7 @@ function message(title,hint,action=''){
  universe=[];events=[];watch=[];chosen='';chartData=[];manual=false;renderCoverage();text('notice','');$('reports').close();$('help').close()
 }
 function offline(reason){
+ dyDesk?.clear()
  $('mobile').hidden=true;$('compareDesk').close()
  pastKey='';pastTrades=[];pastBases=[];replayCache.clear();rawDesk=scanG=reviewG=null;nextG=0;latestReport=null;$('agent').close();$('liveLog').close();$('liveNotice').hidden=true;lastLog=''
  text('transport','')
@@ -1419,7 +1420,7 @@ function display(d){
   if(total){meter.max=total;meter.value=done||0}
   else meter.removeAttribute('value')
  }
- rows=l.rows;scanReady=l.ready;track(l,d.now)
+ rows=l.rows;scanReady=l.ready;track(l,d.now);dyDesk?.refresh()
  status(error?'Check FYERS':l.limit>100?'FYERS · Prime mode':'FYERS · Standard',!error)
  text('state',error||(!base.ready&&base.status?base.status+(reports?'':' · '+base.done+'/'+base.total+' histories'):geetha&&l.ready?l.done+'/'+l.total+' stock histories · '+(breakout?'Breakout Stocks':scanG?.benchmark||'Nifty 50 pending'):l.status+' · '+l.done+' / '+(l.total||'…')+' histories'+(l.reused?' · '+l.reused+' reused':'')))
  text('feed',[feedLabel(d),d.engineGaps?'Stream buffer gap · '+d.engineGaps:'',l.quoteError,l.logError,l.breakoutLive?.liveLogError].filter(Boolean).join(' · '))
@@ -1619,7 +1620,7 @@ function paint(){
   current=null;renderTicker(null);text('info','');text('levels','');text('why','')
   text('loading','Loading NSE market caps…');$('loading').hidden=false;draw();return
  }
- if(!reviewG){loadChart(chosen);showPast(chosen)}
+ if(!reviewG){loadChart(chosen);if(!dyDesk?.active())showPast(chosen)}
  syncDrawings()
  if(nativePeriod())plan=periodStudy?.active||null
  if(breakout&&tab==='liveBreak'&&quote.liveSetup&&!nativePeriod()&&!reviewG)plan=null
@@ -1691,6 +1692,7 @@ function paint(){
   if(nativePeriod()&&!setup)text('levels',periodStudy?(periodStudy.partial?'Limited history · No verified current setup':'No active setup'):'Checking completed candles…')
   text('modelName',(breakout?'Breakout Stocks':geetha?'VWAP - Geetha':'EMA20')+' · '+scope)
  }else text('modelName',breakout?'Breakout Stocks':geetha?'VWAP - Geetha':'EMA20 · 1:2')
+ dyDesk?.info()
  $('loading').hidden=!!r.bars.length
  if(!r.bars.length)text('loading',chartError||(!fetched||loading?'Loading candles…':'History unavailable · Retrying'))
  draw()
@@ -2129,12 +2131,12 @@ function draw(){
  const visible=day=>pos.has(day)&&pos.get(day)>=0&&pos.get(day)<a.length
  const ex=selectedExit?.s===r.s?selectedExit:r.closedToday||null
  const historical=ex||reviewG?[]:pastVisible.filter(t=>t.day&&t.signal!==r.signal&&pos.get(t.opened)<a.length&&pos.get(t.day)>=0)
- const detailed=!intraday()&&$('marks').checked
+ const detailed=!dyDesk?.active()&&!intraday()&&$('marks').checked
  const v=ex?.pattern?null:tradeLevels(r,r.signal?r:null,ex)
  const active=ex||r
  const trades=historical.slice()
  if(detailed&&active.opened&&active.entry&&pos.get(active.opened)<a.length&&(!active.day||pos.get(active.day)>=0))trades.push(active)
- const levels=$('marks').checked&&v&&(!detailed||!active.opened)&&(!offset||visible(r.signal)||visible(r.setup?.asof))?
+ const levels=!dyDesk?.active()&&$('marks').checked&&v&&(!detailed||!active.opened)&&(!offset||visible(r.signal)||visible(r.setup?.asof))?
   [[v.estimate?(geetha?'Pivot':'Ref'):'Entry',v.ref,'#245cb0'],[geetha?(v.estimate?'Est 2R':'Target 2R'):v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
  if(levels.length&&v.maxEntry){
   levels[0][0]='Entry min'
@@ -2591,6 +2593,7 @@ function draw(){
    if(i>=0&&(title!=='Exit'||a[i][0].length===10)){ctx.beginPath();ctx.fillStyle=color;ctx.arc(x(i),py,4,0,Math.PI*2);ctx.fill()}
   }
  }
+ dyDesk?.overlay(pos,x,y,end,base)
  const last=a.at(-1),py=y(last[4]),lc=last[4]>=last[1]?chartColors.up:chartColors.down
  if(py>=0&&py<base){line(0,py,end,py,lc,[2,4]);label(fmt(last[4]),end,py,lc,true)}
  const i=hover<0?a.length-1:index(hover),b=a[i]
@@ -3000,3 +3003,390 @@ function installEntryTracker(){
  return (l,now)=>{ledger={rows:l.rows,exits:l.exits,coverage:l.coverage,ready:l.ready,asof:l.asof,now};received=Date.now();scope=strategyEpoch;render()}
 }
 const updateEntryTracker=installEntryTracker()
+
+// Dhanayoga: independent, closed-bar interpretation of supplied chart examples.
+function dyWeekly(daily,through){
+ const weeks=[]
+ for(const b of daily){
+  if(b[0]>through)break
+  const w=weeks.at(-1)
+  if(!w||bucket(w[0],'W')!==bucket(b[0],'W'))weeks.push(b.slice(0,6))
+  else {w[2]=Math.max(w[2],b[2]);w[3]=Math.min(w[3],b[3]);w[4]=b[4];w[5]+=b[5]}
+ }
+ if(weeks.length&&bucket(through,'W')===bucket(weeks.at(-1)[0],'W')&&new Date(through).getUTCDay()<5)weeks.pop()
+ return weeks
+}
+function dyShape(b,i,weekly){
+ const bar=b[i],price=bar[4],day=bar[0]
+ let best=null
+ for(const n of weekly?[6,14,26]:[8,20,45]){
+  if(i<n+5)continue
+  const start=i-n,mid=start+Math.floor(n/2)
+  let hi=start,lo=start,hi2=mid,lo2=mid,low=start-1,volume=0
+  for(let j=Math.max(0,start-(weekly?15:40));j<start;j++)if(b[j][3]<b[low][3])low=j
+  for(let j=start;j<i;j++){
+   volume+=b[j][5]
+   if(j<mid){
+    if(b[j][2]>b[hi][2])hi=j
+    if(b[j][3]<b[lo][3])lo=j
+   }else{
+    if(b[j][2]>b[hi2][2])hi2=j
+    if(b[j][3]<b[lo2][3])lo2=j
+   }
+  }
+  const top=b[hi][2],right=b[hi2][2],floor=b[lo][3],higher=b[lo2][3]
+  const pivot=Math.max(top,right),bottom=Math.min(floor,higher),rise=top/b[low][3]-1
+  const depth=1-bottom/pivot,rising=higher>floor*1.012,falling=right<top*.98
+  const flat=Math.abs(right/top-1)<=.03
+  const tight=depth<=(weekly?.16:.09)
+  const rounded=n>=14&&flat&&bottom<pivot*.86&&Math.abs((bottom===floor?lo:lo2)-mid)<n*.32
+  if(!(pivot>0&&bottom>0&&volume>0&&price>=bottom)||depth>(weekly?.44:.29))continue
+  if(!(rise>=.15||rounded||rising&&(flat||falling)))continue
+  if(!(flat||falling||tight)||price<pivot*.85)continue
+  const kind=rounded?'Rounded recovery':rising&&falling?'Symmetrical triangle':tight?'Tight range':rising&&flat?'Ascending triangle':falling?'Falling resistance':'Horizontal base'
+  const rv=bar[5]*n/volume
+  const cross=price>pivot&&b[i-1][4]<=pivot
+  const stage=cross?(rv>=1.5&&price>bar[1]?'Breakout':'Price break'):price>=pivot*.97?'Near pivot':'Consolidation'
+  const score=({Breakout:100,'Price break':70,'Near pivot':40,Consolidation:10})[stage]+(rising?4:0)+(flat?3:0)+n/10
+  if(!best||score>best.score)best={stage,day,score,kind,n,pivot,bottom,rv,rise,
+   support:[[b[lo][0],floor],[b[lo2][0],higher]],resistance:[[b[hi][0],top],[b[hi2][0],right]],
+   origin:b[start][0],run:[[b[low][0],b[low][3]],[b[hi][0],top]]}
+ }
+ if(best)return best
+ const start=Math.max(0,i-(weekly?8:20))
+ let low=start
+ for(let j=start;j<i;j++)if(b[j][3]<b[low][3])low=j
+ const rise=price/b[low][3]-1
+ if(rise>=.2&&price>=b[start][4]*1.12)return {stage:'Rally',day,rise,kind:'Rising leg',run:[[b[low][0],b[low][3]],[day,price]]}
+}
+function dyReplay(b,weekly=false,collect=false){
+ const log=[],limit=weekly?8:30
+ let active=null,last=null,exit=null
+ for(let i=0;i<b.length;i++){
+  const [day,o,h,l,c]=b[i]
+  if(active){
+   if(!active.entry){
+    const risk=o-active.stop
+    if(o<active.pivot||o>active.pivot*1.03||risk<=0||risk/o>.12)active=null
+    else Object.assign(active,{entry:o,opened:day,target:o+2*risk,at:i,stage:'Open'})
+   }
+   if(active){
+    const a=active
+    let reason='',fill
+    if(o<=a.stop){reason='SL hit';fill=o}
+    else if(o>=a.target){reason='Target hit';fill=o}
+    else if(l<=a.stop){reason='SL hit';fill=a.stop}
+    else if(h>=a.target){reason='Target hit';fill=a.target}
+    else if(c<a.pivot*.98){reason='Pivot lost';fill=c}
+    else if(i-a.at+1>=limit){reason='Time exit';fill=c}
+    if(reason){
+     exit={...a,stage:'Exit',reason,fill,ended:day,endIndex:i}
+     if(collect)log.push(exit)
+     active=null;last=exit;continue
+    }
+    if(l<=a.pivot*1.02&&l>=a.pivot*.97&&c>=a.pivot&&i>a.at){
+     a.retest=day;a.stage='Retest'
+    }
+    last=a;continue
+   }
+  }
+  if(i<11)continue
+  const p=dyShape(b,i,weekly)
+  if(p?.stage==='Breakout'){
+   p.stop=Math.min(...b.slice(i-5,i).map(k=>k[3]))
+   if(p.stop>=p.pivot||p.stop<p.pivot*.88)p.stage='Price break'
+   else active=p
+  }
+  last=p||((exit&&i-exit.endIndex<=(weekly?2:5))?exit:null)
+ }
+ return {last,log}
+}
+
+function dyDips(series,rLimit=100,observe=null){
+ // Peer statistics use only closes available at each signal. Missing sectors don't earn a point.
+ const peers=new Map(),answer=new Map(),avg=a=>a.reduce((n,x)=>n+x,0)/a.length
+ for(const r of series){
+  const b=r.b
+  let fast=b[0][4],slow=fast
+  r.ma=b.map(row=>[fast+=(row[4]-fast)*2/21,slow+=(row[4]-slow)*2/51])
+  for(let i=Math.max(61,b.length-(rLimit||100));i<b.length;i++){
+   const day=b[i][0],a=peers.get(day)||{returns:[],up:0}
+   if(r.cap!=='Small'||r.member&&!r.member.has(day))continue
+   if(b[i][4]>avg(b.slice(i-49,i+1).map(k=>k[4])))a.up++
+   a.returns.push(b[i-1][4]/b[i-61][4]-1)
+   peers.set(day,a)
+  }
+ }
+ for(const {s,b,ma,member} of series){
+  let trade=null,exit=null
+  for(let i=Math.max(61,b.length-(rLimit||100));i<b.length;i++){
+   const [day,o,h,l,c,v]=b[i]
+   if(trade){
+    if(!trade.entry){
+     if(h<=l||o<=0)trade=null
+     else Object.assign(trade,{entry:o,opened:day,at:i,stage:'Open'})
+    }
+    if(trade){
+     if(i-trade.at===29){
+      exit={...trade,stage:'Exit',ended:day,fill:c,reason:'30 bars',endIndex:i}
+      if(observe)observe(s,exit)
+      trade=null
+     }else continue
+    }
+   }
+   const [fast,slow]=ma[i],p=b[i-1][4],m=peers.get(day)
+   if(member&&!member.has(day))continue
+   if(!m||m.returns.length<150||m.up/m.returns.length<.5||c>=fast||p<ma[i-1][0]||ma[i-1][0]<=ma[i-1][1]||ma[i-1][0]<=ma[i-6][0]||c<20)continue
+   const mom=p/b[i-61][4]-1
+   if(mom<=0)continue
+   const rs=100*m.returns.filter(r=>r<=mom).length/m.returns.length
+   if(rs<75)continue
+   const prev=b.slice(i-20,i),turn=prev.map(r=>r[4]*r[5]).sort((a,b)=>a-b)
+   if(turn[9]+turn[10]<2e7||b.slice(i-19,i+1).some((k,j)=>Math.abs(k[1]/prev[j][4]-1)>.4))continue
+   const volume=avg(prev.map(r=>r[5]))
+   if(!volume)continue
+   const rv=v/volume,up=prev.reduce((n,k,j)=>n+(k[4]>b[i-21+j][4]?k[5]:0),0)/(20*volume)
+   const score=Number(c>=fast*.97&&c>slow)+Number(rv<=1)+Number(up>=.55)
+   if(score<2)continue
+   trade={stage:'Dip',kind:'EMA20 dip',day,pivot:fast,origin:b[i-20][0],rs,breadth:100*m.up/m.returns.length,rv,score}
+  }
+  const row=trade||(exit&&b.length-1-exit.endIndex<=10?exit:null)
+  if(row)answer.set(s,row)
+
+ }
+ return {answer,peers}
+}
+
+function installDhanayoga(){
+ const btn=document.createElement('button'),pane=document.createElement('div')
+ btn.id='dyBtn';btn.textContent='Dhanayoga';btn.setAttribute('aria-pressed','false')
+ $('breakoutTab').after(btn)
+ pane.id='dyPane';pane.hidden=true
+ document.querySelector('#tracking aside').prepend(pane)
+ pane.innerHTML=`<div class="dyHead"><strong>Dhanayoga</strong><button id="dyRefresh">Rescan</button><button id="dyClose" aria-label="Leave Dhanayoga">×</button></div>
+ <div class="dyModes"><button data-dy="dip">EMA20 dip</button><button data-dy="D">Daily patterns</button><button data-dy="W">Weekly</button></div>
+ <div id="dyStatus" role="status"></div><progress id="dyProgress" hidden></progress>
+ <div class="dyHead"><select id="dyStage" aria-label="Filter stage"></select><input id="dySearch" type="search" placeholder="Find stock" aria-label="Search Dhanayoga"></div>
+ <div id="dyList"></div>
+ <div id="dyDetail"></div>
+ <details id="dyNotes"><summary>How signals work</summary><div id="dyRules"></div></details>`
+ const css=document.createElement('style')
+ css.textContent=`
+ body.dyMode #tracking aside>:not(#dyPane),body.dyMode :is(#entries,#rulesBtn,#patternScope,#strengthPanel,#entryTrackerTab,#showReports){display:none!important}
+ body.dyMode header .right #dyBtn{color:#083333;background:#85f2d9}
+ body.dyMode header .right #breakoutTab{background:transparent;color:white}
+ #dyPane:not([hidden]){display:flex;flex-direction:column;min-height:0;flex:1;background:#fff;overflow:hidden;color:#183356}
+ #dyPane .dyHead,#dyPane .dyModes{display:flex;align-items:center;gap:6px;padding:8px}
+ .dyHead strong{flex:1;font-size:17px}
+ #dyPane button,#dyPane input,#dyPane select{font:600 13px "Segoe UI",sans-serif;min-width:0;border:1px solid #ccd9e8;background:white;color:#193454;padding:7px;border-radius:6px;cursor:pointer}
+ #dyPane .dyModes{padding-top:0}
+ #dyPane .dyModes button{flex:auto;padding:8px 4px}
+ #dyPane .dyModes [aria-pressed=true]{background:#184ba0;color:white;border-color:#184ba0}
+ #dyPane select{width:56%}#dySearch{flex:1}
+ #dyStatus,#dyDetail,#dyNotes{font:13px/1.5 "Segoe UI",sans-serif;padding:7px 10px;color:#234871;background:#eef5ff}
+ #dyProgress{width:100%;height:5px}
+ #dyList{overflow:auto;min-height:80px;flex:1}
+ #dyList button{display:grid;grid-template-columns:1fr auto;width:100%;gap:3px;text-align:left;padding:7px 10px;border:0;border-bottom:1px solid #e2eaf3;border-radius:0;font-size:14px}
+ #dyList button:hover,#dyList button[aria-current=true]{background:#e5f2ff;box-shadow:inset 4px 0 #255ace}
+ #dyList small{color:#425772;font:12px "Segoe UI",sans-serif}
+ #dyList button>:nth-child(even){text-align:right}
+ #dyList b{color:#007960;font-size:13px}
+ #dyList [data-stage=Exit] b{color:#934b23}
+ #dyDetail{background:#e7f9f5;color:#134940;white-space:pre-line}
+ #dyNotes{max-height:32%;overflow:auto;background:white}
+ #dyNotes summary{font-weight:700;cursor:pointer}
+ header .right{flex-wrap:wrap;justify-content:flex-end;gap:5px}body:has(#tracking:not([hidden])) header{height:auto;min-height:50px}
+ @media(max-width:800px){body.dyMode #tracking:not(.wide) aside{height:430px;max-height:60vh}}
+ `
+ document.head.append(css)
+ let mode='dip',version=0,cache=[],found=[],history=[],review=null,asof='',busy=false,fail=0,token=null,waiting=false,complete=false
+ const active=()=>!pane.hidden
+ const tf=()=>mode==='W'?'W':'D'
+ const selected=()=>review?.s===chosen?review:found.find(r=>r.s===chosen&&r.p.stage!=='Exit')
+ const set=(id,v)=>{if($(id).textContent!==displayDate(v))text(id,v)}
+ const rules={
+ dip:'First close below EMA20 in a rising trend. Prior 60-bar relative strength ≥75th percentile and positive. At least half of tracked small caps above SMA50. Two of three checks required — shallow dip above EMA50, quiet volume, up-volume ≥55%. Runner peers replace historical index members. Sector check unavailable. Model at next open, exit on close of day 30, no fixed stop. Exit list covers the last 100 bars.',
+ D:'Daily bases over 8, 20 or 45 bars. ',
+ W:'Weekly bases over 6, 14 or 26 bars. The current week waits for Friday or the next week. Dates label the first trading day. '}
+ function info(){
+  if(!active())return
+  const p=selected()?.p
+  const label=mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns'
+  const detail=p?[p.stage,p.kind,p.day,p.rv!=null?fmt(p.rv)+'× vol':'',p.rs?'RS '+Math.round(p.rs)+' · Breadth '+Math.round(p.breadth)+'%':p.rise?'Prior leg '+Math.round(100*p.rise)+'%':'',p.retest?'Retest '+p.retest:''].filter(Boolean).join(' · '):'Select a result to see the annotated chart.'
+  const fields=p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Next open up to '+fmt(p.pivot*1.03):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
+  set('dyDetail',detail+(fields?'\n'+fields:''))
+  set('modelName',label);set('levels',$('tf').value!==tf()?'Return to '+label+' timeframe for drawings':fields||detail)
+ }
+ function pickStock(record){
+  const {s,p}=record
+  if(book?.failed||book?.writing){set('dyStatus','Finish saving your drawing before switching.');return}
+  $('tf').value=tf();$('marks').checked=true
+  review=record;resetView();choose(s);focusDay=p.day;width=mode==='W'?60:100
+  draw();info()
+  for(const el of $('dyList').children)el.setAttribute('aria-current',String(el.dataset.symbol===chosen&&el.dataset.signal===p.day))
+ }
+ function render(auto=false){
+  if(!active())return
+  const query=$('dySearch').value.trim().toUpperCase()
+  const list=found.filter(r=>r.p.stage!=='Exit'&&r.s.includes(query)),past=history.filter(r=>r.s.includes(query))
+  const stages=mode==='dip'?['Dip','Open','Exit']:['Rally','Consolidation','Near pivot','Price break','Breakout','Retest','Open','Exit']
+  const filter=$('dyStage'),old=filter.value
+  filter.replaceChildren(...['All',...stages].map(k=>new Option((k==='All'?'Current':k)+' · '+(k==='All'?list:k==='Exit'?past:list.filter(r=>r.p.stage===k)).length,k)))
+  filter.value=stages.includes(old)?old:'All'
+  const visible=filter.value==='Exit'?past:list.filter(r=>filter.value==='All'||r.p.stage===filter.value)
+  const host=$('dyList');host.replaceChildren()
+  for(const {s,p,close} of visible){
+   const row=document.createElement('button')
+   row.dataset.signal=p.day;row.dataset.symbol=s;row.dataset.stage=p.stage;row.setAttribute('aria-current',String(s===chosen&&p.day===review?.p.day))
+   for(const [tag,v] of [['span',s],['b',p.stage],['small',p.reason||p.kind],['small',p.ended?displayDate(p.ended):'₹'+fmt(close)]]){
+    const el=document.createElement(tag);el.textContent=v;row.append(el)
+   }
+   row.onclick=()=>pickStock({s,p,close});host.append(row)
+  }
+  if(!visible.length)host.textContent=busy?'  Loading completed bars…':'  No matches in this list.'
+  if(auto&&visible.length)pickStock(visible[0])
+  else if(auto){review=null;draw()}
+  info()
+ }
+ function compute(){
+  review=null;history=[]
+  const dips=mode==='dip'?dyDips(cache,100,(s,p)=>history.push({s,p,close:p.fill})):null
+  found=[]
+  for(const r of cache){
+   const seq=mode==='W'?dyWeekly(r.b,asof):r.b
+   const replay=dips?null:dyReplay(seq,mode==='W',true)
+   if(replay)for(const p of replay.log)history.push({s:r.s,p,close:p.fill})
+   const p=dips?dips.answer.get(r.s):replay.last
+   if(p)found.push({s:r.s,p,close:seq.at(-1)[4]})
+  }
+  history.sort((a,b)=>b.p.ended.localeCompare(a.p.ended))
+  found.sort((a,b)=>(b.p.ended||b.p.day).localeCompare(a.p.ended||a.p.day)||a.s.localeCompare(b.s))
+  const n=dips?.peers.get(asof)?.returns.length||0
+  set('dyStatus',asof+' close · '+cache.length+' daily histories · '+fail+' skipped'+(dips?' · '+n+' small-cap peers'+(n<150?' · Insufficient peers':''):'')+' · Model only')
+  render(true)
+ }
+ function switchMode(next){
+  mode=next
+  $('dySearch').value='';$('dyStage').value='All'
+  for(const m of pane.querySelectorAll('[data-dy]'))m.setAttribute('aria-pressed',String(m.dataset.dy===mode))
+  set('dyRules',rules[mode]+(mode==='dip'?'':'Rally ≥20% or consolidating after a prior rise or recovery. Breakout requires a green close above the base high at ≥1.5× base volume. Next open within 0–3% above pivot. Risk ≤12% to prior five-bar low. Retest holds pivot within −3% / +2%. Exit at SL, 2R, close 2% below pivot or '+(mode==='W'?'8 weeks':'30 sessions')+'. Stop first on ambiguous bars. Exits from loaded history only.')+' Independent interpretation of shared charts. No orders.')
+  if(complete)compute();else render()
+ }
+ function cancel(){
+  version++;token?.abort();busy=false;waiting=false;$('dyProgress').hidden=true
+ }
+ async function scan(){
+  cancel()
+  const l=rawDesk?.lens
+  complete=false;cache=[];found=[];history=[];review=null;fail=0
+  if(!connected||!l?.ready||!l.asof){
+   waiting=true;set('dyStatus','Waiting for completed runner history…');render();return
+  }
+  asof=l.asof
+  const all=l.coverage.filter(q=>['Small','Mid'].includes(q.cap))
+  const eligible=all.filter(q=>q.history>=asof)
+  fail=all.length-eligible.length
+  const id=version,controller=token=new AbortController()
+  let at=0,done=0
+  busy=true;render()
+  const progress=$('dyProgress')
+  progress.hidden=false;progress.max=eligible.length||1;progress.value=0
+  set('dyStatus','Reading daily candles from your paired runner…')
+  async function worker(){
+   while(id===version&&at<eligible.length){
+    const q=eligible[at++]
+    try{
+     const data=await api('/api/chart?interval=D&symbol='+encodeURIComponent(q.s),'GET',null,null,AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]))
+     if(id!==version)return
+     const b=data.bars.filter(k=>k[0]<=asof).slice(-205)
+     if(b.length<12||b.at(-1)[0]!==asof||b.some(k=>!k.slice(1,6).every(Number.isFinite)))fail++
+     else cache.push({s:q.s,cap:q.cap,b})
+    }catch{if(id!==version)return;fail++}
+    progress.value=++done
+    if(done%20===0)set('dyStatus','Local history · '+done+' / '+eligible.length+' · '+fail+' skipped')
+   }
+  }
+  await Promise.all([worker(),worker(),worker()])
+  if(id!==version)return
+  busy=false;complete=true;progress.hidden=true
+  compute()
+ }
+ function toggle(on){
+  if(active()===on)return
+  pane.hidden=!on;btn.setAttribute('aria-pressed',String(on));document.body.classList.toggle('dyMode',on)
+  if(on){
+   expandStocks(false)
+   $('tracking').classList.remove('wide')
+   selectG=false;manual=true
+   $('breakoutTab').setAttribute('aria-pressed','false')
+   if(asof!==rawDesk?.lens?.asof)complete=false
+   switchMode(mode)
+   if(!complete)scan()
+  }else{
+   cancel();$('breakoutTab').setAttribute('aria-pressed',String(breakout));paint()
+  }
+ }
+ btn.onclick=()=>toggle(!active())
+ $('dyClose').onclick=()=>toggle(false)
+ $('breakoutTab').addEventListener('click',()=>toggle(false),true)
+ $('dyStage').onchange=()=>render(true);$('dySearch').oninput=()=>render(false)
+ $('dyRefresh').onclick=scan
+ for(const m of pane.querySelectorAll('[data-dy]'))m.onclick=()=>switchMode(m.dataset.dy)
+ function overlay(pos,x,y,end,base){
+  if(!active()||$('tf').value!==tf()||!$('marks').checked)return
+  const p=selected()?.p
+  if(!p)return
+  if(p.rs){
+   const bars=current?.bars||[]
+   ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip();ctx.beginPath();ctx.strokeStyle='#1466bc';ctx.lineWidth=1.7;ctx.setLineDash([])
+   for(const row of bars)if(row[6]>0&&pos.has(row[0]))ctx.lineTo(x(pos.get(row[0])),y(row[6]))
+   ctx.stroke();ctx.restore()
+  }
+  ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
+  const pt=d=>x(pos.get(d)??NaN)
+  const tags=[]
+  if(p.origin&&p.bottom&&pos.has(p.origin)&&pos.has(p.day)){
+   const left=pt(p.origin),right=pt(p.day)
+   ctx.fillStyle='#3979bc10';ctx.fillRect(left,y(p.pivot),right-left,y(p.bottom)-y(p.pivot))
+  }
+  function segment(pair,color,label,extend=false){
+   if(!pair)return
+   const [[d1,v1],[d2,v2]]=pair,x1=pt(d1),x2=pt(d2),y1=y(v1),y2=y(v2)
+   if(!Number.isFinite(x1+x2+y1+y2)||x1===x2)return
+   const tail=extend?Math.max(x2,pt(p.day)):x2
+   ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.setLineDash([])
+   ctx.moveTo(x1,y1);ctx.lineTo(tail,y2+(tail-x2)*(y2-y1)/(x2-x1));ctx.stroke()
+   if(x2>0&&x1<end)tags.push([label,Math.max(3,x1),y1,color])
+  }
+  segment(p.run,'#0b9279','Rally')
+  segment(p.support,'#2663b8','Support',true)
+  if(p.kind==='Symmetrical triangle'||p.kind==='Falling resistance')segment(p.resistance,'#8a54c5','Resistance',true)
+  for(const [name,price,day,color] of [['Pivot',p.rs?null:p.pivot,p.origin,'#2563bc'],['SL',p.stop,p.day,'#be2847'],['2R',p.target,p.opened,'#008661'],['Entry',p.entry,p.opened,'#6d49be']]){
+   if(!price||!pos.has(day))continue
+   const a=pt(day),z=y(price),stop=p.ended?pt(p.ended):end
+   if(a>end||stop<0)continue
+   ctx.strokeStyle=color;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(a,z);ctx.lineTo(stop,z);ctx.stroke()
+   tags.push([name+' '+fmt(price),Math.min(end-100,Math.max(4,a)),z,color])
+  }
+  for(const [day,label,color] of [[p.day,p.rs?'EMA dip':p.stop?'Breakout':null,'#1156ad'],[p.retest,'Retest','#037662'],[p.ended,p.reason,'#ab3b30']]){
+   if(!label||!pos.has(day))continue
+   const xx=pt(day)
+   if(xx<0||xx>end)continue
+   ctx.strokeStyle=color;ctx.setLineDash([2,5]);ctx.beginPath();ctx.moveTo(xx,0);ctx.lineTo(xx,base);ctx.stroke()
+   tags.push([label,xx,20,color])
+  }
+  ctx.font='bold 12px Segoe UI, sans-serif';ctx.textAlign='left';ctx.textBaseline='middle'
+  const used=[]
+  for(const [title,left,top,color] of tags){
+   if(top<0||top>base)continue
+   const w=ctx.measureText(title).width+10,l=Math.max(0,Math.min(left,end-w));let t=Math.max(10,top-10)
+   while(used.some(([u,v,r])=>l<u+r&&l+w>u&&Math.abs(t-v)<19))t+=19
+   used.push([l,t,w]);ctx.fillStyle='#fffffff0';ctx.fillRect(l,t-9,w,18);ctx.fillStyle=color;ctx.fillText(title,l+5,t)
+  }
+  ctx.restore()
+ }
+ return {active,overlay,info,refresh(){
+  if(active()&&!busy&&rawDesk?.lens?.asof&&rawDesk.lens.ready&&(waiting||asof!==rawDesk.lens.asof))scan()
+ },clear(){cancel();cache=[];found=[];history=[];review=null;complete=false;pane.hidden=true;document.body.classList.remove('dyMode');btn.setAttribute('aria-pressed','false')}}
+}
+var dyDesk=installDhanayoga()
