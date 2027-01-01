@@ -3251,7 +3251,7 @@ function installDhanayoga(){
   const p=selected()?.p
   const label=mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns'
   const detail=p?[p.stage,p.kind,p.day,p.rv!=null?fmt(p.rv)+'× vol':'',p.rs?'RS '+Math.round(p.rs)+' · Breadth '+Math.round(p.breadth)+'%':p.rise?'Prior leg '+Math.round(100*p.rise)+'%':'',p.retest?'Retest '+p.retest:''].filter(Boolean).join(' · '):'Select a result to see the annotated chart.'
-  const fields=p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Next open up to '+fmt(p.pivot*1.03):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
+  const fields=p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Pending · Next open ₹'+fmt(p.pivot)+'–'+fmt(Math.min(p.pivot*1.03,p.stop/.88)):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
   set('dyDetail',detail+(fields?'\n'+fields:''))
   set('modelName',label);set('levels',$('tf').value!==tf()?'Return to '+label+' timeframe for drawings':fields||detail)
  }
@@ -3433,7 +3433,12 @@ function installDhanayoga(){
    ctx.strokeStyle=color;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(a,z);ctx.lineTo(stop,z);ctx.stroke()
    tags.push([name+' '+fmt(price),Math.min(end-100,Math.max(4,a)),z,color])
   }
-  for(const [day,label,color] of [[p.day,p.rs?'EMA dip':p.stop?'Breakout':null,'#1156ad'],[p.retest,'Retest','#037662'],[p.ended,p.reason,'#ab3b30']]){
+  for(const [day,value,color] of [[p.opened,p.entry,slChartInk.entry],[p.ended,p.fill,p.reason==='Target hit'?slChartInk.target:slChartInk.stop]]){
+   if(!day||!value||!pos.has(day))continue
+   ctx.beginPath();ctx.setLineDash([]);ctx.fillStyle=color;ctx.strokeStyle='white';ctx.lineWidth=1.5
+   ctx.arc(pt(day),y(value),4.5,0,2*Math.PI);ctx.fill();ctx.stroke()
+  }
+  for(const [day,label,color] of [[p.day,p.rs?'EMA dip':p.stage==='Price break'?'Price break':p.stop?'Breakout':null,'#1156ad'],[p.retest,'Retest','#037662'],[p.ended,p.ended?'Exit '+fmt(p.fill)+' · '+p.reason:null,p.reason==='Target hit'?'#007862':'#ab3b30']]){
    if(!label||!pos.has(day))continue
    const xx=pt(day)
    if(xx<0||xx>end)continue
@@ -3450,8 +3455,81 @@ function installDhanayoga(){
   }
   ctx.restore()
  }
- return {active,overlay,info,refresh(){
+ return {active,overlay,info,guide(){
+  if(!active())return {title:$('modelName').textContent,plan:[$('levels').textContent,geetha?'Confirmed signal తర్వాతి open pivot నుంచి 3% లోపు ఉంటే model entry. 2R వద్ద సగం exit, మిగతా భాగానికి trailing SL.':'తర్వాతి open వద్ద model entry. Target +14%, SL −7%, గరిష్ఠంగా 30 sessions.'].filter(Boolean).join('\n')}
+  return {title:mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns',plan:busy||waiting||blocked?blocked||'Scan జరుగుతోంది…':dyGuideText(selected()?.p,mode)}
+ },refresh(){
   if(active()&&!busy&&rawDesk?.lens?.asof&&rawDesk.lens.ready&&(waiting||asof!==rawDesk.lens.asof))scan()
  },clear(){cancel();cache=[];found=[];history=[];review=null;complete=false;pane.hidden=true;document.body.classList.remove('dyMode');btn.setAttribute('aria-pressed','false')}}
 }
+
+function dyGuideText(p,mode){
+ const weekly=mode==='W',dip=mode==='dip'
+ const money=v=>'₹'+fmt(v),lines=[]
+ if(!p)return 'ఈ స్టాక్‌కి scan result ఎంచుకోండి. Entry, SL, target వివరాలు ఇక్కడ కనిపిస్తాయి.'
+ if(p.ended)lines.push('Exit · '+displayDate(p.ended)+' · '+money(p.fill)+' · '+p.reason)
+ if(p.entry)lines.push('Entry · '+displayDate(p.opened)+' · '+money(p.entry))
+ else if(p.stage==='Breakout'){
+  const upper=Math.min(p.pivot*1.03,p.stop/.88)
+  lines.push('Breakout confirmed · ఇంకా entry లేదు.')
+  lines.push((weekly?'వచ్చే వారం మొదటి trading session':'తర్వాతి trading session')+' open '+money(p.pivot)+' – '+money(upper)+' మధ్య ఉంటేనే entry. బయట ఉంటే ఈ signal వదిలేస్తాం.')
+  lines.push('Open ధర pivot నుంచి 3% లోపు ఉండాలి. SL వరకు risk 12% మించకూడదు.')
+ }else if(p.stage==='Dip')lines.push('Dip confirmed · తర్వాతి session open వద్ద model entry. High, low ఒకే ధర అయితే ఆ entry తీసుకోదు.')
+ else if(p.stage==='Price break')lines.push('ధర pivot దాటింది. అన్ని confirmation లేదా risk checks సరిపోలేదు. Entry లేదు.')
+ else lines.push('ఇంకా entry లేదు. Pivot పైన green close, base సగటుకి కనీసం 1.5× volume, సరైన stop అవసరం.')
+ if(dip){
+  lines.push('ఈ EMA20 dip modelలో fixed SL లేదా target లేదు. Entry రోజుతో కలిపి 30వ trading session close వద్ద exit.')
+ }else if(p.stage==='Breakout'||p.entry){
+  lines.push('SL '+money(p.stop)+' · '+(p.target?'2R target '+money(p.target):'Entry ఖరారైన తర్వాత target = Entry + 2 × (Entry − SL)'))
+  lines.push('SL లేదా 2R తాకితే exit. రెండూ ఒకే candleలో తాకి క్రమం తెలియకపోతే SL ముందు అని లెక్కిస్తాం.')
+  lines.push('Close '+money(p.pivot*.98)+' కంటే దిగితే pivot lost. లేదంటే గరిష్ఠంగా '+(weekly?'8 వారాలు':'30 trading sessions')+' పూర్తయ్యాక exit.')
+ }
+ if(weekly)lines.push('Weekly scanలో వారం పూర్తయ్యాకే entry లేదా exit కనిపిస్తుంది. చూపించే తేదీ ఆ వారం మొదటి trading day.')
+ else lines.push('Daily scanలో రోజు పూర్తయ్యాకే entry లేదా exit కనిపిస్తుంది.')
+ return lines.join('\n')
+}
+function installChartGuide(read){
+ const icon=document.createElement('button')
+ icon.id='chartGuideBtn';icon.type='button';icon.textContent='ⓘ'
+ icon.title='Chart guide · Entry & exit'
+ icon.setAttribute('aria-label',icon.title);icon.setAttribute('aria-haspopup','dialog');icon.setAttribute('aria-controls','chartGuide')
+ $('openChartTab').before(icon)
+ const guide=document.createElement('dialog')
+ guide.id='chartGuide';guide.lang='te';guide.setAttribute('aria-labelledby','cgName')
+ guide.innerHTML=`<div class="intro"><h2 id="cgName">Chart guide</h2><button type="button" id="cgClose" aria-label="Close chart guide">×</button></div>
+ <section><strong id="cgStock"></strong><div id="cgPlan"></div></section>
+ <h3>మన strategyలో ఎలా ఉపయోగిస్తాం?</h3>
+ <ul><li><b>Rally</b> ధర బలంగా పైకి కదలడం.</li>
+ <li><b>Resistance</b> అమ్మకాల ఒత్తిడితో ధర ఆగే అవకాశం ఉన్న స్థాయి.</li>
+ <li><b>Pivot</b> Breakout నిర్ధారణకు ధర దాటాల్సిన స్థాయి. Dhanayogaలో ఇది baseలోని గరిష్ఠ ధర.</li>
+ <li><b>Support</b> కొనుగోళ్లతో ధరకు మద్దతు లభించే అవకాశం ఉన్న స్థాయి.</li>
+ <li><b>Retest</b> Breakout తర్వాత ధర మళ్లీ pivot దగ్గరకు వచ్చి, ఆ స్థాయి వద్ద లేదా పైన close అవ్వడం.</li></ul>
+ <small>Model signals మాత్రమే. ఇవి broker orders కావు.</small>`
+ const css=document.createElement('style')
+ css.textContent=`
+ #chartGuideBtn{font:700 20px/1 "Segoe UI Symbol",sans-serif;color:#1455a3;background:#edf5ff;border:1px solid #bfd8f4;width:33px;height:33px;border-radius:50%;padding:0}
+ #chartGuideBtn:hover,#chartGuideBtn:focus-visible{color:white;background:#1656ac}
+ #chartGuide{width:min(540px,94vw);max-height:88dvh;overflow:auto;padding:18px;border-radius:16px;color:#183451;background:white;font:15px/1.65 "Segoe UI","Nirmala UI",sans-serif}
+ #chartGuide .intro{justify-content:space-between;margin-bottom:10px}
+ #cgName{margin:0;font-size:19px}#cgClose{font-size:22px;line-height:1}
+ #chartGuide section{padding:12px 14px;background:#edf6ff;border-radius:10px}
+ #cgStock{color:#134998}#cgPlan{white-space:pre-line;margin-top:4px}
+ #chartGuide h3{font-size:16px;margin:16px 0 6px}
+ #chartGuide ul{padding:0;list-style:none;margin:0 0 12px}
+ #chartGuide li{position:relative;padding:5px 0 5px 18px;--cg:#2263b5}
+ #chartGuide li:first-child,#chartGuide li:last-child{--cg:#007862}
+ #chartGuide li:nth-child(2){--cg:#8041b2}
+ #chartGuide li::before{content:"";position:absolute;top:13px;left:0;width:9px;height:9px;border-radius:50%;background:var(--cg)}
+ #chartGuide b{color:var(--cg);margin-right:6px}#chartGuide small{color:#455e77}
+ `
+ document.head.append(css);document.body.append(guide)
+ $('cgClose').onclick=()=>guide.close()
+ icon.onclick=()=>{
+  const {title,plan}=read()
+  $('cgStock').textContent=(chosen?chosen+' · ':'')+title
+  $('cgPlan').textContent=plan
+  guide.showModal()
+ }
+}
 var dyDesk=installDhanayoga()
+installChartGuide(()=>dyDesk.guide())
