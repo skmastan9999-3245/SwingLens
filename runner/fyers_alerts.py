@@ -4,6 +4,7 @@ import http.client
 import os
 import sys
 import tempfile
+import time
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -76,6 +77,7 @@ class Notifications:
         self.journal = data.parent / 'ema20-alert-status'
         self.url = ''
         self.saved = self.busy = False
+        self.next_test = 0
         self.day = ''
         self.result = ''
         self.available = sys.platform == 'win32'
@@ -128,6 +130,28 @@ class Notifications:
         self.url, self.saved = url, save
         if not self.day:
             self.result = ''
+
+    async def test_once(self, body, post=send):
+        # A pasted test URL never becomes a scheduled destination.
+        if self.busy or time.monotonic() < self.next_test:
+            return 'Wait a minute and check FYERS Activity before another test.'
+        if body.get('confirmed') is not True or body.get('op') != 'test' or 'enabled' in body:
+            raise ValueError()
+        url = body.get('url')
+        target(url)
+        if self.url == url:
+            return 'Use a separate test workflow. This URL is already enabled for daily alerts.'
+        self.busy = True
+        self.next_test = time.monotonic() + 60
+        try:
+            code = await asyncio.to_thread(post, url)
+            if 200 <= code < 300:
+                return f'FYERS returned HTTP {code}. Verify the notification on your phone and in Activity.'
+            return f'FYERS returned HTTP {code}. Check the URL and workflow in FYERS. No automatic retry.'
+        except Exception:
+            return 'Test delivery uncertain. Check FYERS Activity. No automatic retry.'
+        finally:
+            self.busy = False
 
     async def check(self, hub, mode, now, post=send):
         day = now.date().isoformat()

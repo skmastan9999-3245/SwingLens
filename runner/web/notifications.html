@@ -4,16 +4,21 @@
 <div class="broker-heading"><div><span class="eyebrow">SWINGLENS RUNNER</span><h1>FYERS alerts</h1><p>Mobile and email · Daily EMA20 matches</p></div><span class="pill" id="state">Checking…</span></div>
 <div class="broker-grid">
 <section class="card">
-<h2>Connect your alert workflow</h2>
-<p>Open <a target="_top" rel="noopener noreferrer" href="https://fyers.in/web/automate">FYERS Automate</a> and choose <b>SwingLens EMA20 Alerts</b>. Click <b>Webhook trigger → Configure</b> and copy the <b>Webhook URL</b>.</p>
+<h2>1. Test a notification</h2>
+<p>In <a target="_blank" rel="noopener noreferrer" href="https://fyers.in/web/automate">FYERS Automate ↗</a>, create <b>SwingLens Test</b>. Connect a Simple Webhook trigger to <b>Send mobile app notification</b>. Use “SwingLens test” as the title and “Runner connected” as the message. Save and start the workflow.</p>
+<p>Copy the URL from <b>Webhook trigger → Configure</b>. Test only a workflow you created and inspected. This sends a real trigger and can run every connected action.</p>
 <p class="small">Keep this link private. Anyone with it can trigger the workflow. The runner cannot inspect what the workflow does.</p>
 <label>Simple Webhook URL<input id="hook" type="password" autocomplete="off" maxlength="4096" placeholder="Paste the private URL here"></label>
 <label class="remember"><input type="checkbox" id="only">I verified the workflow contains only mobile and email notifications, with no order actions.</label>
+<button id="test" class="primary" disabled>Send test once</button>
+<div id="reviewTest" hidden><p>Send one real trigger now? Confirm that the workflow has no order actions.</p><button id="sendTest" class="primary">Confirm notification</button><button id="cancelTest">Cancel</button></div>
+<p class="small">This does not save the URL or change daily alerts. Check FYERS Activity and your phone.</p>
+<p id="feedback" class="flow-note" role="status" hidden></p>
+</section><section class="card"><h2>2. Optional daily EMA20 alerts</h2>
+<p>For daily alerts, paste a separate notification workflow URL in the same field and verify its actions. Use a message such as “Open SwingLens for today’s EMA20 matches.”</p>
 <label class="remember" id="saveRow" hidden><input type="checkbox" id="save">Remember on this Windows account using encrypted storage</label>
 <button id="enable" class="primary" disabled>Enable FYERS alerts</button><button class="danger" id="disable" disabled>Disable and remove URL</button>
-<p id="feedback" role="status"></p>
-</section>
-<section class="card"><h2>How alerts run</h2>
+<h2>How alerts run</h2>
 <p><b>3:45 PM IST</b> · Schedule the FYERS workflow for weekdays. Keep the runner open and signed in.</p>
 <p><b>From 3:50 PM IST</b> · Both groups must have completed today’s scan. New matches trigger one combined notification on each channel. No matches means no message.</p>
 <p>The runner sends an empty request. Open SwingLens for symbols and model levels. No intraday or exit messages go to this webhook.</p>

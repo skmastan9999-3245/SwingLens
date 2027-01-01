@@ -1171,7 +1171,7 @@ function strategyUI(){
  text('ruleName',breakout?'Breakout Stocks':geetha?'VWAP - Geetha':'EMA20 pullback')
  text('modelName',breakout?'Breakout Stocks':geetha?'VWAP - Geetha':'EMA20 · 1:2')
  $('agentBtn').hidden=geetha
- $('mobile').hidden=geetha||typeof rawDesk?.fyersNotify!=='boolean'
+ $('mobile').hidden=typeof rawDesk?.fyersNotify!=='boolean'
 }
 if(geetha){tab=breakout?'saved':'market';selectG=true}
 $('breakoutTab').onclick=()=>{
@@ -1290,7 +1290,7 @@ function display(d){
   try{if(!hosted||local?.getItem('swinglens-browser-pair-v1')){location.reload();return}}catch{}
  }
  installedVersion=d.version
- $('mobile').hidden=geetha||typeof d.fyersNotify!=='boolean'
+ $('mobile').hidden=typeof d.fyersNotify!=='boolean'
  text('mobile',d.fyersNotify?'FYERS alerts · On':'FYERS alerts')
  latestReport=d
  $('breakoutTab').hidden=!d.lens

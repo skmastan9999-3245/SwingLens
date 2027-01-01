@@ -499,6 +499,11 @@ async def notification_settings(req:Request):
     except (TypeError, ValueError):
         return JSONResponse({'error':'Invalid alert settings.'},400)
     try:
+        if isinstance(body,dict) and body.get('op')=='test':
+            if req.headers.get('sec-fetch-site')!='same-origin':
+                return Response(status_code=403)
+            result=await notifications.test_once(body)
+            return dict(notifications.view(),testResult=result)
         notifications.configure(body)
         return notifications.view()
     except (ValueError, OSError):
