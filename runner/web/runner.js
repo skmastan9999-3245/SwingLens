@@ -3276,6 +3276,12 @@ function installDhanayoga(){
  #dyPane .dyModes{padding-top:0}
  #dyPane .dyModes button{flex:auto;padding:8px 4px}
  #dyPane .dyModes [aria-pressed=true]{background:#184ba0;color:white;border-color:#184ba0}
+ body.dyMode .plan{justify-content:flex-start;gap:8px;flex-shrink:0}
+ body.dyMode #levels{gap:5px;min-width:0}
+ #levels .dyLevel{font:700 15px/1.35 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;border-radius:5px;color:#1d4982;background:#e6f0ff;padding:4px 8px}
+ #levels .dyEntry{color:#6037ad;background:#eee9ff}
+ #levels .dyTarget{color:#00664e;background:#d9f6ed}
+ #levels .dyStop{color:#ad2343;background:#ffebef}
  #dyPane select{width:56%}#dySearch{flex:1}
  #dyStatus,#dyDetail,#dyNotes{font:13px/1.5 "Segoe UI",sans-serif;padding:7px 10px;color:#234871;background:#eef5ff}
  #dyProgress{width:100%;height:5px}
@@ -3313,7 +3319,28 @@ function installDhanayoga(){
   const detail=p?[p.stage,p.kind,p.day,p.rv!=null?fmt(p.rv)+'× vol':'',p.rs?'RS '+Math.round(p.rs)+' · Breadth '+Math.round(p.breadth)+'%':p.rise?'Prior leg '+Math.round(100*p.rise)+'%':'',p.retest?'Retest '+p.retest:''].filter(Boolean).join(' · '):'Select a result to see the annotated chart.'
   const fields=p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Pending · Next open ₹'+fmt(p.pivot)+'–'+fmt(Math.min(p.pivot*1.03,p.stop/.88)):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
   set('dyDetail',detail+(fields?'\n'+fields:''))
-  set('modelName',label);set('levels',$('tf').value!==tf()?'Return to '+label+' timeframe for drawings':fields||detail)
+  set('modelName',label)
+  const hint=$('tf').value!==tf()?'Return to '+label+' timeframe for drawings':''
+  if(!p?.opened||!(p.entry>0)){set('levels',hint||fields||detail);return}
+  const chips=[
+   ['Entry date '+p.opened,''],
+   ['Entry ₹'+fmt(p.entry),'dyEntry'],
+   [p.target?'Target ₹'+fmt(p.target)+' (2R)':'No fixed target',p.target?'dyTarget':''],
+   [p.stop?'SL ₹'+fmt(p.stop):'No fixed SL',p.stop?'dyStop':'']
+  ]
+  if(p.pivot)chips.push([(mode==='dip'?'EMA20':'Pivot')+' ₹'+fmt(p.pivot),''])
+  if(p.ended){
+   chips.push([p.reason+' ₹'+fmt(p.fill),p.reason==='Target hit'?'dyTarget':p.reason==='SL hit'?'dyStop':''],
+    ['Exit date '+p.ended,''],[change({prev:p.entry,price:p.fill})+' gross',''])
+  }
+  const nodes=chips.map(([value,kind])=>{
+   const el=document.createElement('span')
+   el.className='dyLevel '+kind
+   el.textContent=displayDate(value)
+   return el
+  })
+  if(hint)nodes.push(hint)
+  $('levels').replaceChildren(...nodes)
  }
  function pickStock(record){
   const {s,p}=record
