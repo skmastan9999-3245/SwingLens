@@ -157,6 +157,25 @@ const run=s=>vm.runInContext(s,data)
  assert(labels.some(s=>s==='Cup & handle'))
  assert(labels.some(s=>s.startsWith('Resistance ')))
  assert(labels.some(s=>s.startsWith('Vol 2.0')))
+ for(const tf of ['W','M']){
+  elements.tf.value=tf
+  elements.patternScope.value='native'
+  labels.length=0;run('draw()')
+  assert(labels.includes('Cup & handle'))
+  assert.equal(run('nativePeriod()'),true)
+  elements.patternScope.value='daily'
+  assert.equal(run('nativePeriod()'),false)
+ }
+ assert.equal(run("bucket('2026-12-28','W')===bucket('2027-01-01','W')"),true)
+ assert.equal(run("bucket('2026-12-28','M')===bucket('2027-01-01','M')"),false)
+ elements.tf.value='D'
+ run(`universe=[{s:'A',setup:{stage:'Breakout',signal:'2026-11-10'}},{s:'B',setup:{stage:'Breakout Soon'}},{s:'C',setup:{stage:'Base'}}]
+  scanG={research:{stocks:{A:{pass:true,sector:{},financial:{score:100}}}}}`)
+ elements.strengthFilter.value='confirmed'
+ assert.equal(run("candidates().map(r=>r.s).join()"),'A')
+ elements.strengthFilter.value='unknown'
+ assert.equal(run("candidates().map(r=>r.s).join()"),'B')
+ run('universe=[];scanG=null')
  elements.strategy.value='ema';elements.strategy.onchange()
  assert.equal(run('pastBases.length'),0)
  assert.equal(run('breakout'),false)

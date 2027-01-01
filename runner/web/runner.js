@@ -387,16 +387,55 @@ function watchRows(){
  const byName=new Map(universe.map(q=>[q.s,q]))
  return watch.map(s=>byName.get(s)||directory.get(s)||{s,cap:'NSE',source:'Subscribing…'})
 }
+function inStrength(){return breakout&&tab==='strengthTab'}
+function candidates(){
+ const scores=scanG?.research?.stocks||{},mode=$('strengthFilter').value
+ return universe.filter(r=>{
+  if(!['Breakout Soon','Breakout','Retest'].includes(r.setup?.stage))return false
+  const data=scores[r.s]
+  if(mode==='all')return true
+  if(mode==='unknown')return !data?.sector||data.financial?.score==null
+  return data?.pass&&(mode!=='confirmed'||!!r.setup.signal)
+ }).sort((a,b)=>Number(!!b.setup.signal)-Number(!!a.setup.signal)||(scores[b.s]?.sector?.move||0)-(scores[a.s]?.sector?.move||0))
+}
+function strengthPanel(s){
+ const data=scanG?.research?.stocks?.[s],card=$('strengthCard')
+ card.hidden=!breakout||!data||!!reviewG
+ if(card.hidden)return
+ const f=data.financial||{},sector=data.sector
+ const num=(n,suffix='')=>Number.isFinite(n)?fmt(n)+suffix:'—'
+ const pct=n=>num(n,'%')
+ card.dataset.pass=String(!!data.pass)
+ text('strengthTitle','Daily · '+s+' · '+(data.pass?'Matches':!sector||f.score==null?'Incomplete':'Below filter')+
+   ' · Sales '+pct(f.salesYoY)+' · Profit '+pct(f.profitYoY)+' YoY · Sector '+pct(sector?.move))
+ text('strengthDetail',[
+  (f.quarter?f.basis+' · Quarter ended '+f.quarter+' · Filed '+f.filed:'NSE results unavailable')+' · Growth score '+(f.score==null?'—':f.score+'/100'),
+  'Sales QoQ '+pct(f.salesQoQ)+' · Profit QoQ '+pct(f.profitQoQ)+' · EPS ₹ '+num(f.eps)+' · P/E (TTM) '+num(f.pe),
+  'ROE '+pct(f.roe)+' · ROCE '+pct(f.roce)+' · Ratios require four quarters and applicable balance sheets.',
+  sector?sector.group+' · '+sector.peers+' peers · 20 sessions '+pct(sector.move)+' vs universe '+pct(sector.market):(data.group||'Industry unavailable')+' · Insufficient peers',
+  'Scan '+scanG.asof+' · Current shortlist only. — means unavailable.'
+ ].join('\n'))
+ const link=$('filingLink')
+ link.hidden=!/^https:\/\/(?:nsearchives|archives)\.nseindia\.com\//.test(f.url||'')
+ if(!link.hidden)link.href=f.url
+}
+$('strengthFilter').onchange=()=>{renderCoverage();renderTabs();if($('all').firstChild)choose($('all').firstChild.dataset.s)}
 const quoteRows=new Map()
 function renderCoverage(){
  const term=$('find').value.trim(),cap=$('group').value
  const watching=inWatch()
+ $('strengthControls').hidden=!inStrength()
+ if(inStrength()){
+  const r=scanG?.research
+  const missing=Object.values(r?.stocks||{}).filter(v=>!v.sector||v.financial?.score==null).length
+  text('strengthStatus',r?r.status+' · '+r.done+'/'+r.total+' · '+missing+' incomplete':scanG?.busy?'Waiting for daily scan':'Loading results · Requires updated runner')
+ }
  $('watchInfo').hidden=!watching
  $('group').hidden=watching
  $('find').placeholder=watching?'Search all NSE stocks to add':'Search NSE symbol or company  /'
  const pinned=watching?watchRows():[]
  if(watching)text('watchCount',pinned.filter(r=>r.live).length+'/'+watch.length+' live · '+Math.min(400,rawDesk?.lens?.limit||100)+' max')
- const browsing=!watching&&geetha&&!term&&!scanReady&&!universe.some(q=>q.setup)&&universe.length>0
+ const browsing=!inStrength()&&!watching&&geetha&&!term&&!scanReady&&!universe.some(q=>q.setup)&&universe.length>0
  let list
  if(term){
   if(searchCache?.term!==term||searchCache.universe!==universe){
@@ -408,6 +447,8 @@ function renderCoverage(){
     latestReport?.lens?.directoryDate===undefined?'Tracked only · Update runner for NSE search':'Tracked only · Loading NSE directory'
   const hint=source+' · '+(results.length>80?'Top 80 of ':'')+results.length+' results · All tabs'
   if($('searchHint').textContent!==hint)text('searchHint',hint)
+ }else if(inStrength()){
+  list=candidates().filter(r=>!cap||r.cap===cap)
  }else if(watching){
   list=pinned
  }else if(browsing){
@@ -429,7 +470,7 @@ function renderCoverage(){
   }))
  }
  $('noStocks').hidden=!!list.length
- if(!list.length)text('noStocks',term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):watching?'Your watchlist is empty. Search by symbol or company and click ☆.':geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
+ if(!list.length)text('noStocks',term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):inStrength()?(scanG?.research?.busy?'Checking filings…':'No matches. Choose All candidates to inspect coverage.'):watching?'Your watchlist is empty. Search by symbol or company and click ☆.':geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
  function renderRow(r,row){
   const pin=row.firstChild,pick=row.lastChild
   quoteRows.set(r.s,{r,row,renderRow})
@@ -444,6 +485,10 @@ function renderCoverage(){
   const note=pick.firstChild.lastChild
   const company=directory.get(r.s)?.name
   note.textContent=watching&&!term?(r.stream===false?'Outside stream limit · ':'')+stamp(r):breakout&&r.setup?r.setup.kind+' · '+r.setup.volume.toFixed(1)+'× vol':geetha&&r.setup?r.setup.stage+(r.setup.stage==='Rally'?' +'+r.setup.rally.toFixed(1)+'%':' · Pivot '+fmt(r.setup.pivot)):term&&company&&company!==r.s?company:r.preview?'Preview · EMA '+fmt(r.preview):r.cap+' · '+stamp(r);note.className=r.live?'green':''
+  if(inStrength()&&!term){
+   const d=scanG?.research?.stocks?.[r.s]
+   note.textContent=r.setup.stage+' · '+(d?.pass?'Matches':d?.financial?.score==null||!d.sector?'Incomplete':'Below filter')
+  }
   pick.lastChild.dataset.feed=r.source==='Stale'&&r.lastPrice&&r.tick?'Last '+time(r.tick):r.live?'Live':r.source==='Chart only'?'':r.source==='Daily bar'?'Close':r.source==='Quote fetched'?'Quote':r.source||'Waiting'
   pick.lastChild.title=stamp(r)
   pick.title=company||r.s
@@ -454,9 +499,10 @@ function renderCoverage(){
  }
  list.forEach((r,i)=>renderRow(r,root.children[i]))
 }
-for(const id of ['market','saved','preview','matches','watchTab'])$(id).onclick=()=>{
- if(geetha&&(reviewG||id!=='watchTab'&&$('tf').value!=='D')){selectedExit=null;$('tf').value='D';resetView()}
- tab=id;selectG=geetha&&!inWatch()
+for(const id of ['market','saved','preview','matches','watchTab','strengthTab'])$(id).onclick=()=>{
+ if(geetha&&(reviewG||id!=='watchTab'&&intraday())){selectedExit=null;if(intraday())$('tf').value='D';resetView()}
+ tab=id;selectG=geetha&&!inWatch()&&!inStrength()
+ if(inStrength()){nextG=0;void loadGeetha()}
  if(!geetha)try{local?.setItem('desk-tab',id)}catch{}
  $('find').value='';$('group').value='';$('all').parentNode.scrollTop=0
  renderTabs();renderCoverage()
@@ -466,6 +512,12 @@ for(const id of ['market','saved','preview','matches','watchTab'])$(id).onclick=
 }
 try{const t=local?.getItem('desk-tab');if(['market','saved','preview','matches'].includes(t))tab=t}catch{}
 function renderTabs(){
+ $('strengthTab').hidden=!breakout
+ if(breakout){
+  const scores=Object.values(scanG?.research?.stocks||{})
+  text('strengthTab','Strength '+(scanG?.research?scores.filter(r=>r.pass).length:'—'))
+  $('strengthTab').setAttribute('aria-pressed',String(inStrength()))
+ }
  $('watchTab').hidden=!geetha
  if(geetha){
   text('watchTab','Watchlist '+watch.length)
@@ -560,6 +612,10 @@ function historyRows(s,bars,through,replay,plans,exits){
  }
  return [...trades.values()].sort((a,b)=>b.signal.localeCompare(a.signal))
 }
+const higher=()=>['W','M'].includes($('tf').value)
+const nativePeriod=()=>geetha&&higher()&&$('patternScope').value!=='daily'
+const periodName=tf=>tf==='W'?'Weekly':tf==='M'?'Monthly':'Daily'
+let periodStudy=null
 let pastKey='',pastTrades=[],pastBases=[],pastRetry=0
 const replayCache=new Map()
 function verifiedTrades(symbol,records){
@@ -568,27 +624,34 @@ function verifiedTrades(symbol,records){
  return [...unique.values()]
 }
 function showPast(symbol){
- if(!connected||reviewG||$('tf').value!=='D'||!$('marks').checked||!chartData.length||typeof setTimeout==='undefined')return
+ if(!connected||reviewG||intraday()||!$('marks').checked||!chartData.length||typeof setTimeout==='undefined')return
  const day=rawDesk?.lens?.asof
- if(!day||geetha&&!scanG?.asof)return
- const key=[epoch,symbol,geetha,breakout,day,chartData[0][0]].join('|')
+ const tf=$('tf').value,scope=nativePeriod()?tf:'D'
+ if(!day||geetha&&scope==='D'&&!scanG?.asof)return
+ const key=[epoch,symbol,geetha,breakout,day,tf,scope,chartData[0][0]].join('|')
  if(key===pastKey&&Date.now()<pastRetry)return
  const cached=replayCache.get(key)
  if(cached&&Date.now()<cached.until){
-  pastKey=key;pastTrades=cached.items;pastBases=cached.bases||[];pastRetry=cached.until;return
+  periodStudy=cached.study;pastKey=key;pastTrades=cached.items;pastBases=cached.bases||[];pastRetry=cached.until;return
  }
- if(!pastKey.startsWith([epoch,symbol,geetha,breakout,day,''].join('|'))){pastTrades=[];pastBases=[]}
+ if(!pastKey.startsWith([epoch,symbol,geetha,breakout,day,tf,scope,''].join('|'))){pastTrades=[];pastBases=[];periodStudy=null}
  pastKey=key;pastRetry=Infinity
  const isG=geetha
- const path=(isG?scanPath()+'?markers=true&symbol=':'/api/chart?interval=D&entries=true&symbol=')+encodeURIComponent(symbol)
+ const path=(isG?scanPath()+'?markers=true&interval='+scope+'&symbol=':'/api/chart?interval=D&entries=true&symbol=')+encodeURIComponent(symbol)
  setTimeout(async()=>{
-  if(pastKey!==key||symbol!==chosen||isG!==geetha||!connected||reviewG||$('tf').value!=='D'){if(pastKey===key)pastKey='';return}
+  if(pastKey!==key||symbol!==chosen||isG!==geetha||!connected||reviewG||$('tf').value!==tf){if(pastKey===key)pastKey='';return}
   try{
    const result=await api(path)
-   if(pastKey!==key||isG!==geetha||symbol!==chosen)return
+   if(pastKey!==key||isG!==geetha||symbol!==chosen||reviewG||tf!==$('tf').value)return
+   if(scope!=='D'&&result.interval!==scope){
+    text('historyState',result.error||'Update runner for chart patterns or select Daily overlay')
+    pastRetry=Date.now()+30000;return
+   }
+   periodStudy=scope==='D'?null:result
    const items=isG?result.records:result.replay?.exits
    if(!paging){
-    if(result.partial||result.replay?.partial)text('historyState','Partial replay · Waiting for aligned history')
+    if(scope!=='D')text('historyState',periodName(scope)+' · '+(result.partial?'Limited history':items.length+' patterns'))
+    else if(result.partial||result.replay?.partial)text('historyState','Partial replay · Waiting for aligned history')
     else if(items&&$('historyState').textContent.startsWith('Partial replay'))text('historyState','From '+chartData[0][0])
    }
    if(!items)throw Error()
@@ -596,8 +659,8 @@ function showPast(symbol){
    pastBases=isG?items.filter(t=>t.s===symbol&&t.asof&&t.peak&&!t.opened):[]
    pastRetry=Date.now()+(result.partial||result.replay?.partial||!isG&&!result.replay.status?.startsWith('Model replay')?30000:300000)
    if(replayCache.size>=80)replayCache.delete(replayCache.keys().next().value)
-   replayCache.set(key,{items:pastTrades,bases:pastBases,until:pastRetry})
-   draw()
+   replayCache.set(key,{study:periodStudy,items:pastTrades,bases:pastBases,until:pastRetry})
+   if(scope==='D')draw();else paint()
   }catch{if(pastKey===key){
    pastRetry=Date.now()+30000
    if(!paging)text('historyState','Partial replay · Retrying')
@@ -621,21 +684,25 @@ $('entries').onclick=async()=>{
  text('entryTitle',s+' · Entry history');text('entryScope','Checking daily candles…')
  $('entryRows').replaceChildren();text('entryEmpty','');$('entryDialog').showModal()
  if(geetha){
-  text('entryTitle',s+' · Pattern history')
-  text('entryScope','Checking daily entries and Nifty history…')
+  const scope=nativePeriod()?$('tf').value:'D'
+  text('entryTitle',s+' · '+periodName(scope)+' patterns')
+  text('entryScope','Checking closed '+periodName(scope).toLowerCase()+' candles…')
   try{
-   const data=await api(scanPath()+'?symbol='+encodeURIComponent(s))
+   const data=await api(scanPath()+'?interval='+scope+'&symbol='+encodeURIComponent(s))
    if(id!==entryRequest||!$('entryDialog').open||!geetha||s!==chosen)return
    if(data.error){text('entryScope',data.error);return}
+   if(scope!=='D'&&data.interval!==scope){text('entryScope','Update runner for chart patterns');return}
+   if(!data.bars?.length){text('entryScope','Waiting for a completed candle');return}
    pastTrades=verifiedTrades(s,data.records)
    text('entryScope',pastTrades.length+' model entries · '+data.bars[0][0]+' to '+data.bars.at(-1)[0]+' · '+(data.partial?'Partial replay · ':'')+(breakout?'Daily patterns · Drag left to extend history.':'Nifty from '+(data.benchmarkFrom||'recent history')+' · Stages across aligned history. Select a date to review.'))
+   if(scope!=='D')text('entryScope',periodName(scope)+' · '+data.records.length+' setups · Review by close, trade dates by candle start · '+(data.partial?'Limited history':'Completed candles only'))
    draw()
    text('entryEmpty',data.records.length?'':'No qualifying pattern in the available history.')
    for(const t of data.records){
     const row=$('entryRows').insertRow(),btn=document.createElement('button')
-    btn.textContent=displayDate(t.review);row.insertCell().append(btn)
+    btn.textContent=displayDate(t.periodClose||t.review);row.insertCell().append(btn)
     row.onclick=()=>{
-     $('entryDialog').close();$('tf').value='D';$('marks').checked=true
+     $('entryDialog').close();$('tf').value=scope;$('marks').checked=true
      resetView();width=breakout?128:95;manual=true;selectG=false
      reviewG={pattern:t,bars:data.bars.filter(b=>b[0]<=t.review)}
      selectedExit=t.day?t:null;focusDay=t.opened||t.signal||t.review;paint()
@@ -934,7 +1001,7 @@ $('strategy').onchange=()=>{
  selectedExit=null;entryRequest++;lastLog='';searchCache=null;nextG=0
  text('notice','');$('find').value='';$('group').value=''
  tab=breakout?'saved':geetha?'market':'matches';selectG=geetha
- if(geetha){$('tf').value='D';$('marks').checked=true;width=breakout?128:95;resetView()}else{manual=false;chosen='';resetView()}
+ if(geetha){if(!higher())$('tf').value='D';$('marks').checked=true;width=breakout?128:95;resetView()}else{manual=false;chosen='';resetView()}
  if(rawDesk)display(rawDesk)
 }
 async function loadGeetha(){
@@ -942,13 +1009,13 @@ async function loadGeetha(){
  pendingG=true
  const generation=epoch,selection=strategyEpoch
  try{
-  const data=await api(scanPath())
+  const data=await api(scanPath()+(inStrength()?'?strength=true':''))
   if(selection!==strategyEpoch)return
   if(generation===epoch&&connected)scanG=data
  }catch{if(selection===strategyEpoch)scanG={status:'Check connection or use Runner → Update'}}
  finally{
   if(selection!==strategyEpoch)return
-  pendingG=false;nextG=Date.now()+(scanG?.busy?1800:scanG?.rows?.length?3000:scanG?.asof?15000:5000)
+  pendingG=false;nextG=Date.now()+(scanG?.busy||scanG?.research?.busy||inStrength()&&!scanG?.research?1800:scanG?.rows?.length?3000:scanG?.asof?15000:5000)
   if(geetha&&rawDesk&&connected)display(rawDesk)
  }
 }
@@ -1204,14 +1271,22 @@ function renderTicker(r,lastBar){
  text('tickerQuote','   '+(shownPrice(r)==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(shownPrice(r))+'   '+move))
 }
 function paint(){
- const quote=universe.find(x=>x.s===chosen)||directory.get(chosen),plan=rows.find(x=>x.s===chosen)
+ $('patternScope').hidden=!higher()||!geetha
+ const quote=universe.find(x=>x.s===chosen)||directory.get(chosen)
+ let plan=rows.find(x=>x.s===chosen)
  if(!quote){
   current=null;renderTicker(null);text('info','');text('levels','');text('why','')
   text('loading','Loading NSE market caps…');$('loading').hidden=false;draw();return
  }
  if(!reviewG){loadChart(chosen);showPast(chosen)}
  syncDrawings()
+ if(nativePeriod())plan=periodStudy?.active||null
  current={...plan,...quote,bars:chartData.length?chartData:$('tf').value==='D'&&plan?.bars?plan.bars:[]}
+ if(nativePeriod()){
+  current.setup=plan
+  current.preview=null
+  if(plan?.signal)current.signal=plan.signal
+ }
  if(reviewG){
   const p=reviewG.pattern
   current={...quote,...p,setup:p,live:false,bars:reviewG.bars,price:reviewG.bars.at(-1)[4],prev:reviewG.bars.at(-2)?.[4]}
@@ -1219,9 +1294,10 @@ function paint(){
  const r=current
  const lastBar=r.bars.at(-1)
  renderTicker(r,lastBar)
+ strengthPanel(r.s)
  const external=r.cap==='NSE'
  const label=directory.get(r.s)?.name
- text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+(r.marketCap?' · ₹'+fmt(r.marketCap)+' cr':'')+' · '+stamp(r)+(selectedExit?.s===r.s?' · Reviewing '+selectedExit.signal:plan?' · Signal '+r.signal:''))
+ text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+(r.marketCap?' · ₹'+fmt(r.marketCap)+' cr':'')+' · '+stamp(r)+(selectedExit?.s===r.s?' · Reviewing '+selectedExit.signal:plan&&r.signal?' · Signal '+r.signal:''))
  $('star').textContent=watch.includes(r.s)?'★':'☆'
  $('star').className=watch.includes(r.s)?'gold':''
  if($('help').open&&lastQuality!==latestReport){lastQuality=latestReport;showQuality()}
@@ -1251,6 +1327,11 @@ function paint(){
    a.textContent=displayDate(value);return a
   }))
  }else text('levels',external?(r.stream||watch.includes(r.s)?'Outside strategy universe · '+stamp(r):'☆ Add to watchlist to request live ticks'):scanReady?'No active signal':'Checking history…')
+ if(higher()){
+  const scope=nativePeriod()?periodName($('tf').value):'Daily overlay'
+  if(nativePeriod()&&!setup)text('levels',periodStudy?(periodStudy.partial?'Limited history · No verified current setup':'No active setup'):'Checking completed candles…')
+  text('modelName',(breakout?'Breakout Stocks':geetha?'VWAP - Geetha':'EMA20')+' · '+scope)
+ }else text('modelName',breakout?'Breakout Stocks':geetha?'VWAP - Geetha':'EMA20 · 1:2')
  $('loading').hidden=!!r.bars.length
  if(!r.bars.length)text('loading',chartError||(!fetched||loading?'Loading candles…':'History unavailable · Retrying'))
  draw()
@@ -1259,6 +1340,7 @@ const canvas=$('plot').querySelector('canvas'),ctx=canvas.getContext('2d')
 let selectedExit=null,chartError='',geometry,drag=null,draft=null,mouseY=0,book=null
 const intraday=()=>/^\d+$/.test($('tf').value)
 function resetView(){
+ periodStudy=null
  pastKey='';pastTrades=[];pastBases=[];reviewG=null
  viewId++;paging=false;retryOlder=0;oldest='';text('historyState','')
  closeInk()
@@ -1318,7 +1400,7 @@ function edit(items,action='new'){
 $('undo').onclick=()=>{if(!$('lockInk').checked&&book?.undo.length&&!book.busy&&!book.failed)edit(book.undo.pop(),'undo')}
 $('redo').onclick=()=>{if(!$('lockInk').checked&&book?.redo.length&&!book.busy&&!book.failed)edit(book.redo.pop(),'redo')}
 $('clear').onclick=()=>{if(book?.items.length&&confirm('Clear all drawings on this symbol and timeframe?'))edit([])}
-$('tf').onchange=()=>{selectedExit=null;focusDay='';resetView();paint()}
+$('patternScope').onchange=$('tf').onchange=()=>{selectedExit=null;focusDay='';resetView();paint()}
 // Time slots are independent of OHLC. A projected slot never enters a study.
 function nextSlot(t,tf){
  const d=new Date(t.slice(0,10)+'T00:00:00Z')
@@ -1590,6 +1672,10 @@ function visibleBases(records,pos,count,current){
  }
  return picked
 }
+function bucket(day,tf){
+ if(tf==='M')return day.slice(0,7)
+ return Math.floor((Date.parse(day)/86400000+3)/7)
+}
 function draw(){
  $('patternKey').hidden=true
  $('tradeReview').hidden=true
@@ -1602,7 +1688,7 @@ function draw(){
  const r=current,all=r.bars
  liveBar(r)
  const n=Math.min(width,all.length)
- if(focusDay&&$('tf').value==='D'&&chartData.length){
+ if(focusDay&&!intraday()&&all.length){
   const at=all.findIndex(b=>b[0]===focusDay)
   if(at>=0)offset=all.length-at-Math.floor(n*.68)
   else text('notice','Entry candle is outside the available history.')
@@ -1618,6 +1704,14 @@ function draw(){
  const volumeEnd=bottom-paneHeight*panes,base=volumeEnd*(vol?.82:1)
  const step=(end-12)/slots,x=i=>6+(i+.5)*step
  const pos=new Map(all.map((b,i)=>[b[0],i-first]))
+ // Daily overlays retain the actual event dates and price levels.
+ // Resolve dates into their own calendar buckets, including holiday weeks.
+ if(higher()&&!nativePeriod()){
+  const keys=new Map(all.map((b,i)=>[bucket(b[0],tf),i-first]))
+  const get=pos.get.bind(pos)
+  pos.get=d=>get(d)??(d&&keys.get(bucket(d,tf)))
+  pos.has=d=>Number.isFinite(pos.get(d))
+ }
  let future=all.at(-1)[0]
  for(let i=0;i<empty;i++){future=nextSlot(future,tf);pos.set(future,dates.length);dates.push(future)}
  const projected=empty?'≈ '+chartTime(dates.at(-1))+' · Estimated dates':''
@@ -1628,15 +1722,15 @@ function draw(){
  const period=Math.min(500,Math.max(2,Math.round(Number($('maPeriod').value)||9)))
  if($('customMA').checked)overlays.push(['ma','#0b849a',$('maType').value+period])
  const studies=(ha||rs||mc||overlays.length)?chartStudies(all,period,$('maType').value).slice(first,first+a.length):[]
- const pastVisible=tf==='D'&&!reviewG&&$('marks').checked?verifiedTrades(r.s,[...pastTrades,...events].filter(t=>(breakout?!!t.breakout:geetha?!!t.geetha:!t.geetha&&!t.breakout))):[]
+ const pastVisible=!intraday()&&!reviewG&&$('marks').checked?verifiedTrades(r.s,[...pastTrades,...(nativePeriod()?[]:events)].filter(t=>(breakout?!!t.breakout:geetha?!!t.geetha:!t.geetha&&!t.breakout))):[]
  const visible=day=>pos.has(day)&&pos.get(day)>=0&&pos.get(day)<a.length
  const ex=selectedExit?.s===r.s?selectedExit:null
- const historical=ex||reviewG?[]:pastVisible.filter(t=>t.day&&t.signal!==r.signal&&t.opened<=a.at(-1)[0]&&t.day>=a[0][0])
- const detailed=tf==='D'&&$('marks').checked
+ const historical=ex||reviewG?[]:pastVisible.filter(t=>t.day&&t.signal!==r.signal&&pos.get(t.opened)<a.length&&pos.get(t.day)>=0)
+ const detailed=!intraday()&&$('marks').checked
  const v=ex?.pattern?null:tradeLevels(r,r.signal?r:null,ex)
  const active=ex||r
  const trades=historical.slice()
- if(detailed&&active.opened&&active.entry&&active.opened<=a.at(-1)[0]&&(!active.day||active.day>=a[0][0]))trades.push(active)
+ if(detailed&&active.opened&&active.entry&&pos.get(active.opened)<a.length&&(!active.day||pos.get(active.day)>=0))trades.push(active)
  const levels=$('marks').checked&&v&&(!detailed||!active.opened)&&(!offset||visible(r.signal)||visible(r.setup?.asof))?
   [[v.estimate?(geetha?'Pivot':'Ref'):'Entry',v.ref,'#245cb0'],[geetha?(v.estimate?'Est 2R':'Target 2R'):v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
  const vals=a.flatMap(b=>[b[2],b[3]])
@@ -1740,6 +1834,23 @@ function draw(){
     tags.push([left,left+size,row]);label(caption,left,row,color);break
    }
   }
+  // Sparse charts can still show a prior range. It is never an entry,
+  // breakout event or an input to the screener.
+  if(nativePeriod()&&!reviewG&&!breakoutDrawings.length&&periodStudy?.closedThrough){
+   const closed=a.filter(b=>b[0]<=periodStudy.closedThrough)
+   if(closed.length>=7){
+    const window=closed.slice(-13,-1)
+    const hi=window.reduce((u,b)=>b[2]>u[2]?b:u)
+    const lo=window.reduce((u,b)=>b[3]<u[3]?b:u)
+    const right=px(closed.at(-1)[0])
+    for(const [bar,key,name] of [[hi,2,'Resistance'],[lo,3,'Support']]){
+     const at=px(bar[0]),py=y(bar[key])
+     line(at,py,right,py,'#718397',[4,4])
+     note(name+' '+fmt(bar[key]),(at+right)/2,Math.max(12,Math.min(base-12,py+(key===2?-14:14))),'#51687d')
+    }
+    $('patternKey').hidden=false
+   }
+  }
   for(const p of breakoutDrawings){
    const left=px(p.start[0]),right=px(p.asof),top=y(p.pivot)
    const last=Math.min(end,right+(p===now&&!p.signal?step*3:0))
@@ -1794,7 +1905,7 @@ function draw(){
   const records=[primary]
   if(!reviewG&&!ex){
    records.push(...pastVisible,...pastBases.filter(p=>p.s===r.s&&p.geetha))
-   const through=rawDesk?.lens?.asof
+   const through=nativePeriod()?periodStudy?.closedThrough:higher()?null:rawDesk?.lens?.asof
    if(through)records.push(...priceOutlines(all,through))
   }
   const picks=visibleBases(records,pos,a.length,primary)
@@ -1864,7 +1975,7 @@ function draw(){
   const signal=pos.get(t.signal)
   if(signal!=null&&signal>=0&&signal<a.length){
    const idx=signal+first
-   if(idx>=26){
+   if(tf==='D'&&idx>=26){
     const baseBars=all.slice(idx-5,idx)
     const ceiling=Math.max(...baseBars.map(b=>b[2])),floor=Math.min(...baseBars.map(b=>b[3]))
     const left=Math.max(6,x(signal-5)-step/2),right=x(signal)-step/2

@@ -646,7 +646,7 @@ class Lens:
                     archive=[];self.chart_archive.pop(s,None)
             rows=[b for b in archive if b[0]<recent[0][0]]+recent
             floor=nse_archive.window(datetime.now(IST).date())
-            if getattr(self,'archive',None) and before==rows[0][0]:
+            if getattr(self,'archive',None) and (before==rows[0][0] or (interval in ('W','M') and not before and not archive)):
                 try:cached=await asyncio.to_thread(self.archive.older,s,rows[0],floor)
                 except (OSError,sqlite3.Error):cached=[]
                 if cached:

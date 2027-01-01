@@ -6,6 +6,60 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_period_breakout_at_close_only(self):
+        from datetime import date
+        from period_replay import calculate
+        for tf in ('W','M'):
+            def day(i):
+                return date(2022,1,3)+timedelta(weeks=i) if tf=='W' else date(2022+i//12,i%12+1,1)
+            rows=[[str(day(i)),99,100,98,99,100] for i in range(35)]
+            rows.append([str(day(35)),99,102,98,101.9,155])
+            def calc(now):
+                return calculate('ABC','Mid',rows,tf,str(now),now,'breakout',{})
+            forming=calc(day(35))
+            self.assertEqual(len(forming['bars']),35)
+            self.assertFalse(any(r.get('signal') for r in forming['records']))
+            ready=calc(day(36))
+            self.assertEqual(ready['active']['stage'],'Breakout')
+            self.assertNotIn('entry',ready['active'])
+            rows.append([str(day(36)),101,102,97,98,100])
+            exit=next(x for x in calc(day(37))['records'] if x.get('entry'))
+            self.assertEqual(exit['entry'],101)
+            self.assertEqual(exit['day'],str(day(36)))
+            self.assertEqual(exit['stop'],98)
+        source=[['2026-12-28',10,13,9,11,50],['2026-12-31',11,14,10,13,70],['2027-01-01',13,16,12,15,100]]
+        x=calculate('A','Mid',source,'M','2026-12-31',date(2027,1,1),'breakout',{})
+        self.assertEqual(x['bars'][0][:6],['2026-12-28',10,14,9,13,120])
+        self.assertEqual(len(x['bars']),1)
+        self.assertFalse(calculate('A','Mid',source,'W','2026-12-31',date(2027,1,1),'geetha',{})['bars'])
+
+    def test_quarterly_facts_and_sector(self):
+        import strength as f
+        row=dict(symbol='TEST',qe_Date='30-Sep-2026',broadcast_Date='15-Nov-2026 12:00:00',
+                 xbrl='https://nsearchives.nseindia.com/filing.xml',consolidated='Consolidated')
+        self.assertFalse(f.eligible([row],'TEST','2026-11-15'))
+        self.assertFalse(f.eligible([dict(row,revised_Date='18-Nov-2026')],'TEST','2026-11-17'))
+        self.assertTrue(f.eligible([row],'TEST','2026-11-16'))
+        self.assertFalse(f.eligible([dict(row,xbrl='https://example.com/bad')],'TEST','2026-11-16'))
+        xml=b"""<xbrl><unit id="r"><measure>iso4217:INR</measure></unit>
+          <context id="q"><period><startDate>2026-07-01</startDate><endDate>2026-09-30</endDate></period></context>
+          <context id="y"><period><startDate>2026-04-01</startDate><endDate>2026-09-30</endDate></period></context>
+          <RevenueFromOperations contextRef="q" unitRef="r">110</RevenueFromOperations>
+          <RevenueFromOperations contextRef="y" unitRef="r">510</RevenueFromOperations>
+          <ProfitLossForPeriod contextRef="q" unitRef="r">23</ProfitLossForPeriod></xbrl>"""
+        data=f.facts(xml)
+        self.assertEqual(data['2026-09-30']['sales'],110)
+        self.assertNotIn('score',f.metrics(data,'2026-09-30',100))
+        data['2025-09-30']=dict(sales=100,pat=20)
+        self.assertEqual(f.metrics(data,'2026-09-30',100)['score'],100)
+        data['2025-09-30']['pat']=-20
+        self.assertNotIn('score',f.metrics(data,'2026-09-30',100))
+        h={s:[[f'2026-12-{i:02}',0,0,0,100+(i-1)*int(s in 'ABCD')] for i in range(1,22)] for s in 'ABCDEFGHI'}
+        r=f.sectors(h,{s:'Pharma' for s in 'ABCD'},'2026-12-21')
+        self.assertEqual(r['A']['peers'],3)
+        self.assertTrue(r['A']['strong'])
+        self.assertNotIn('E',r)
+
     def test_replay_warmup_matches_anchor(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

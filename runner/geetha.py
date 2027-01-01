@@ -10,14 +10,14 @@ from market_common import IST
 NAME='VWAP - Geetha'
 WINDOW=60
 
-def base(b):
+def base(b,compact=False):
     """Completed bars strictly before the breakout. Return actual chart anchors."""
-    if len(b)<80:return
+    if len(b)<(24 if compact else 80):return
     # Find the most recent impulse high followed by a flag or a wider VCP.
-    hi=max(range(len(b)-45,len(b)-5),key=lambda i:b[i][2])
+    hi=max(range(max(7,len(b)-45),len(b)-5),key=lambda i:b[i][2])
     peak=b[hi]
     if max(x[2] for x in b[-5:])>peak[2]*1.03:return
-    start=min(range(hi-32,hi),key=lambda i:b[i][3])
+    start=min(range(max(3,hi-32),hi),key=lambda i:b[i][3])
     rally=peak[2]/b[start][3]-1
     if rally<.15:return
     waves=b[hi:]
@@ -46,11 +46,11 @@ def base(b):
         preferred=lows[-1][3]>lows[0][3] and peak[2]>max(x[2] for x in b[start-3:hi]),
         dry=mean(x[5] for x in tight)/average)
 
-def forming(b):
+def forming(b,compact=False):
     """Early stages describe price action only. They are not entries."""
-    if len(b)<80:return
-    i=max(range(len(b)-45,len(b)),key=lambda i:b[i][2])
-    j=min(range(i-32,i),key=lambda j:b[j][3])
+    if len(b)<(24 if compact else 80):return
+    i=max(range(max(7,len(b)-45),len(b)),key=lambda i:b[i][2])
+    j=min(range(max(0,i-32),i),key=lambda j:b[j][3])
     peak,start=b[i],b[j]
     rally=peak[2]/start[3]-1
     leg=b[i:]

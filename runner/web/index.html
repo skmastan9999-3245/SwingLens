@@ -13,7 +13,11 @@
 <div class="strategyRow"><label for="strategy">Strategy</label><select id="strategy"><option value="ema">EMA20</option><option value="geetha">VWAP - Geetha</option><option value="breakout">Breakout Stocks</option></select></div>
 <div id="scanG" role="status" hidden></div>
 <progress id="historyProgress" aria-label="Daily history and scan progress" hidden></progress>
-<nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button><button id="watchTab" hidden>Watchlist</button></nav>
+<nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button><button id="strengthTab" hidden>Strength</button><button id="watchTab" hidden>Watchlist</button></nav>
+<div id="strengthControls" hidden>
+<div><strong>Daily strength</strong><select id="strengthFilter" aria-label="Strength filter"><option value="pass">All matches</option><option value="confirmed">Confirmed only</option><option value="all">All candidates</option><option value="unknown">Missing data</option></select></div>
+<span id="strengthStatus" role="status"></span>
+<details><summary>Rules and coverage</summary>Breakout Soon, Breakout or Retest. Sales ≥10% and net profit ≥15% YoY, with positive prior values. At least 3 other industry peers. Their median 20-session return must be positive and beat the universe median. Uses results filed before the scan date. Missing values never qualify. Daily research only, independent of chart period.</details></div>
 <div id="watchInfo" hidden><strong id="watchCount"></strong><span>Search NSE and select ☆ to stream</span></div>
 <button id="liveNotice" hidden aria-live="polite"></button>
 <div id="watchError" role="status" class="red"></div>
@@ -29,8 +33,9 @@
 <select id="tool" aria-label="Drawing tool"><option value="pan">✥  Pan</option><option value="edit">Edit points</option><option value="erase">Erase drawing</option><option value="line">Trend line</option><option value="ray">Ray</option><option value="level">Horizontal</option><option value="date">Vertical</option><option value="box">Rectangle</option><option value="fib">Fibonacci</option><option value="measure">Measure</option><option value="pen">Freehand</option><option value="note">Text</option></select>
 <input type="color" id="ink" value="#316bd5" title="Drawing colour" aria-label="Drawing colour">
 <button id="undo" title="Undo drawing">↶</button><button id="redo" title="Redo drawing">↷</button><button id="clear">Clear</button>
-<button id="compare" title="Compare daily charts">▦ Compare</button><button id="studies">ƒx Indicators</button><button id="options">Chart settings</button><label><input type="checkbox" id="marks" checked>Levels</label>
+<select id="patternScope" aria-label="Pattern timeframe" hidden><option value="native">Chart patterns</option><option value="daily">Daily overlay</option></select><button id="compare" title="Compare daily charts">▦ Compare</button><button id="studies">ƒx Indicators</button><button id="options">Chart settings</button><label><input type="checkbox" id="marks" checked>Levels</label>
 </div>
+<details id="strengthCard" hidden><summary id="strengthTitle"></summary><div id="strengthDetail"></div><a id="filingLink" hidden target="_blank" rel="noopener noreferrer">NSE filing ↗</a></details>
 <div class="legend"><span id="savedState"></span><span id="ohlc"></span></div>
 <div id="plot"><canvas></canvas><div id="tradeReview" hidden></div>
 <div id="inkMenu" role="group" aria-label="Selected drawing" hidden>

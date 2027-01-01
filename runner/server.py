@@ -218,6 +218,8 @@ async def start_services():
         tasks.append(asyncio.create_task(guard('Redis',redis_loop())))
     tasks.extend([asyncio.create_task(guard('Feed',recover_service('Feed',feed_loop))),asyncio.create_task(guard('Database',persist()))])
 async def stop_services():
+    task=getattr(hub.lens,'research_task',None)
+    if task:task.cancel();await asyncio.gather(task,return_exceptions=True)
     task=getattr(hub.lens,'breakout_task',None)
     if task:task.cancel();await asyncio.gather(task,return_exceptions=True)
     task=getattr(hub.lens,'geetha_task',None)
@@ -675,12 +677,22 @@ async def catalog():
     return {'date':lens.directory_date,'symbols':lens.directory} if lens else {'date':'','symbols':{}}
 
 @app.get('/api/breakout')
-async def breakout_results(symbol:str='',markers:bool=False):
+async def breakout_results(symbol:str='',markers:bool=False,interval:str='D',strength:bool=False):
+    if symbol and interval!='D':
+        from period_replay import history
+        return await history(hub.lens,symbol,interval,'breakout',markers)
     if symbol:return await breakout.history(hub.lens,symbol,markers)
-    return breakout.snapshot(hub.lens)
+    state=breakout.snapshot(hub.lens)
+    if strength:
+        import strength as research
+        return research.snapshot(hub.lens,state)
+    return state
 
 @app.get('/api/geetha')
-async def geetha_results(symbol:str='',markers:bool=False):
+async def geetha_results(symbol:str='',markers:bool=False,interval:str='D'):
+    if symbol and interval!='D':
+        from period_replay import history
+        return await history(hub.lens,symbol,interval,'geetha',markers)
     if symbol:return await geetha.history(hub.lens,symbol,markers)
     return geetha.snapshot(hub.lens)
 

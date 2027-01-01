@@ -224,3 +224,14 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 .pick .price::after{content:attr(data-feed);display:block;font-weight:500;font-size:10px;color:#64748b;line-height:14px;margin-top:2px}
 .pick .price[data-feed="Live"]::after{content:"● Live";color:#007a63}
 .pick .price[data-feed="Snapshot"]::after{color:#92600b}
+
+#stageTabs:has(#strengthTab:not([hidden])) #watchTab{grid-column:auto}
+#strengthTab{border-top:1px solid var(--line)}
+#strengthControls,#strengthCard{font-size:12px;line-height:1.6;background:#f5f9fd;border-bottom:1px solid var(--line);padding:6px 12px;color:#354c68}
+#strengthControls>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#strengthFilter{font:inherit;padding:3px}
+#strengthControls summary,#strengthCard summary{cursor:pointer;color:#10569b;font-weight:600}
+#strengthCard[open]{max-height:145px;overflow:auto}
+#strengthDetail{white-space:pre-line;font-variant-numeric:tabular-nums}
+#strengthCard[data-pass="true"] summary{color:#00775c}
+@media(max-width:740px){aside:has(#strengthControls:not([hidden])){min-height:530px}}
