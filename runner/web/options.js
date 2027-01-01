@@ -15,10 +15,81 @@ const openOptions=(()=>{
   position=saved.position;history=saved.history||[]
   for(const id of settings)if(saved[id]!=null)el(id)[id==='Trail'?'checked':'value']=saved[id]
  }catch{}
+ const windows=new Map(),retry=new Map()
+ let armed=false,gammaStatus='',savedState
+ function stopGamma(){
+  armed=false;windows.clear();retry.clear();gammaStatus=''
+ }
+ el('Gamma').onclick=()=>{
+  if(armed)stopGamma()
+  else if(!position&&row&&chain&&storageOK&&desk.open){
+   if(name()!=='NIFTY'||context.expiry!==chain.expiries[0]?.id){
+    put('GammaState','Select NIFTY and nearest expiry first');return
+   }
+   armed=true;windows.clear();retry.clear();gammaStatus='Waiting for fresh paired ticks'
+  }
+  if(chain)list()
+  render()
+ }
+ function gammaTick(now,ticks){
+  if(!armed||position||!desk.open)return
+  const spot=ticks[chain.root]
+  const valid=t=>t&&t[2]===false&&now>=t[0]&&now-t[0]<=5
+  if(!storageOK||!valid(spot)){
+   gammaStatus='Waiting for fresh exchange ticks';return
+  }
+  const candidates=[]
+  let current
+  for(const contract of chain.rows){
+   const tick=ticks[contract.s]
+   if(!valid(tick))continue
+   const samples=windows.get(contract.s)||[]
+   if(samples.length&&(now<samples.at(-1)[0]||now-samples.at(-1)[0]>6))samples.length=0
+   if(samples.at(-1)?.[0]!==now)samples.push([now,spot[1],tick[1]])
+   while(samples.length>1&&samples[1][0]<=now-60)samples.shift()
+   windows.set(contract.s,samples)
+   const args={now,chain,row:contract,expiry:context.expiry,spot,quote:tick,samples,history,cfg:config()}
+   const check=m.gammaPlan(args)
+   if(row.s===contract.s)current=check
+   if(check.candidate)candidates.push({args,rise:check.rise})
+  }
+  gammaStatus='Scanning CE + PE · '+(current?.why||'Waiting for fresh premium')
+  if(busy||checking||!candidates.length)return
+  candidates.sort((a,b)=>b.rise-a.rise)
+  const selected=candidates.find(c=>c.args.row.s===row.s)
+  let result
+  if(selected&&fresh()&&!loading&&!cachedParts.size&&!barError&&bars){
+   result=m.gammaPlan({...selected.args,premium:bars.premium})
+   gammaStatus=result.why
+  }
+  if(!result?.trade){
+   // Load only a shortlisted contract. Recheck it on a subsequent fresh frame.
+   const next=candidates.find(c=>c.args.row.s!==row.s&&!(retry.get(c.args.row.s)>now))
+   if(next){
+    const target=next.args.row
+    retry.set(target.s,now+30)
+    gammaStatus='Checking 5m volume · '+target.s
+    el('Side').value=target.side
+    pick(target)
+   }
+   return
+  }
+  try{
+   if(local.getItem(key)!==savedState)throw Error()
+  }catch{
+   stopGamma();gammaStatus='Paper journal changed · reload before starting';storageOK=false;return
+  }
+  position={...result.trade,s:row.s,market:'NIFTY',...context,t:quote[0],bar:bars.premium.at(-1)[0]}
+  persist()
+  if(!storageOK){position=null;stopGamma();return}
+  windows.clear();retry.clear()
+  notify('Gamma Blast paper entry',quote[0],row.s+' · ₹'+f(position.entry))
+  list()
+ }
  function persist(){
   const saved={position,history}
   for(const id of settings)saved[id]=el(id)[id==='Trail'?'checked':'value']
-  try{local.setItem(key,JSON.stringify(saved));storageOK=true}catch{storageOK=false;put('Status','Storage unavailable · paper trading paused')}
+  try{const next=JSON.stringify(saved);local.setItem(key,next);savedState=next;storageOK=true}catch{storageOK=false;put('Status','Storage unavailable · paper trading paused')}
  }
  const config=()=>({capital:+value('Capital'),risk:+value('RiskPct'),limit:+value('Limit'),stop:+value('Stop'),lot:+value('Lot'),fee:+value('Fee'),slip:+value('Slip'),trail:el('Trail').checked})
  const mcx=()=>['NATURALGAS','CRUDEOIL'].includes(value('Market'))
@@ -27,7 +98,7 @@ const openOptions=(()=>{
   el('Log').replaceChildren()
   for(const h of history.slice(0,100)){
    const line=document.createElement('div')
-   line.textContent=stamp(h.t)+' · '+h.s+' × '+h.qty+' · '+f(h.entry)+' → '+f(h.exit)+' · '+h.reason+' · ₹'+f(h.pnl)
+   line.textContent=stamp(h.t)+(h.gamma?' · Gamma Blast · ':' · ')+h.s+' × '+h.qty+' · '+f(h.entry)+' → '+f(h.exit)+' · '+h.reason+' · ₹'+f(h.pnl)
    el('Log').append(line)
   }
   if(!history.length)put('Log','No completed paper trades on this browser.')
@@ -121,7 +192,7 @@ const openOptions=(()=>{
   el('Rows').replaceChildren()
   for(const r of chain.rows.filter(r=>r.side===value('Side')).sort((a,b)=>a.strike_price-b.strike_price)){
    const tr=el('Rows').insertRow(),button=document.createElement('button')
-   button.textContent=f(r.strike_price);button.disabled=!!position
+   button.textContent=f(r.strike_price);button.disabled=!!position||armed
    button.onclick=()=>pick(r)
    tr.classList.toggle('active',r.s===row?.s)
    tr.insertCell().append(button)
@@ -131,7 +202,7 @@ const openOptions=(()=>{
   stats()
  }
  function chooseAuto(){
-  if(!chain||position)return
+  if(!chain||position||armed)return
   const auto=m.nearest(chain.rows,chain.spot,value('Side'))
   pick(auto)
   if(!auto)put('Status','No liquid ATM match · choose a strike manually')
@@ -181,7 +252,7 @@ const openOptions=(()=>{
     if(row?.s===r.s){row=r;if(!value('Lot')&&row.lot)el('Lot').value=row.lot;list();cycle()}
     else pick(r)
    }else if(target){
-    if(!position)pick(null)
+    if(!position){stopGamma();pick(null)}
     else{quote=null;list()}
     put('Status','Strike outside current chain · no substitution')
    }else chooseAuto()
@@ -250,26 +321,34 @@ const openOptions=(()=>{
   return history.reduce((sum,h)=>sum+(m.day(h.t)===today?Math.max(0,-h.pnl):0),0)
  }
  function render(){
-  for(const id of ['Market','Name','Side','Expiry','Auto','Rule','Limit'])el(id).disabled=!!position
+  const gamma=armed||position?.gamma
+  for(const id of ['Market','Name','Side','Expiry','Auto','Rule','Limit'])el(id).disabled=!!position||armed
+  for(const id of ['Capital','RiskPct','Stop','Fee','Slip','Trail','Lot'])el(id).disabled=!!gamma
+  el('Gamma').disabled=!armed&&(!!position||!row||!storageOK)
+  put('Gamma',armed?'Stop paper auto':'Gamma Blast · Start paper auto')
+  put('GammaState',position?.gamma?'Gamma Blast · Monitoring paper exit':gammaStatus||'NIFTY · nearest expiry · scan CE + PE')
+  el('Test').hidden=!!gamma
   const live=fresh(),price=quote?.[1]??row?.ltp
   const plan=position||m.plan(price,config(),budget())
   const age=Date.now()/1000-signal?.t
   const used=history.some(h=>h.s===row?.s&&h.bar===signal?.t)
   ready=!!(!loading&&!barError&&!cachedParts.size&&!used&&live&&row&&signal?.signal&&age>=300&&age<600&&quote[0]>=signal.t+300)
   const missing=+value('Rule')===1&&!signal?.vw?'No underlying volume':+value('Rule')===2&&!signal?.p?.[6]?'No contract OI':null
-  if(el('Live')){el('Live').hidden=!row || (typeof installedVersion==='string' && installedVersion && compareVersion(installedVersion,'3.0.52')<0);el('Live').href='http://127.0.0.1:8765/orders#'+encodeURIComponent(row?.s||'')}
+  if(el('Live')){el('Live').hidden=!!gamma||!row || (typeof installedVersion==='string' && installedVersion && compareVersion(installedVersion,'3.0.52')<0);el('Live').href='http://127.0.0.1:8765/orders#'+encodeURIComponent(row?.s||'')}
   if(row)put('Contract',row.s+'  ₹'+priceText(price)+(live?' · Live '+time(quote[0]):quote?' · Last '+time(quote[0]):' · Snapshot'))
   const state=position?'Paper open':!row?'Select a strike':barError?barError+' · Refresh to retry':loading?(cachedParts.size&&bars&&(bars.under.length||bars.premium.length)?'Updating 5m history':'Loading 5m history'):!live&&outside()?'Outside regular hours · Last prices · Entry paused':!bars?'History unavailable':!signal?.p?'Missing aligned bars':missing||(used?'Signal already traded':!live?'Charts loaded · Premium stale · Entry paused':age>=600?'Waiting for recent close':ready?'Signal confirmed':'No signal')
   put('Signal',state+(!position&&(!live||loading||barError)?'':row&&plan?'   ·   '+(position?'Entry':'Est. entry')+' ₹'+f(plan.entry)+'   ·   SL ₹'+f(plan.sl)+'   ·   2R ₹'+f(plan.target)+'   ·   '+plan.lots+' lots':row?' · Check multiplier, capital and loss budget':''))
   put('Position',position?position.s+(live?' · Net P&L ₹'+f(m.net(position,price)):' · Monitoring paused'):'Daily loss used ₹'+f(budget()))
-  el('Buy').disabled=!ready||!!position||!plan||!storageOK
+  if(armed&&!position)put('Signal','Paper auto · 1 lot · ₹10,000 cap · SL 15% · target 30% · 2/day · loss limit ₹1,500 or lower')
+  el('Buy').disabled=!!gamma||!ready||!!position||!plan||!storageOK
   el('Exit').disabled=!position||!live
   el('Discard').hidden=!position||live
-  if(ready&&plan&&!position)notify('Setup',signal.t,m.rules[+value('Rule')]+' · '+el('Signal').textContent)
+  if(!gamma&&ready&&plan&&!position)notify('Setup',signal.t,m.rules[+value('Rule')]+' · '+el('Signal').textContent)
  }
  function finish(price,reason){
   const a=position,t=quote[0],pnl=m.net(a,price)
-  history.unshift({t,bar:a.bar,s:a.s,entry:a.entry,qty:a.qty,exit:price*(1-a.slip/100),reason,pnl})
+  history.unshift({t,gamma:!!a.gamma,bar:a.bar,s:a.s,entry:a.entry,qty:a.qty,exit:price*(1-a.slip/100),reason,pnl})
+  if(a.gamma&&armed)gammaStatus='Waiting for next setup'
   position=null;persist();journal();notify(reason,t,'Paper exit · net ₹'+f(pnl));list();render()
  }
  el('Buy').onclick=()=>{
@@ -280,7 +359,7 @@ const openOptions=(()=>{
  }
  el('Discard').onclick=()=>{
   if(!position||fresh()||!confirm('Abandon this paper position without a fill? Its P&L will remain unresolved.'))return
-  history.unshift({t:Math.floor(Date.now()/1000),s:position.s,entry:position.entry,qty:position.qty,reason:'Unresolved',pnl:null})
+  history.unshift({gamma:!!position.gamma,t:Math.floor(Date.now()/1000),s:position.s,entry:position.entry,qty:position.qty,reason:'Unresolved',pnl:null})
   position=null;persist();journal();render();if(chain)list()
  }
  el('Exit').onclick=()=>{if(position&&fresh())finish(quote[1],'Manual')}
@@ -288,7 +367,7 @@ const openOptions=(()=>{
  function disconnect(){
   channel?.abort();channel=null
  }
- desk.onclose=()=>{if(!position)disconnect()}
+ desk.onclose=()=>{stopGamma();if(!position)disconnect()}
  function receive({ticks,now,forming={}}){
   heartbeat=Date.now()
   now=Math.max(now,Math.floor(heartbeat/1000))
@@ -324,11 +403,11 @@ const openOptions=(()=>{
   partial=active
   if(changed)charts()
   if(!busy)put('Status',!fresh()&&outside()?'Outside regular hours · IST':fresh()?'Premium · tick age '+Math.max(0,now-quote[0])+'s':'No fresh premium · entry paused')
-  if(position&&fresh()&&quote[0]>=position.t){
-   const x=quote[1],before=position.sl,res=m.step(position,x,x,x,x)
+  if(position&&fresh()&&quote[0]>=position.t&&(!position.gamma||quote[2]===false&&quote[0]<=now)){
+   const x=quote[1],before=position.sl,res=position.gamma?m.gammaExit(position,quote[0],x):m.step(position,x,x,x,x)
    if(res)finish(res[0],res[1])
    else if(position.sl!==before)persist()
-  }
+  }else if(!position)gammaTick(now,ticks)
   render()
  }
  async function subscribe(id){
@@ -346,7 +425,7 @@ const openOptions=(()=>{
     buffer+=value
     const frames=buffer.split('\n')
     buffer=frames.pop()
-    for(const frame of frames)if(frame)receive(JSON.parse(frame))
+    for(const frame of frames)if(frame&&id===serial)receive(JSON.parse(frame))
    }
   }catch(e){
    if(channel===ctl)put('Status','Feed interrupted · reconnecting')
@@ -356,12 +435,13 @@ const openOptions=(()=>{
   }
  }
  async function cycle(){
-  if(!desk.open&&!position){disconnect();return}
+  if(!desk.open&&!position){stopGamma();disconnect();return}
   if(chain&&Date.now()>chainDue&&!busy)load()
   if(!row){render();return}
   if(fresh()&&barDue>Date.now()+300000)barDue=0
   if(Date.now()>barDue&&!checking)refreshBars()
   if(heartbeat&&Date.now()-heartbeat>=4000){
+   windows.clear();retry.clear();if(armed)gammaStatus='Feed stale · entry paused'
    verified=false
    heartbeat=0;partial={};charts()
    put('Spot',chain.root+' · Feed stale')
@@ -428,6 +508,7 @@ const openOptions=(()=>{
  }
  function open(a){
   desk.showModal();journal()
+  if(!position){stopGamma();if(chain)list()}
   const target=position||a
   if(target){
    el('Market').value=target.market;el('Name').value=target.name

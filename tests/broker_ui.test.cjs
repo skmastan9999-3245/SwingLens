@@ -167,6 +167,12 @@ vm.runInNewContext(src,ctx)
 }
 
 require('./chart_update.test.cjs')
+require('./options.test.cjs')
+require('./automate_ui.test.cjs')
+for(const mode of ['','1']){
+ require('node:child_process').execFileSync(process.execPath,['tests/options_ui.test.cjs'],
+  {env:{...process.env,GAMMA_ONLY:mode},stdio:'inherit'})
+}
 {
  const desk=fs.readFileSync('runner/web/runner.js','utf8'),g={}
  vm.runInNewContext(desk.slice(desk.indexOf('function geethaComplete('),desk.indexOf('function geethaLens(')),g)

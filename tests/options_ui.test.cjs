@@ -30,6 +30,46 @@ vm.createContext(data)
 for(const s of ['option-model','options'])vm.runInContext(fs.readFileSync('runner/web/'+s+'.js','utf8'),data)
 const flush=()=>new Promise(r=>setImmediate(r))
 ;(async()=>{
+ // A fully simulated desk checks that only the paper journal is touched.
+ const testGamma=async()=>{
+ const base=Date.UTC(2027,0,1,5,0)/1000
+ let clock=base,ltp=60,record
+ data.Date=class extends Date{static now(){return clock*1000}}
+ data.local={getItem:()=>record,setItem:(k,v)=>{record=v}}
+ $("opFee").onchange()
+ const symbol='NSE:NIFTY2710525000CE',root='NSE:NIFTY50-INDEX'
+ data.api=async(path,method,q)=>{
+  assert.equal(path,'/api/options')
+  if(q.op==='ticks')return {now:clock,ticks:{[root]:[clock,ltp===60?25000:25035,false],[symbol]:[clock,ltp,false],other:[clock,60,false]}}
+  if(q.op==='bars'){
+   const bars=[1,1,1,2].map((v,i)=>[base-(4-i)*300,55,65,50,60,v])
+   return {under:bars,premium:bars}
+  }
+  assert.equal(q.op,'chain')
+  const r={s:symbol,side:'CE',ltp:60,bid:59,ask:60,volume:200,lot:50,strike_price:25000,gamma:.002}
+  return {root,at:base,stream:true,spot:25000,expiries:[{id:String(base+4*86400)}],rows:[{...r,s:'other'}, {...r,strike_price:25050}]}
+ }
+ $('opExpiry').value=''
+ $('opTab').onclick();await flush();loop();await flush()
+ $('opGamma').onclick();await flush()
+ assert.equal($('opLive').hidden,true)
+ for(let i=0;i<=60;i+=3){
+  clock=base+i
+  if(i===60)ltp=70
+  loop();await flush()
+ }
+ assert.equal($('opExit').disabled,true)
+ clock++;loop();await flush()
+ assert.equal(JSON.parse(record).position.s,symbol)
+ assert.match($('opPosition').textContent,/Net P&L/)
+ assert.equal(JSON.parse(record).position.qty,50)
+ ltp=95;clock++;loop();await flush()
+ assert.equal(JSON.parse(record).history[0].reason,'Target')
+ assert.equal(JSON.parse(record).history[0].gamma,true)
+ $('opGamma').onclick()
+
+ }
+ if(process.env.GAMMA_ONLY){await testGamma();console.log('Gamma paper lifecycle passed');return}
  hold=true;delay=60
  $('opTab').onclick();await flush()
  $("opU").onpointermove({offsetX:1})

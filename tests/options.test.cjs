@@ -31,3 +31,23 @@ assert.equal(result.equity,-1000)
 assert.equal(result.drawdown,1000)
 assert.equal(m.replay(m.series(b,p.filter((_,i)=>i!==4),'CE',0),cfg).trades.length,0)
 console.log('Option model passed')
+
+const now=Date.UTC(2027,0,1,5,0)/1000,expiry=String(now+3*86400)
+const row={...contract,side:'CE',gamma:.002,lot:50,strike_price:25000}
+const args={now,expiry,row,quote:[now,70,false],spot:[now,25030,false],
+ chain:{root:'NSE:NIFTY50-INDEX',at:now,expiries:[{id:expiry}],rows:[row,{...row,gamma:.0021}]},
+ samples:[[now-60,25000,60]],premium:[1,1,1,2].map((v,i)=>[now-(4-i)*300,55,65,50,60,v]),
+ history:[],cfg:{...cfg,limit:1500}}
+const blast=m.gammaPlan(args).trade
+assert.equal(blast.qty,50)
+assert.equal(blast.sl,59.5)
+assert.equal(m.gammaExit(blast,now,58)[1],'Gap stop')
+assert.equal(m.gammaExit(blast,now,92)[1],'Target')
+assert.equal(m.gammaExit({...blast,t:now},now+285*60,68)[1],'Time exit')
+for(const override of [{quote:[now-6,70,false]},{spot:[now,25030,true]},{row:{...row,gamma:null}},
+ {row:{...row,lot:200}},{history:[{gamma:true,t:now-10,pnl:2}]},{history:[{t:now,pnl:-1450}]},
+ {history:[1,2].map(i=>({t:now-i*400,gamma:true,pnl:1}))},{premium:[]},{samples:[]}])
+ assert.equal(m.gammaPlan({...args,...override}).trade,undefined)
+const pe={...row,side:'PE'}
+assert(m.gammaPlan({...args,spot:[now,24970,false],row:pe,chain:{...args.chain,rows:[pe,pe]}}).trade)
+console.log('Gamma paper filters, limits and exits passed')

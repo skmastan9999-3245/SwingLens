@@ -90,5 +90,46 @@ const OptionModel=(()=>{
   }
   return {trades,equity,drawdown,skipped}
  }
- return {rules,series,nearest,regime,plan,step,net,replay,day}
+ // Paper heuristic. Greeks and spread are chain snapshots, prices are streaming.
+ function gammaPlan({now,chain,row,expiry,spot,quote,samples,premium,history,cfg}){
+  const mins=(now+19800)%86400/60,weekday=new Date((now+19800)*1000).getUTCDay()
+  if(weekday%6===0||mins<575||mins>=900)return {why:'Entries 09:35–15:00 IST'}
+  if(chain.root!=='NSE:NIFTY50-INDEX'||!expiry||expiry!==chain.expiries[0]?.id||
+     !Number.isFinite(+expiry)||day(+expiry)<day(now)||day(+expiry)>day(now)+7)return {why:'Select nearest NIFTY expiry within 7 days'}
+  if(!(now-chain.at>=0&&now-chain.at<=75))return {why:'Waiting for chain refresh'}
+  if(![spot,quote].every(t=>t&&t[2]===false&&t[1]>0&&now>=t[0]&&now-t[0]<=5))return {why:'Waiting for fresh exchange timestamps'}
+  const today=history.filter(h=>day(h.t)===day(now))
+  if(today.some(h=>!Number.isFinite(h.pnl)))return {why:'Unresolved paper trade today'}
+  const prior=today.filter(h=>h.gamma)
+  if(prior.length>=2)return {why:'Two daily entries used'}
+  if(prior.some(h=>now-h.t<300))return {why:'Five-minute cooldown'}
+  const peers=chain.rows.filter(r=>r.side===row.side&&r.gamma>0)
+  if(!(row.gamma>0)||peers.length<2)return {why:'Waiting for comparable FYERS gamma'}
+  if(row.gamma<.8*Math.max(...peers.map(r=>r.gamma)))return {why:'Gamma below 80% of side peak'}
+  if(Math.abs(row.strike_price/spot[1]-1)>.005)return {why:'Choose a strike within 0.5% of spot'}
+  if(!(row.volume>0&&row.ask>=row.bid&&row.bid>0&&(row.ask-row.bid)/row.ask<=.02))return {why:'Waiting for volume and spread ≤2%'}
+  const start=samples[0]
+  if(!start||now-start[0]<60||now-start[0]>65)return {why:'Collecting 60s of paired ticks'}
+  const move=(spot[1]/start[1]-1)*(row.side==='CE'?1:-1),rise=quote[1]/start[2]-1
+  if(move<.001||rise<.10)return {why:'60s directional spot '+(move*100).toFixed(2)+'% · premium '+(rise*100).toFixed(1)+'% · need 0.1%, 10% and prior high break'}
+  if(!Number.isSafeInteger(row.lot)||row.lot<=0)return {why:'Waiting for broker lot size'}
+  const loss=today.reduce((a,h)=>a+Math.max(0,-h.pnl),0)
+  if(!(cfg.risk>0&&cfg.risk<=100))return {why:'Check risk percentage'}
+  const planOne=plan(quote[1],{...cfg,lot:row.lot,capital:Math.min(cfg.capital,10000),
+   limit:Math.min(cfg.limit,1500,cfg.capital*cfg.risk/100+loss),risk:100,stop:15,trail:false},loss)
+  if(!planOne)return {why:'One lot exceeds premium or risk budget'}
+  if(!premium)return {candidate:true,rise,why:'Checking volume and prior high'}
+  const bars=premium.slice(-4),end=Math.floor(now/300)*300
+  if(bars.length!==4||!bars.every((b,i)=>b[0]===end-(4-i)*300&&b[5]>0))return {why:'Need four recent 5m premium bars'}
+  const ratio=bars[3][5]*3/(bars[0][5]+bars[1][5]+bars[2][5])
+  if(ratio<1.5)return {why:'Last closed volume '+ratio.toFixed(2)+'× · need 1.5×'}
+  if(quote[1]<=bars[3][2])return {why:'Waiting for prior 5m high break'}
+  return {why:'Gamma Blast',trade:{...planOne,lots:1,qty:row.lot,gamma:true,ratio,move,rise,greek:row.gamma}}
+ }
+ function gammaExit(a,t,x){
+  const hit=step(a,x,x,x,x)
+  if(hit)return hit
+  if(day(t)!==day(a.t)||(t+19800)%86400>=915*60)return [x,'Time exit']
+ }
+ return {gammaPlan,gammaExit,rules,series,nearest,regime,plan,step,net,replay,day}
 })()
