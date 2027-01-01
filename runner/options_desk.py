@@ -95,6 +95,8 @@ class Desk:
     def __init__(self):
         self.lock=asyncio.Lock()
         self.expiries=[]
+        self.expiry_day=None
+        self.expiry_count=0
         self.replay_symbols={}
         self.master_tasks={}
         self.listeners=set()
@@ -111,6 +113,7 @@ class Desk:
             await asyncio.gather(self.worker,return_exceptions=True)
         self.worker=None
         self.expiries.clear()
+        self.expiry_day=None
         self.replay_symbols.clear()
         self.ticks.clear()
         self.forming.clear()
@@ -167,25 +170,29 @@ class Desk:
         """Read only expired NIFTY sessions. Keep requests on the shared FYERS budget."""
         today=datetime.now(IST).date()
         root=INDEX['NIFTY']
-        api=lens.api
+        api=getattr(lens,'replay_api',None) or lens.api
         async def fetch(fn,**params):
             result=await lens.request(fn,dict(symbol=root,**params),replay=True)
             if result.get('s')=='no_data':return {}
             if result.get('s')!='ok':raise ValueError('History unavailable')
             return result
         if q['op']=='gamma-dates':
-            # Bound the lookback and split requests to keep date windows small.
+            count=max(1,min(72,int(q.get('count',1))))
+            if self.expiry_day==today and self.expiries and count<=self.expiry_count:
+                return dict(dates=self.expiries[:count])
             dates=set()
             end=today-timedelta(days=1)
-            for _ in range(6):
-                start=end-timedelta(days=94)
+            for _ in range(2):
+                start=end-timedelta(days=364)
                 result=await fetch(api.expiry_dates,date_format='1',range_from=str(start),range_to=str(end))
                 items=result.get('data',{}).get('expiry_dates',{}).get('options',[])
                 dates.update(d for d in items if str(start)<=d<=str(end))
-                if len(dates)>=int(q.get('count',1)):break
+                if len(dates)>=count:break
                 end=start-timedelta(days=1)
             self.expiries=sorted(dates,reverse=True)[:72]
-            return dict(dates=self.expiries)
+            self.expiry_day=today
+            self.expiry_count=count
+            return dict(dates=self.expiries[:count])
         date=q.get('date')
         if date not in self.expiries or date>=str(today):raise ValueError()
         start=int(datetime.strptime(date,'%Y-%m-%d').replace(hour=9,minute=15,tzinfo=IST).timestamp())

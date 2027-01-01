@@ -335,6 +335,11 @@ class Lens:
         self.directory={};self.directory_date='';self.extra_history={};self.chart_archive={}
         self.quote_attempt={};self.last_ticks={};self.quote_prev={};self.after_hours={};self.after_pass={}
         self.market={};self.capDate=None;self.groups={};self.caps={};self.snap={};self.quote_error=''
+        self.replay_api=None
+        self.replay_lock=asyncio.Lock()
+        self.replay_job=None
+        self.replay_phase=''
+        self.replay_timeout=15
         self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
         self.sessions={};self.unavailable=[];self.checked=0
         self.selected=[];self.rows=[];self.names=[];self.done=0;self.last=None
@@ -566,15 +571,35 @@ class Lens:
         state=getattr(self,'usage',{})
         if state.get('date')!=today:state={}
         cap=self.data_cap+self.replay_reserve
-        return dict(mode='Prime' if self.prime else 'Standard',used=state.get('count',0),
+        return dict(mode='Prime' if self.prime else 'Standard',replayPhase=self.replay_phase,used=state.get('count',0),
                     cap=cap,expiredLeft=None if self.prime else max(0,10-state.get('expired',0)))
 
     async def request(self,fn,data,*,replay=False,expired=False):
-        async with self.lock:
+        if not replay:
+            return await self._request(fn,data,replay=False,expired=expired)
+        # Only one replay call may be outstanding, even after a browser timeout.
+        if self.replay_job and not self.replay_job.done():
+            raise Pause('Previous replay request still pending. Wait for it to finish before trying again.')
+        self.replay_phase='Waiting for Runner'
+        job=self.replay_job=asyncio.create_task(self._request(fn,data,replay=True,expired=expired))
+        def completed(task):
+            if not task.cancelled():task.exception()  # Observe late broker errors too.
+            if self.replay_job is task:self.replay_phase=''
+        job.add_done_callback(completed)
+        done,_=await asyncio.wait([job],timeout=self.replay_timeout)
+        if not done:
+            if self.replay_phase!='Waiting for FYERS':job.cancel()
+            raise Pause(self.replay_phase+' timed out. Run again after the pending request clears.')
+        return job.result()
+
+    async def _request(self,fn,data,*,replay,expired):
+        # Prime uses a dedicated read-only SDK client. Standard remains serial.
+        async with (self.replay_lock if replay and self.prime else self.lock):
             if time.time()<self.paused:raise Pause(self.pause_reason)
-            # Replay shares the same serialized queue as scanning. Reserve the
-            # last slice of the local allowance for interactive Gamma history.
+            if replay:self.replay_phase='Preparing request'
             await asyncio.sleep(.35 if self.prime and replay else 1.4)
+            if time.time()<self.paused:raise Pause(self.pause_reason)
+            # Reservation through replace() is synchronous on the same event loop.
             date=datetime.now(IST).date()
             quota=DATA/'ema-budget.json'
             state=json.loads(quota.read_text()) if quota.exists() else {}
@@ -591,6 +616,7 @@ class Lens:
                 state['expired']=used+1
             state['count']+=1
             temp=quota.with_suffix('.tmp');temp.write_text(json.dumps(state));temp.replace(quota)
+            if replay:self.replay_phase='Waiting for FYERS'
             res=await asyncio.to_thread(fn,data=data)
             if not isinstance(res,dict):raise ValueError('Invalid FYERS response')
             code=str(res.get('code'))
@@ -724,6 +750,8 @@ class Lens:
         from fyers_apiv3 import fyersModel
         app,token=os.environ['FYERS_ACCESS_TOKEN'].split(':',1)
         api=fyersModel.FyersModel(client_id=app,token=token,is_async=False,log_path=str(DATA))
+        if self.prime:
+            self.replay_api=fyersModel.FyersModel(client_id=app,token=token,is_async=False,log_path=str(DATA))
         self.api=api
         quotes=asyncio.create_task(self.snapshot_loop(api))
         directory=asyncio.create_task(self.directory_loop())

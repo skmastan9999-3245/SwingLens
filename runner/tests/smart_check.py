@@ -6,6 +6,41 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_replay_lane(self):
+        import ema20 as e,threading
+        from unittest.mock import Mock
+        async def exercise():
+            prime=e.Lens(True)
+            # Hold the scanner exactly as a slow quote call would.
+            async with prime.lock:
+                r=await asyncio.wait_for(prime.request(lambda data:{'s':'ok'},{},replay=True),2)
+                self.assertEqual(r['s'],'ok')
+            release=threading.Event()
+            def slow(data):
+                release.wait(3)
+                return {'code':-429}
+            prime.replay_timeout=.6
+            try:
+                with self.assertRaisesRegex(e.Pause,'Waiting for FYERS timed out'):
+                    await prime.request(slow,{},replay=True)
+                api=Mock()
+                with self.assertRaisesRegex(e.Pause,'still pending'):
+                    await prime.request(api,{},replay=True)
+                api.assert_not_called()
+            finally:release.set()
+            with self.assertRaisesRegex(e.Pause,'rate limit'):await prime.replay_job
+            self.assertEqual(prime.data_budget()['used'],2)
+            self.assertGreater(prime.paused,time.time())
+            standard=e.Lens(False)
+            standard.replay_timeout=.05
+            async with standard.lock:
+                with self.assertRaisesRegex(e.Pause,'Waiting for Runner timed out'):
+                    await standard.request(api,{},replay=True)
+            await asyncio.sleep(.01)
+            api.assert_not_called()
+        with tempfile.TemporaryDirectory() as folder,patch.object(e,'DATA',Path(folder)):
+            asyncio.run(exercise())
+
     def test_plan_data_budget_and_gamma_reserve(self):
         import ema20 as e
         from unittest.mock import Mock

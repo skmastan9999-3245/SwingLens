@@ -456,10 +456,11 @@ const openOptions=(()=>{
  }
  async function cycle(){
   if(!desk.open&&!position){stopGamma();disconnect();return}
-  if(chain&&Date.now()>chainDue&&!busy)load()
+  const defer=running&&outside()&&!position&&!armed
+  if(!defer&&chain&&Date.now()>chainDue&&!busy)load()
   if(!row){render();return}
   if(fresh()&&barDue>Date.now()+300000)barDue=0
-  if(Date.now()>barDue&&!checking)refreshBars()
+  if(!defer&&Date.now()>barDue&&!checking)refreshBars()
   if(heartbeat&&Date.now()-heartbeat>=4000){
    windows.clear();retry.clear();if(armed)gammaStatus='Feed stale · entry paused'
    verified=false
@@ -665,7 +666,8 @@ const openOptions=(()=>{
   meter.max=count;meter.value=0;meter.hidden=demo
   function progress(){
    const sec=Math.floor((Date.now()-started)/1000)
-   put('Progress',sessions.length+'/'+count+' loaded · '+skips.length+' skipped · '+stage+' · '+Math.floor(sec/60)+'m '+sec%60+'s')
+   const phase=typeof latestReport==='undefined'?'':latestReport?.lens?.dataBudget?.replayPhase
+   put('Progress',sessions.length+'/'+count+' loaded · '+skips.length+' skipped · '+stage+(phase?' · '+phase:'')+' · '+Math.floor(sec/60)+'m '+sec%60+'s')
    timer=setTimeout(progress,1000)
   }
   async function request(q,label){
@@ -722,6 +724,7 @@ const openOptions=(()=>{
    else if(/daily data budget|expired intraday budget/i.test(status)){
     put('Report',status.includes('Retry tomorrow')?'Update Runner to 3.0.59 or later for plan-specific limits. Try demo uses no historical requests.':'Try demo now, or run again after the daily reset. No historical results were calculated.')
    }
+   else if(/timed out|still pending/i.test(status))put('Report','No new requests are being started. Retry when the pending call clears. If it stays stuck, restart the Runner before retrying.')
    else put('Report',cancelled?'Run again to resume.':'No usable sessions. Check FYERS history access or try demo.')
    render()
   }

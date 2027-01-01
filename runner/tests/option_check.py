@@ -81,6 +81,11 @@ async def replay_test():
                         columns=['timestamp','open','high','low','close','volume','gamma'])
     lens=Replay()
     assert (await d.get(lens,dict(op='gamma-dates')))['dates']==[day]
+    # Cached expiry dates need no new broker request.
+    lens.replay_api=lens.api
+    lens.api=None
+    assert (await d.get(lens,dict(op='gamma-dates')))['dates']==[day]
+    lens.api=lens.replay_api
     result=await d.get(lens,dict(op='gamma-session',date=day))
     assert len(result['legs'])==6 and result['legs'][0]['strike']==25000
     leg=dict(op='gamma-leg',date=day,symbol=result['legs'][0]['s'])
