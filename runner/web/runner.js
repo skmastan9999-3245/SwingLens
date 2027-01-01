@@ -288,7 +288,7 @@ async function api(path,method='GET',payload){
   headers['Content-Type']='application/json'
   if(!hosted)headers['X-SwingLens']='1'
  }
- const r=await fetch(base+path,{method,headers,keepalive:!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
+ const r=await fetch(base+path,{method,headers,keepalive:!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
  if(!r.ok)throw Object.assign(Error('Waiting for a valid pairing from this PC.'),{status:r.status})
  return r.json()
 }
@@ -756,7 +756,7 @@ function restoreAlert(key,value){
  if(value===null){inbox.delete(id);return}
  try{
   const a=JSON.parse(value)
-  if(a.id===id&&typeof a.s==='string'&&typeof a.body==='string'&&Number.isFinite(a.at)&&['ema','geetha','breakout'].includes(a.strategy))inbox.set(id,a)
+  if(a.id===id&&typeof a.s==='string'&&typeof a.body==='string'&&Number.isFinite(a.at)&&['ema','geetha','breakout','options'].includes(a.strategy))inbox.set(id,a)
  }catch{}
 }
 function earlierAlert(id){
@@ -824,12 +824,13 @@ function refreshInbox(){
   const title=document.createElement('strong'),detail=document.createElement('span'),stamp=document.createElement('small')
   title.textContent=a.s+' · '+a.kind
   detail.textContent=displayDate(a.body)
-  stamp.textContent=({ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks'})[a.strategy]+' · '+(a.earlier?'Earlier · receipt time unavailable':displayDate(new Date((a.at+19800)*1000).toISOString().slice(0,10))+' '+time(a.at))
+  stamp.textContent=({ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks',options:'Options'})[a.strategy]+' · '+(a.earlier?'Earlier · receipt time unavailable':displayDate(new Date((a.at+19800)*1000).toISOString().slice(0,10))+' '+time(a.at))
   open.append(title,detail,stamp)
   open.title='Open '+a.s+' chart'
   open.onclick=()=>{
    if(book?.failed&&!confirm('This chart has unsaved drawings. Leave it anyway?'))return
    setRead(a,true);$('inbox').close();refreshInbox()
+   if(a.strategy==='options'){openOptions(a);return}
    if($('strategy').value!==a.strategy){$('strategy').value=a.strategy;$('strategy').onchange()}
    choose(a.s,null,true)
   }

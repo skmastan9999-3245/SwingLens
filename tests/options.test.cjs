@@ -1,0 +1,33 @@
+const assert=require('node:assert/strict')
+const m=require('vm').runInNewContext(require('fs').readFileSync('runner/web/option-model.js','utf8')+'\nOptionModel')
+const cfg={capital:100000,risk:1,limit:2000,stop:10,lot:50,fee:0,slip:0}
+assert.equal(m.plan(100,cfg).qty,100)
+assert.equal(m.plan(100,cfg,1600),null)
+assert.equal(m.plan(100,{...cfg,lot:0}),null)
+assert.equal(m.plan(100,{...cfg,fee:50,slip:.1}).lots,1)
+const a=m.plan(100,{...cfg,trail:true})
+assert.equal(m.step(a,100,115,92,110),undefined)
+assert.equal(a.sl,105)
+assert.deepEqual(Array.from(m.step(a,87,95,80,90)),[87,'Gap stop'])
+assert.equal(m.regime(-1,-1),'Long unwinding')
+assert.equal(m.regime(1,null),'—')
+const contract={side:'PE',ltp:60,bid:59,ask:60,volume:200,strike_price:101}
+assert.equal(m.nearest([contract,{...contract,strike_price:100,bid:50}],100,'PE'),contract)
+const t=Date.UTC(2026,9,5,3,45)/1000
+const b=Array.from({length:16},(_,i)=>[t+300*i,100,102,99,101,500,500])
+b[3]=[t+900,101,107,100,105,800,600]
+const p=b.map((r,i)=>[r[0],80,96,75,80+i,400,10+i])
+p[4]=[t+1200,100,130,85,90,100,18]
+const events=m.series(b,p,'CE',0)
+assert.equal(events[3].signal,true)
+assert.equal(m.series(b,p,'PE',0)[3].signal,false)
+assert.equal(m.series(b,p,'CE',2)[3].signal,true)
+assert.equal(m.series(b,p.map(r=>r.slice(0,6)),'CE',2)[3].signal,false)
+for(let i=0;i<7;i++)assert.deepEqual(m.series(b,p,'CE',i).slice(0,8),m.series(b.slice(0,8),p.slice(0,8),'CE',i))
+const result=m.replay(events,cfg)
+assert.equal(result.trades[0].entry,100)
+assert.equal(result.trades[0].reason,'Stop')
+assert.equal(result.equity,-1000)
+assert.equal(result.drawdown,1000)
+assert.equal(m.replay(m.series(b,p.filter((_,i)=>i!==4),'CE',0),cfg).trades.length,0)
+console.log('Option model passed')

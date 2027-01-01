@@ -1,4 +1,6 @@
 import breakout
+from options_desk import Desk
+options_desk=Desk()
 import geetha
 import asyncio,contextlib,functools,json,os,time,sys,csv,math,io,collections,subprocess,hmac,secrets,importlib.util
 from pathlib import Path
@@ -218,6 +220,7 @@ async def start_services():
         tasks.append(asyncio.create_task(guard('Redis',redis_loop())))
     tasks.extend([asyncio.create_task(guard('Feed',recover_service('Feed',feed_loop))),asyncio.create_task(guard('Database',persist()))])
 async def stop_services():
+    await options_desk.close()
     task=getattr(hub.lens,'research_task',None)
     if task:task.cancel();await asyncio.gather(task,return_exceptions=True)
     task=getattr(hub.lens,'breakout_task',None)
@@ -387,7 +390,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/breakout','/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
+    return path in ('/api/options','/api/breakout','/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -695,6 +698,19 @@ async def geetha_results(symbol:str='',markers:bool=False,interval:str='D'):
         return await history(hub.lens,symbol,interval,'geetha',markers)
     if symbol:return await geetha.history(hub.lens,symbol,markers)
     return geetha.snapshot(hub.lens)
+
+@app.post('/api/options')
+async def options_data(req:Request):
+    lens=hub.lens
+    if not lens or not lens.api:return {'error':'Connect FYERS to load derivatives'}
+    try:
+        result=await options_desk.get(lens,await req.json())
+        if hub.lens is lens:return result
+        await options_desk.close()
+        return {'error':'Runner restarted. Refresh the chain.'}
+    except Pause as e:return {'error':str(e)}
+    except AttributeError:return {'error':'Check FYERS SDK support for this data request'}
+    except Exception:return {'error':'Data unavailable. Check the symbol, expiry and FYERS access.'}
 
 @app.get('/api/chart')
 async def daily_chart(symbol:str,interval:str='D',entries:bool=False,before:str=''):

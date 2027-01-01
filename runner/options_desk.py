@@ -1,0 +1,196 @@
+"""Read-only derivatives data. No trading or account APIs."""
+import asyncio, csv, io, json, math, os, re, sys, time, urllib.request
+from datetime import datetime, timedelta
+from market_common import IST
+
+INDEX = {'NIFTY':'NSE:NIFTY50-INDEX','BANKNIFTY':'NSE:NIFTYBANK-INDEX','SENSEX':'BSE:SENSEX-INDEX'}
+MCX = ('NATURALGAS','CRUDEOIL')
+OPTION = re.compile(r'(NSE|BSE|MCX):[A-Z0-9&_.-]{1,48}(CE|PE)')
+masters = {}
+
+def num(v):
+    try:
+        n=float(v)
+        if math.isfinite(n):return n
+    except (ValueError,TypeError):pass
+
+def master(segment):
+    now=time.time()
+    if segment in masters and masters[segment][0]>now:return masters[segment][1]
+    result={}
+    try:
+        with urllib.request.urlopen('https://public.fyers.in/sym_details/'+segment+'.csv',timeout=8) as f:
+            for r in csv.reader(io.TextIOWrapper(f,encoding='utf-8-sig')):
+                if len(r)>9 and num(r[8]) and num(r[3]):
+                    result[r[9]]=(int(float(r[8])),int(float(r[3])))
+    except (OSError,ValueError,csv.Error):pass
+    masters[segment]=(now+(3600 if result else 180),result)
+    return result
+
+def resolve(name,contracts,now):
+    if name in INDEX:return INDEX[name]
+    if name in MCX:
+        futures=sorted((exp,s) for s,(exp,_) in contracts.items()
+                       if re.fullmatch('MCX:'+name+'[0-9]{2}[A-Z]{3}FUT',s) and exp>=now)
+        if not futures:raise ValueError('MCX futures master unavailable')
+        return futures[0][1]
+    if not re.fullmatch('[A-Z0-9][A-Z0-9&.-]{0,24}',name):raise ValueError('Invalid stock')
+    return 'NSE:'+name+'-EQ'
+
+def normalize(data,contracts):
+    rows=[]
+    spot=None
+    for item in data.get('optionsChain',[]):
+        if not item.get('option_type'):
+            spot=num(item.get('ltp'))
+            continue
+        s=item.get('symbol','')
+        if not OPTION.fullmatch(s) or item['option_type'] not in ('CE','PE') or not num(item.get('strike_price')):continue
+        row={k:num(item.get(k)) for k in ('ltp','ltpch','oi','oich','volume','ask','bid','strike_price')}
+        for k in ('delta','gamma','theta','vega','iv'):row[k]=num((item.get('greeks') or {}).get(k))
+        row.update(s=s,side=item['option_type'],lot=contracts.get(s,(0,None))[1])
+        rows.append(row)
+    expiries=[dict(date=str(e['date']),id=str(e['expiry'])) for e in data.get('expiryData',[])]
+    if not rows or not spot or not expiries:raise ValueError('No chain')
+    return dict(rows=rows,spot=spot,expiries=expiries,call=num(data.get('callOi')),put=num(data.get('putOi')),at=int(time.time()))
+
+def socket_child():
+    # Keep the SDK global connection and console output isolated from the equity worker.
+    out=os.fdopen(os.dup(1),'w',buffering=1)
+    os.dup2(os.open(os.devnull,os.O_WRONLY),1)
+    from fyers_apiv3.FyersWebsocket import data_ws
+    import threading
+    symbols=json.loads(sys.stdin.readline())
+    def update(m):
+        if not isinstance(m,dict) or m.get('symbol') not in symbols:return
+        t=num(m.get('last_traded_time'))
+        p=num(m.get('ltp'))
+        if t and p and p>0:
+            out.write(json.dumps([m['symbol'],int(t/1000 if t>1e12 else t),p])+'\n')
+    def ready():
+        ws.subscribe(symbols=symbols,data_type='SymbolUpdate')
+        ws.keep_running()
+    def shutdown():
+        sys.stdin.read()
+        os._exit(0)
+    threading.Thread(target=shutdown,daemon=True).start()
+    ws=data_ws.FyersDataSocket(access_token=os.environ['FYERS_ACCESS_TOKEN'],litemode=False,
+        write_to_file=False,reconnect=True,on_connect=ready,on_message=update)
+    ws.connect()
+    threading.Event().wait()
+
+class Desk:
+    def __init__(self):
+        self.lock=asyncio.Lock()
+        self.cache={}
+        self.ticks={}
+        self.worker=None
+        self.symbols=[]
+        self.until=0
+
+    async def close(self):
+        if self.worker:
+            self.worker.cancel()
+            await asyncio.gather(self.worker,return_exceptions=True)
+        self.worker=None
+        self.ticks.clear()
+        self.cache.clear()
+        self.symbols=[]
+
+    async def stream(self,symbols):
+        while time.monotonic()<self.until:
+            child=None
+            try:
+                child=await asyncio.create_subprocess_exec(sys.executable,os.path.abspath(__file__),
+                    stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+                child.stdin.write((json.dumps(symbols)+'\n').encode())
+                await child.stdin.drain()
+                while time.monotonic()<self.until:
+                    try:line=await asyncio.wait_for(child.stdout.readline(),5)
+                    except asyncio.TimeoutError:continue
+                    if not line:break
+                    s,t,p=json.loads(line)
+                    if s in symbols and t>=self.ticks.get(s,[0])[0]:self.ticks[s]=[t,p]
+            except (OSError,ValueError):pass
+            finally:
+                if child and child.returncode is None:
+                    try:child.kill()
+                    except ProcessLookupError:pass
+                    await child.wait()
+            await asyncio.sleep(10)
+
+    async def get(self,lens,q):
+        op=q.get('op')
+        if op=='ticks':
+            if lens.limit<=100 or len(lens.selected)+len(self.symbols)>lens.limit:
+                self.until=0
+                return {'ticks':{},'now':int(time.time())}
+            if q.get('symbol') not in self.symbols:return {'ticks':{},'now':int(time.time())}
+            self.until=time.monotonic()+45
+            if not self.worker or self.worker.done():self.worker=asyncio.create_task(self.stream(self.symbols))
+            return dict(ticks=dict(self.ticks),now=int(time.time()))
+        async with self.lock:
+            now=datetime.now(IST)
+            name=str(q['name']).upper().strip()
+            segment='MCX_COM' if name in MCX else 'BSE_FO' if name=='SENSEX' else 'NSE_FO'
+            contracts=await asyncio.to_thread(master,segment)
+            root=resolve(name,contracts,now.timestamp())
+            expiry=str(q.get('expiry',''))
+            if expiry and not re.fullmatch(r'\d{10}',expiry):raise ValueError()
+            key=(root,expiry)
+            cached=self.cache.get(key)
+            if op=='chain':
+                if not cached or time.time()-cached['at']>=55:
+                    data=await lens.request(lens.api.optionchain,dict(symbol=root,strikecount=8,timestamp=expiry,greeks='1'))
+                    cached=normalize(data['data'],contracts)
+                    cached['root']=root
+                    if len(self.cache)>=36:self.cache.pop(next(iter(self.cache)))
+                    self.cache[key]=cached
+                    if not expiry:self.cache[root,cached['expiries'][0]['id']]=cached
+                names=[r['s'] for r in cached['rows']]
+                live=lens.limit>100 and len(lens.selected)+len(names)<=lens.limit
+                if live and (set(self.symbols)!=set(names) or not self.worker or self.worker.done()):
+                    if self.worker:
+                        self.worker.cancel()
+                        await asyncio.gather(self.worker,return_exceptions=True)
+                    self.ticks.clear()
+                    self.symbols=names
+                    self.until=time.monotonic()+45
+                    self.worker=asyncio.create_task(self.stream(names))
+                return dict(cached,stream=live)
+            symbol=str(q['symbol'])
+            if op!='bars' or not OPTION.fullmatch(symbol):raise ValueError()
+            expired=bool(q.get('end'))
+            end=datetime.strptime(q['end'],'%Y-%m-%d').date() if expired else now.date()
+            if expired:
+                if end>=now.date() or not symbol.startswith(root.split(':')[0]+':'+name) or not symbol.split(':')[1][len(name):len(name)+1].isdigit():raise ValueError()
+            elif not cached or not any(r['s']==symbol for r in cached['rows']):raise ValueError()
+            days=int(q.get('days',5))
+            if days not in (5,15,30):raise ValueError()
+            async def bars(s,old):
+                cachekey=(s,end,days,old)
+                hit=self.cache.get(cachekey)
+                if hit and time.time()-hit['at']< (3600 if old else 90):return hit['bars']
+                args=dict(symbol=s,resolution='5',date_format='1',range_from=str(end-timedelta(days=days-1)),range_to=str(end))
+                if old:
+                    args['include_oi']=1
+                    fn=lens.api.fno_historical_data
+                else:
+                    args.update(cont_flag='0')
+                    if s==symbol:args['oi_flag']='1'
+                    fn=lens.api.history
+                res=await lens.request(fn,args)
+                rows=[]
+                for b in res.get('candles',[]):
+                    if len(b)>=6 and all(num(x) is not None for x in b[:6]) and float(b[0])+300<=now.timestamp():
+                        rows.append([float(x) for x in b[:6]]+[num(b[6]) if len(b)>6 else None])
+                if rows:
+                    if len(self.cache)>=64:self.cache.pop(next(iter(self.cache)))
+                    self.cache[cachekey]=dict(at=time.time(),bars=rows)
+                return rows
+            if expired and name in MCX:
+                root=str(q.get('future',''))
+                if not re.fullmatch('MCX:'+name+'[0-9]{2}[A-Z]{3}FUT',root):raise ValueError()
+            return dict(under=await bars(root,expired and name in MCX),premium=await bars(symbol,expired))
+
+if __name__=='__main__':socket_child()

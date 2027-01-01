@@ -262,3 +262,28 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 #indicators label:has(#sma200){--study-color:#37474f}
 #indicators label:has(#vwap){--study-color:#00897b}
 #indicators label:has(#customMA){--study-color:#d81b60}
+
+#optDesk{width:min(1580px,98vw);max-width:98vw;max-height:95dvh;padding:0;background:#f4f7fc;color:#1c304d;font-size:13px;overflow:auto}
+#optDesk>.opBar{background:#10233d;color:#fff;padding:12px 16px}
+#optDesk .opBar{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+#optDesk strong{font-size:16px}#optDesk>.opBar small{color:#68e8cd}
+#optDesk button:not(.primary),#optDesk select,#optDesk input{color:#153566;padding:6px 8px}
+#opClose{margin-left:auto}#opStatus{font-size:12px}
+#optDesk .opGrid{display:grid;grid-template-columns:minmax(375px,36%) minmax(0,1fr);gap:10px;padding:10px}
+#optDesk section{display:flex;flex-direction:column;gap:12px;background:white;border:1px solid #dfe6ef;border-radius:8px;padding:14px;min-width:0}
+#optDesk .opScroll,#opResults,#opLog{overflow:auto;max-height:54vh}
+#optDesk table{border-collapse:collapse;font-size:12px;width:100%;white-space:nowrap}
+#optDesk th,#optDesk td{text-align:right;border-bottom:1px solid #eef1f6;padding:7px 5px}
+#optDesk th{position:sticky;top:0;background:#f4f7fc;color:#48617f}
+#optDesk tr.active{background:#e4efff}
+#optDesk td:first-child{text-align:left}
+#optDesk td button{border:0;background:transparent;font-weight:600}
+#opStats,#opSignal{padding:10px;background:#eff6ff;line-height:1.8;border-radius:5px}
+#optDesk .opCharts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#optDesk .opCharts div{min-width:0}
+#optDesk canvas{display:block;width:100%;height:clamp(175px,31vh,370px);touch-action:auto}
+#optDesk small{color:#5b6c83;font-size:12px}#optDesk summary{padding:9px 0;font-weight:600;color:#1656aa}
+#opRisk input[type=number]{width:92px;display:block}#opRisk label{font-size:12px}
+#opTest .opBar{margin:8px 0}#opOld{width:240px}
+@media(max-width:1020px){#optDesk .opGrid{grid-template-columns:1fr}#optDesk .opScroll{max-height:220px}}
+@media(max-width:650px){#optDesk .opCharts{grid-template-columns:1fr}#optDesk section{padding:8px}}
