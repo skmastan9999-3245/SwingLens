@@ -327,7 +327,7 @@ class Lens:
         self.api=None;self.minute_cache={};self.chart_lock=asyncio.Lock()
         self.limit=5000 if prime else 100
         self.directory={};self.directory_date='';self.extra_history={};self.chart_archive={}
-        self.last_ticks={};self.quote_prev={};self.after_hours={};self.after_pass={}
+        self.quote_attempt={};self.last_ticks={};self.quote_prev={};self.after_hours={};self.after_pass={}
         self.market={};self.capDate=None;self.groups={};self.caps={};self.snap={};self.quote_error=''
         self.lock=asyncio.Lock();self.paused=0;self.pause_reason=''
         self.sessions={};self.unavailable=[];self.checked=0
@@ -514,7 +514,10 @@ class Lens:
                 price,stamp=snap;source='Snapshot' if now-stamp<=120 else 'Stale'
             elif q:stamp=q['t'];source='Stale'
             elif self.hist.get(s):price=self.hist[s][-1][4];source='Daily bar'
-            if source=='Stale':price=None
+            last_price=None
+            if source=='Stale':
+                last_price=price if price is not None else q['price']
+                price=None
             bars=self.hist.get(s,[]) if s in self.caps else self.extra_history.get(s,(0,[]))[1]
             # A post-session quote is display-only. No synthesized candles, alerts or closes.
             post=self.after_hours.get(s)
@@ -527,12 +530,14 @@ class Lens:
             if source=='Waiting' and bars:price,source=bars[-1][4],'Daily bar'
             date=datetime.fromtimestamp(stamp,IST).date().isoformat() if stamp else bars[-1][0] if bars else ''
             prev=next((b[4] for b in reversed(bars) if b[0]<date),None)
-            if fresh and prev is None and snap and str(datetime.fromtimestamp(snap[1],IST).date())==date:
+            if (fresh or source=='Stale') and prev is None and snap and str(datetime.fromtimestamp(snap[1],IST).date())==date:
                 prev=self.quote_prev.get(s)
             if source in ('Snapshot','Quote fetched'):
-                prev=self.quote_prev.get(s)
+                prev=self.quote_prev.get(s) or prev
             coverage[s]=dict(s=s,marketCap=self.market.get(s,[None])[0],prev=prev,cap=self.caps.get(s,"NSE"),live=fresh,price=price,tick=stamp,source=source,
                 stream=s in selected,match=s in matched,history=bars[-1][0] if bars else None)
+            if source=='Stale' and date==today and last_price:
+                coverage[s]['lastPrice']=last_price
         clock=datetime.fromtimestamp(now,IST)
         audit={}
         if self.ready and not self.error and not getattr(hub,'error',''):
@@ -572,8 +577,13 @@ class Lens:
         tracked=list(dict.fromkeys([s for s in self.watch if self.known(s)]+[r['s'] for r in self.rows]+self.names))
         if now.weekday()<5 and 555<=minutes<930:
             selected=set(self.selected)
-            return None,[s for s in tracked if s not in selected or now.timestamp()-self.last_ticks.get(s,0)>60
-                         or (s not in self.caps and (s not in self.snap or datetime.fromtimestamp(self.snap[s][1],IST).date()!=now.date()))]
+            ts=now.timestamp()
+            # Start fallback before the 60s freshness cutoff. Keep the existing
+            # per-symbol cadence even when a symbol is missing from a reply.
+            due=[s for s in tracked if ts-self.quote_attempt.get(s,0)>=60 and
+                 (s not in selected or ts-self.last_ticks.get(s,0)>=45 or
+                  (s not in self.caps and (s not in self.snap or datetime.fromtimestamp(self.snap[s][1],IST).date()!=now.date())))]
+            return None,due
         phase=(str(now.date()),sum(minutes>=t for t in (930,940,950,965)))
         return phase,[s for s in tracked if self.after_pass.get(s)!=phase]
 
@@ -609,13 +619,19 @@ class Lens:
                 for i in range(0,len(pending),50):
                     batch=pending[i:i+50]
                     res=await self.request(api.quotes,{'symbols':','.join(self.ticker(s) for s in batch)})
-                    received+=self.accept_quotes(res,batch,time.time(),phase)
+                    fetched=time.time()
+                    if phase is None:self.quote_attempt.update(dict.fromkeys(batch,fetched))
+                    received+=self.accept_quotes(res,batch,fetched,phase)
                 self.quote_error='' if received==len(pending) else f'Quotes returned {received}/{len(pending)}'
             except Pause as e:
                 self.quote_error=str(e);await asyncio.sleep(600);continue
-            except Exception:self.quote_error='Snapshot refresh interrupted. Retrying.'
+            except Exception:
+                self.quote_error='Snapshot refresh interrupted. Retrying.'
+                await asyncio.sleep(180 if phase else 60)
+                continue
             # Missing or suspended instruments must not exhaust the daily allowance overnight.
-            await asyncio.sleep(max(2,(180 if phase and self.quote_error else 10 if phase else 60)-(time.monotonic()-start)))
+            interval=(180 if self.quote_error else 10) if phase else 15
+            await asyncio.sleep(max(2,interval-(time.monotonic()-start)))
     async def chart_history(self,s,source,interval,before=''):
         """Extend only this chart. Never seed strategy calculations with chart pages."""
         if not source:return {'bars':[]}

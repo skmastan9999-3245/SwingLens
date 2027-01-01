@@ -154,7 +154,8 @@ public final class Market {
     public static void main(String[] args)throws Exception{
         live=!args[0].equals("replay")&&!args[0].equals("csv");
         ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor();
-        timer.scheduleAtFixedRate(()->drain(live?Instant.now().getEpochSecond()-3:0),100,100,TimeUnit.MILLISECONDS);
+        long periodMs=live?50:100;
+        timer.scheduleAtFixedRate(()->drain(live?Instant.now().getEpochSecond()-3:0),periodMs,periodMs,TimeUnit.MILLISECONDS);
         try{
             if(args[0].equals("kite")){kite(args[1]);return;}
             var in=new BufferedReader(new InputStreamReader(System.in,StandardCharsets.UTF_8));

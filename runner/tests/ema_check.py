@@ -88,6 +88,22 @@ def check():
             test.hist['S0']=[['2026-12-30',99,102,98,100,200]]
             test.tick('S0',int(daytime.timestamp()),102)
             assert 'S0' not in test.pending_quotes(daytime)[1]
+            from datetime import timedelta
+            early=daytime+timedelta(seconds=45)
+            assert 'S0' in test.pending_quotes(early)[1]
+            test.quote_attempt['S0']=early.timestamp()
+            assert 'S0' not in test.pending_quotes(early+timedelta(seconds=30))[1]
+            assert 'S0' in test.pending_quotes(early+timedelta(seconds=60))[1]
+            class Quiet(Hub):
+                quotes={'S0':dict(t=int(daytime.timestamp()),price=102)}
+                active={'S0'}
+                def quote_view(self,*args):return {'fresh':False}
+            with patch('ema20.time.time',return_value=daytime.timestamp()+70):
+                row=test.snapshot(Quiet())['coverage'][0]
+                assert row['source']=='Stale' and not row['live'] and row['price'] is None
+                assert row['lastPrice']==102 and row['prev']==100
+            with patch('ema20.time.time',return_value=daytime.timestamp()+86400):
+                assert 'lastPrice' not in test.snapshot(Quiet())['coverage'][0]
             phase,pending=test.pending_quotes(close_time)
             assert phase and len(pending)==400
             snapshot={'d':[dict(s='ok',n='NSE:S0-EQ',v=dict(lp=106,prev_close_price=100))]}

@@ -48,7 +48,7 @@ vm.runInNewContext(src,ctx)
 {
  const desk=fs.readFileSync('runner/web/runner.js','utf8')
  const scope={}
- for(const [a,b] of [['const fmt=', 'let local,session'],['function change(', 'function stamp('],['function tradeLevels(', 'function liveAlerts(']]){
+ for(const [a,b] of [['const rupees=', 'let local,session'],['function change(', 'function stamp('],['function tradeLevels(', 'function liveAlerts(']]){
   vm.runInNewContext(desk.slice(desk.indexOf(a),desk.indexOf(b)),scope)
  }
  const q={s:'ABC',live:true,price:110,preview:111}

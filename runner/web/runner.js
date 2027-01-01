@@ -7,8 +7,10 @@ function chartTime(t){return displayDate(t)+(t?.length>10?' IST':'')}
 const $=id=>document.getElementById(id),text=(id,t)=>$(id).textContent=displayDate(t)
 const hosted=location.origin==='https://swinglens-two.vercel.app'
 const base=hosted?'http://127.0.0.1:8765':''
-const fmt=x=>x==null?'—':x.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})
-const time=t=>new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'})
+const rupees=new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})
+const istClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'})
+const fmt=x=>x==null?'—':rupees.format(x)
+const time=t=>istClock.format(t*1000)
 let local,session
 try{local=window.localStorage;session=window.sessionStorage}catch{}
 const pair=createSwingLensPairing(local,session)
@@ -311,6 +313,11 @@ async function toggleWatch(symbol){
  finally{saving=false}
 }
 let tab='market',chartData=[],fetched=0,loading=false,offset=0,scale=1,scanReady=false,events=[],manual=false
+// Last-known prices are labels only. Never pass them to liveBar or trade logic.
+const shownPrice=r=>r.price??(r.source==='Stale'?r.lastPrice:null)
+function shownMove(r){
+ return change({price:shownPrice(r),prev:r.prev})
+}
 function change(r){
  if(!r?.prev||!r.price)return '—'
  const pct=100*(r.price/r.prev-1)
@@ -380,7 +387,8 @@ function watchRows(){
  const byName=new Map(universe.map(q=>[q.s,q]))
  return watch.map(s=>byName.get(s)||directory.get(s)||{s,cap:'NSE',source:'Subscribing…'})
 }
-function renderCoverage(changes){
+const quoteRows=new Map()
+function renderCoverage(){
  const term=$('find').value.trim(),cap=$('group').value
  const watching=inWatch()
  $('watchInfo').hidden=!watching
@@ -411,6 +419,7 @@ function renderCoverage(changes){
  }else list=universe.filter(r=>(tab==='market'||(tab==='saved'?watch.includes(r.s):tab==='preview'?r.preview:r.match))&&(!cap||cap===r.cap))
  $('searchHint').hidden=!term&&!browsing
  const root=$('all')
+ quoteRows.clear()
  if(root.children.length!==list.length){
   root.replaceChildren(...list.map(()=>{
    const row=document.createElement('div')
@@ -421,9 +430,9 @@ function renderCoverage(changes){
  }
  $('noStocks').hidden=!!list.length
  if(!list.length)text('noStocks',term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):watching?'Your watchlist is empty. Search by symbol or company and click ☆.':geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
- list.forEach((r,i)=>{
-  const row=root.children[i],pin=row.firstChild,pick=row.lastChild
-  if(changes instanceof Map&&!changes.has(r.s)&&row.dataset.s===r.s)return
+ function renderRow(r,row){
+  const pin=row.firstChild,pick=row.lastChild
+  quoteRows.set(r.s,{r,row,renderRow})
   if(row.dataset.s!==r.s){
    row.dataset.s=r.s;pin.onclick=()=>toggleWatch(r.s);pick.onclick=()=>choose(r.s)
    pin.setAttribute('aria-label','Watch '+r.s)
@@ -435,14 +444,15 @@ function renderCoverage(changes){
   const note=pick.firstChild.lastChild
   const company=directory.get(r.s)?.name
   note.textContent=watching&&!term?(r.stream===false?'Outside stream limit · ':'')+stamp(r):breakout&&r.setup?r.setup.kind+' · '+r.setup.volume.toFixed(1)+'× vol':geetha&&r.setup?r.setup.stage+(r.setup.stage==='Rally'?' +'+r.setup.rally.toFixed(1)+'%':' · Pivot '+fmt(r.setup.pivot)):term&&company&&company!==r.s?company:r.preview?'Preview · EMA '+fmt(r.preview):r.cap+' · '+stamp(r);note.className=r.live?'green':''
-  pick.lastChild.dataset.feed=r.live?'Live':r.source==='Chart only'?'':r.source==='Daily bar'?'Close':r.source==='Quote fetched'?'Quote':r.source||'Waiting'
+  pick.lastChild.dataset.feed=r.source==='Stale'&&r.lastPrice&&r.tick?'Last '+time(r.tick):r.live?'Live':r.source==='Chart only'?'':r.source==='Daily bar'?'Close':r.source==='Quote fetched'?'Quote':r.source||'Waiting'
   pick.lastChild.title=stamp(r)
   pick.title=company||r.s
   note.title=stamp(r)
-  const pct=change(r)
+  const pct=shownMove(r)
   pick.className='pick '+(pct.startsWith('+')?'up':pct.startsWith('-')?'down':'')
-  pick.children[1].textContent=pct;pick.lastChild.textContent=r.source==='Chart only'?'Chart ›':fmt(r.price)
- })
+  pick.children[1].textContent=pct;pick.lastChild.textContent=r.source==='Chart only'?'Chart ›':fmt(shownPrice(r))
+ }
+ list.forEach((r,i)=>renderRow(r,root.children[i]))
 }
 for(const id of ['market','saved','preview','matches','watchTab'])$(id).onclick=()=>{
  if(geetha&&(reviewG||id!=='watchTab'&&$('tf').value!=='D')){selectedExit=null;$('tf').value='D';resetView()}
@@ -986,6 +996,16 @@ function feedLabel(d){
  return raw
 }
 function display(d){
+ // Also retain the last displayed value for older paired workers on this session.
+ if(d!==rawDesk&&d.lens?.coverage&&rawDesk?.lens?.coverage&&d.now){
+  const before=new Map(rawDesk.lens.coverage.map(r=>[r.s,r]))
+  for(const r of d.lens.coverage){
+   if(r.source!=='Stale'||r.lastPrice!=null||!r.tick)continue
+   const prior=before.get(r.s)
+   if(prior?.tick===r.tick&&Math.floor((r.tick+19800)/86400)===Math.floor((d.now+19800)/86400))
+    r.lastPrice=shownPrice(prior)
+  }
+ }
  rawDesk=d
  if(geetha&&d.lens?.charts)d={...d,lens:geethaLens(d.lens)}
  else if(d.lens?.charts&&d.lens.ready&&connected&&d.lens.asof)void loadGeetha()
@@ -1047,11 +1067,16 @@ function display(d){
 }
 
 let stream,retryAt=0
+// Apply only the changed rows. Keep hidden strategy quotes current in the model.
 function updateTicks(ticks){
- const changes=new Map(ticks.map(([s,tick,price])=>[s,{tick,price,live:true,source:'Live'}]))
+ const changes=new Map()
+ for(const [s,tick,price] of ticks){
+  if(tick<(changes.get(s)?.tick||0))continue
+  changes.set(s,{tick,price,live:true,source:'Live'})
+ }
  function apply(r){
   const next=changes.get(r.s)
-  if(!next)return false
+  if(!next||r.live&&r.tick>next.tick)return false
   Object.assign(r,next)
   return true
  }
@@ -1063,12 +1088,15 @@ function updateTicks(ticks){
  if(rawDesk?.lens?.directoryTicks){
   for(const q of rawDesk.lens.directoryTicks){
    const next=changes.get(q[0])
-   if(next){q[1]=next.tick;q[2]=next.price}
+   if(next&&!(q[1]>next.tick)){q[1]=next.tick;q[2]=next.price}
   }
  }
  for(const s of changes.keys())if(directory.has(s))apply(directory.get(s))
  if(changes.has(chosen))paint()
- renderCoverage(changes)
+ for(const s of changes.keys()){
+  const item=quoteRows.get(s)
+  if(item)item.renderRow(item.r,item.row)
+ }
 }
 async function listen(version){
  const headers={}
@@ -1182,7 +1210,7 @@ function paint(){
  }
  const r=current
  const lastBar=r.bars.at(-1)
- text('symbol',r.s+'   '+(r.price==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(r.price)+'   '+change(r)))
+ text('symbol',r.s+'   '+(shownPrice(r)==null?(r.cap==='NSE'&&lastBar?'Bar ₹'+fmt(lastBar[4]):'—'):'₹'+fmt(shownPrice(r))+'   '+shownMove(r)))
  const external=r.cap==='NSE'
  const label=directory.get(r.s)?.name
  text('info',(label&&label!==r.s?label+' · ':'')+(external?'NSE EQ':r.cap+' cap')+(r.marketCap?' · ₹'+fmt(r.marketCap)+' cr':'')+' · '+stamp(r)+(selectedExit?.s===r.s?' · Reviewing '+selectedExit.signal:plan?' · Signal '+r.signal:''))
