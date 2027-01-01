@@ -1084,7 +1084,7 @@ function track(l,now){
  text('sources',[rawDesk?.engine?'Stream engine · '+rawDesk.engine:'',l.historySource,l.archiveStatus].filter(Boolean).join(' · '))
 
  $('tracking').hidden=false
- universe=l.coverage;syncDirectoryPrices(l);syncCatalog(l);watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events)
+ universe=l.coverage;syncDirectoryPrices(l);syncCatalog(l);watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events);updateEntryTracker(l,now)
  const live=universe.filter(x=>x.live).length+(l.directoryTicks||[]).filter(q=>q[1]).length,snap=universe.filter(x=>['Snapshot','Quote fetched'].includes(x.source)).length
  $('switchPlan').hidden=l.limit!==100
  const strategyRows=geetha?universe.filter(r=>r.setup):universe.filter(r=>r.cap!=='NSE')
@@ -2887,3 +2887,116 @@ $('compare').onclick=()=>{$('compareDesk').showModal();compareCharts()}
 $('tiles').onchange=$('tileBars').onchange=compareCharts
 $('compareDesk').onclose=()=>tileGrid.replaceChildren()
 new ResizeObserver(()=>{for(const g of tileGrid.querySelectorAll('canvas'))if(g.bars)drawTile(g,g.bars)}).observe(tileGrid)
+
+// Use the same strategy ledger as the chart. A quote alone cannot settle a trade.
+function trackerRecords(l,now){
+ const quotes=new Map(l.coverage.map(q=>[q.s,q]))
+ const unique=new Map()
+ for(const p of [...l.rows,...l.exits]){
+  if(!p.s||!p.signal||p.reason==='Open outside entry zone'||(p.day&&!p.entry))continue
+  const id=p.s+'|'+p.signal
+  const closed=!!p.day, pending=!p.entry, stopped=/^(stop|stop loss|trailing stop|sl)$/i.test(p.reason||'')
+  const hit=!!p.partial||/^target( hit)?$/i.test(p.reason||'')
+  const q=quotes.get(p.s)
+  const live=!closed&&q?.live&&q.price>0&&q.tick>0&&now>=q.tick&&now-q.tick<=60
+  const status=pending?'Next open':closed?(stopped?(p.reason==='Trailing stop'?'Trailing SL hit':'SL hit'):hit&&!p.partial?'Target hit':p.reason||'Closed'):hit?'Half open':'Open'
+  const flags=['all',pending?'pending':closed?'closed':'open']
+  if(hit)flags.push('target')
+  if(stopped)flags.push('sl')
+  unique.set(id,{p,live,closed,pending,hit,stopped,status,flags,q})
+ }
+ return [...unique.values()].sort((a,b)=>Number(a.closed)-Number(b.closed)||Number(a.pending)-Number(b.pending)||(b.p.day||b.p.opened||b.p.signal).localeCompare(a.p.day||a.p.opened||a.p.signal)||a.p.s.localeCompare(b.p.s))
+}
+function installEntryTracker(){
+ const button=document.createElement('button'),dialog=document.createElement('dialog')
+ button.id='entryTrackerTab';button.textContent='Entry Tracker';button.setAttribute('aria-haspopup','dialog')
+ $('showReports').before(button)
+ dialog.id='entryTracker';dialog.setAttribute('aria-labelledby','etTitle')
+ dialog.innerHTML=`<div class="intro"><h2 id="etTitle">Entry Tracker</h2><button id="etClose">Close ×</button></div>
+ <div id="etFeed"></div><div id="etTools"><div id="etFilters"></div><input id="etSearch" type="search" placeholder="Search symbol" aria-label="Search tracked stocks"></div>
+ <div class="etScroll"><table><thead><tr><th>Stock / signal</th><th>Position</th><th>Entry ₹</th><th>Live ₹</th><th>Target ₹</th><th>Stop ₹</th><th>Exit ₹</th><th>Price move</th></tr></thead><tbody id="etRows"></tbody></table><div id="etEmpty"></div></div>
+ <div id="etNote"></div>`
+ document.body.append(dialog)
+ const css=document.createElement('style')
+ css.textContent=`
+ header .right #entryTrackerTab{background:#ccfaf0;color:#065c50;font-weight:700;white-space:nowrap}
+ header .right #entryTrackerTab:hover{background:#a2f4df;color:#063e37}
+ #entryTracker{width:min(1160px,96vw);max-height:92dvh;padding:18px;border-radius:14px;background:#fff;color:#142b46;font:14px/1.45 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+ #entryTracker .intro,#etTools,#etFilters{display:flex;gap:7px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+ #entryTracker h2{margin:0;font-size:21px}
+ #etTools{margin:14px 0}
+ #etFilters{justify-content:start}
+ #entryTracker button,#etSearch{font:600 14px "Segoe UI",sans-serif;background:white;color:#23466a;border:1px solid #cfdeed;border-radius:7px;padding:8px 11px;cursor:pointer}
+ #etSearch{width:176px;cursor:text}
+ #etFilters button[aria-pressed=true]{background:#154eb6;color:white;border-color:#154eb6}
+ #etFeed,#etNote,#etEmpty{color:#405974;margin-top:9px}
+ #etEmpty{text-align:center;padding:30px}
+ #entryTracker .etScroll{overflow:auto;max-height:58dvh;border:1px solid #dce6f1;border-radius:9px}
+ #entryTracker table{width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap}
+ #entryTracker td,#entryTracker th{padding:9px 12px;text-align:right;border-bottom:1px solid #e4ebf4;font-size:14px}
+ #entryTracker th{position:sticky;top:0;background:#edf4fd;color:#284668;z-index:1}
+ #entryTracker tr>*:nth-child(-n+2){text-align:left}
+ #etRows tr:hover{background:#f2f8ff}
+ #etRows small{display:block;font-size:12px;color:#516681}
+ #etRows button{border:0;color:#1351b4;padding:0;background:transparent}
+ #etRows .good,#etRows .good small{color:#00735b;font-weight:650}
+ #etRows .bad{color:#b1213c;font-weight:650}
+ #etRows .wait{color:#995000}
+ @media(max-width:700px){#entryTracker{padding:10px}#entryTracker tr>*:first-child{position:sticky;left:0;background:#f5f9ff}#entryTracker th:first-child{z-index:2}#entryTracker .etScroll{max-height:45dvh}}
+ `
+ document.head.append(css)
+ let filter='all',ledger=null,received=0,signature='',scope=''
+ const options={all:'All',open:'Open',pending:'Pending',target:'Target hit',sl:'SL hit',closed:'Closed'}
+ const chips=Object.keys(options).map(k=>{
+  const el=document.createElement('button')
+  el.onclick=()=>{filter=k;render();dialog.querySelector('.etScroll').scrollTop=0}
+  $('etFilters').append(el);return [k,el]
+ })
+ function render(){
+  if(!dialog.open)return
+  const valid=connected&&ledger&&scope===strategyEpoch
+  const age=(Date.now()-received)/1000
+  const records=valid?trackerRecords(ledger,age>8?Infinity:ledger.now+age):[]
+  const term=$('etSearch').value.trim().toUpperCase()
+  const matches=records.filter(r=>r.p.s.includes(term))
+  for(const [k,el] of chips){
+   el.textContent=options[k]+'  '+matches.filter(r=>r.flags.includes(k)).length
+   el.setAttribute('aria-pressed',String(filter===k))
+  }
+  const list=matches.filter(r=>r.flags.includes(filter))
+  text('etFeed',!valid?'Waiting for paired runner…':(breakout?'Breakout Stocks':geetha?'VWAP · Geetha':'EMA')+' · '+(age>8?'Feed delayed':records.filter(r=>r.live).length+' live quotes')+' · '+(ledger.ready?'Scan complete':'Partial scan')+' · '+(ledger.asof||'')+' · Updated '+time(ledger.now)+' IST')
+  text('etNote','Model entries only. '+(geetha?'At 2R half exits and the rest trails. Target and SL counts can overlap. ':'')+(breakout?'Exits cover the last 30 sessions. ':'')+'Price move compares entry with live or exit price, before costs. A dash means unavailable. Daily ties use SL first.')
+  $('etEmpty').hidden=!!list.length
+  text('etEmpty',!valid?'Connect the runner to see entries.':!records.length&&!ledger.ready?'Loading entry history…':'No entries match this filter.')
+  const key=JSON.stringify(list.map(r=>[r.p,r.live?r.q.price:null,r.live?r.q.tick:null]))
+  if(key===signature)return
+  signature=key
+  const body=$('etRows'),money=v=>v>0?fmt(v):'—'
+  list.forEach(({p,q,live,closed,pending,hit,stopped,status},i)=>{
+   const tr=body.rows[i]||body.insertRow()
+   const levels=tradeLevels(q,closed?null:p,closed?p:null)
+   const mark=closed?p.price:live?q.price:null
+   const move=change({prev:p.entry,price:mark})
+   const values=[
+    [p.s,p.signal],[status,closed?p.reason===status?'':p.reason:pending?'Awaiting entry':p.kind,stopped?'bad':pending?'wait':closed&&!hit?'':'good'],
+    [money(p.entry),p.opened],[live?money(q.price):'—',live?time(q.tick)+' IST':'',live?'good':''],
+    [pending?'—':money(p.target||levels?.target),hit?'Hit · '+(p.partial||p.day):'',hit?'good':''],
+    [pending?'—':money(p.stop||levels?.stop),stopped?'SL hit':p.trail?.length?'Trailing':'',stopped?'bad':''],
+    [closed?money(p.price):'—',p.day],[move,'',move.startsWith('-')?'bad':move.startsWith('+')?'good':'']
+   ]
+   values.forEach(([value,note,cls],j)=>{
+    const cell=tr.cells[j]||tr.insertCell()
+    if(!cell.firstChild)cell.append(document.createElement(j?'span':'button'),document.createElement('small'))
+    cell.firstChild.textContent=value;cell.lastChild.textContent=displayDate(note||'');cell.className=cls||''
+    if(!j)cell.firstChild.onclick=()=>{dialog.close();if(closed)focusTrade(p);else choose(p.s)}
+   })
+  })
+  while(body.rows.length>list.length)body.deleteRow(-1)
+ }
+ $('etClose').onclick=()=>dialog.close()
+ $('etSearch').oninput=render
+ button.onclick=()=>{dialog.showModal();render()}
+ setInterval(()=>{if(dialog.open&&(!connected||Date.now()-received>8000))render()},2000)
+ return (l,now)=>{ledger={rows:l.rows,exits:l.exits,coverage:l.coverage,ready:l.ready,asof:l.asof,now};received=Date.now();scope=strategyEpoch;render()}
+}
+const updateEntryTracker=installEntryTracker()
