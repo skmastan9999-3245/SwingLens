@@ -10,6 +10,12 @@ const calls=[]
 const data={structuredClone,window,document:{getElementById(id){assert(elements[id],id);return elements[id]},querySelector(){return null},addEventListener(){},body:el()},location:{origin:'https://swinglens-two.vercel.app',hash:'#runner='+'c'.repeat(64)},history:{replaceState(){}},ResizeObserver:class{observe(){}},setInterval(){},AbortSignal,devicePixelRatio:1,fetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({ok:true,enabled:true,version:2})}}}
 vm.createContext(data)
 for(const filename of ['pairing','runner'])vm.runInContext(fs.readFileSync('runner/web/'+filename+'.js','utf8').replace(/\npoll\(\)\s*/,'\n'),data)
+data.location.pathname='/'
+const link=data.chartLink('M&M','W','breakout','priceBreak')
+assert.equal(link,'https://swinglens-two.vercel.app/#chart=M%26M/W/breakout/priceBreak')
+assert.deepEqual({...data.readChartLink(new URL(link).hash)},{symbol:'M&M',tf:'W',strategy:'breakout',stage:'priceBreak'})
+assert.equal(data.readChartLink('#chart=BAD%2F/W/breakout/market'),null)
+assert.equal(data.readChartLink('#chart=ABC/D/ema/strengthTab'),null)
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
 const run=s=>vm.runInContext(s,data)
 ;(async()=>{
@@ -109,16 +115,16 @@ const run=s=>vm.runInContext(s,data)
  data.display({...ready,version:'3.0.26'})
  elements.tf.value='D';elements.tool.value='pan';elements.showInk.checked=true;elements.future.value='20'
  data.fixture=Array.from({length:120},(_,i)=>[new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10),100+i,102+i,99+i,101+i,400,100+i])
- assert.match(html,/value="30" selected>30%/)
+ assert.match(html,/value="10" selected>10%/)
  graph.clientWidth=1420
  elements.latest.click=()=>elements.latest.onclick()
  run("resetView();current={s:'TEST',bars:fixture};width=22;manualRange=[100,120]")
  elements.fitView.onclick()
  run("current={s:'TEST',bars:fixture};draw()")
  assert.equal(run('geometry.a.length'),65)
- assert.equal(run('geometry.slots'),93)
+ assert.equal(run('geometry.slots'),72)
  assert.equal(run('manualRange'),null)
- assert.equal(elements.future.value,'30')
+ assert.equal(elements.future.value,'10')
  assert.deepEqual(Array.from(data.chartBounds([100,110],[30,100,110,300],false,false)),[98,112])
  assert.deepEqual(Array.from(data.chartBounds([100,110],[30,100,110,300],false,true)),[30,300])
  const [lo,hi]=data.chartBounds([100,110],[0,100,110,300],true,false)

@@ -82,6 +82,12 @@ vm.runInNewContext(src,ctx)
  assert.equal(find('BAJAJ AUTO')[0].s,'BAJAJ-AUTO')
  assert.equal(find('abc')[0],tracked[1])
  assert.equal(find('NO_SUCH_COMPANY').length,0)
+ const stage=[tracked[0],{s:'M&M'},{s:'OTHER',name:'Bajaj Parts'}]
+ assert.equal(scope.filterList(stage,index,'state bank').length,0)
+ assert.equal(scope.filterList(stage,index,'industries')[0],tracked[0])
+ assert.equal(scope.filterList(stage,index,'m&m')[0],stage[1])
+ assert.equal(scope.filterList(stage,index,'bajaj')[0],stage[2])
+ assert.equal(scope.filterList(stage,index,''),stage)
 }
 {
  const desk=fs.readFileSync('runner/web/runner.js','utf8')
