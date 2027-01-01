@@ -220,7 +220,7 @@ if(hosted){
  setInterval(checkVersion,60000)
  runnerMenu.addEventListener('toggle',()=>{if(runnerMenu.open)checkVersion()})
 }
-let connected=false,rows=[],chosen='',width=75,hover=-1,previous='',current,epoch=0
+let connected=false,rows=[],chosen='',width=65,hover=-1,previous='',current,epoch=0
 function openSetup(event){
  const mobile=event?.currentTarget===$('mobile')
  const path=mobile?'/notifications':'/broker'
@@ -1111,7 +1111,7 @@ function strategyUI(){
  $('agentBtn').hidden=geetha
  $('mobile').hidden=geetha||typeof rawDesk?.fyersNotify!=='boolean'
 }
-if(geetha){tab=breakout?'saved':'market';selectG=true;width=breakout?128:95}
+if(geetha){tab=breakout?'saved':'market';selectG=true}
 $('breakoutTab').onclick=()=>{
  if(breakout)return
  $('strategy').value='breakout';$('strategy').onchange()
@@ -1126,7 +1126,7 @@ $('strategy').onchange=()=>{
  selectedExit=null;entryRequest++;lastLog='';searchCache=null;nextG=0
  text('notice','');$('find').value='';$('group').value=''
  tab=breakout?'saved':geetha?'market':'matches';selectG=geetha
- if(geetha){if(!higher())$('tf').value='D';$('marks').checked=true;width=breakout?128:95;resetView()}else{manual=false;chosen='';resetView()}
+ if(geetha){if(!higher())$('tf').value='D';$('marks').checked=true;resetView()}else{manual=false;chosen='';resetView()}
  if(rawDesk)display(rawDesk)
 }
 async function loadGeetha(){
@@ -1269,9 +1269,9 @@ function display(d){
  text('updated',(l.capDate?'₹1,500–<75,000 cr · '+l.capDate.split('-').reverse().join('-')+' · ':'')+(l.historySource?l.historySource+' · ':'')+(l.asof?'Daily close '+l.asof+' · ':'')+'Scan '+(l.checked?time(l.checked):'pending')+' IST')
  $('workspace').hidden=false;$('empty').hidden=true
  if(!manual||(!universe.some(x=>x.s===chosen)&&!directory.has(chosen))){
-  if(!chosen){try{const old=local?.getItem('desk-symbol');if(universe.some(q=>q.s===old)){chosen=old;manual=true}}catch{}}
+  if(!chosen){try{const old=local?.getItem('desk-symbol');if(universe.some(q=>q.s===old)){chosen=old;manual=true;width=openingWidth()}}catch{}}
   const first=(manual&&universe.find(x=>x.s===chosen))||universe.find(r=>inWatch()&&r.s===watch[0])||universe.find(r=>r.s===rows[0]?.s&&tab==='matches')||universe.find(r=>r.s===chosen&&r.history)||universe.find(r=>r.history)||universe[0]
-  if(first&&first.s!==chosen){chosen=first.s;chartData=[];fetched=0}renderCoverage()
+  if(first&&first.s!==chosen){chosen=first.s;resetView()}renderCoverage()
  }
  paint()
 }
@@ -1504,7 +1504,12 @@ function paint(){
 const canvas=$('plot').querySelector('canvas'),ctx=canvas.getContext('2d')
 let selectedExit=null,chartError='',geometry,drag=null,draft=null,mouseY=0,book=null
 const intraday=()=>/^\d+$/.test($('tf').value)
+function openingWidth(){
+ const pixels=canvas.clientWidth-88
+ return pixels>0?Math.max(18,Math.min(65,Math.round(pixels/20))):65
+}
 function resetView(){
+ width=openingWidth()
  periodStudy=null
  pastKey='';pastTrades=[];pastBases=[];reviewG=null
  viewId++;paging=false;retryOlder=0;oldest='';text('historyState','')
@@ -1621,6 +1626,20 @@ function seriesValues(rows,minute,period=9,mode='EMA'){
    vwap:volume>0&&(minute||i>=19)?total/volume:null,rsi:i<14?null:gain+loss?100*gain/(gain+loss):50}
  })
 }
+// Limit the influence of far-away overlays without changing plotted values.
+function chartBounds(candles,values,log,fitAll){
+ const valid=v=>Number.isFinite(v)&&(!log||v>0)
+ const prices=values.filter(valid),bars=candles.filter(valid)
+ const low=Math.min(...prices),high=Math.max(...prices)
+ if(fitAll||!bars.length)return [low,high]
+ const min=Math.min(...bars),max=Math.max(...bars)
+ if(log){
+  const factor=Math.pow(max/min,.2)
+  return [Math.max(low,min/factor),Math.min(high,max*factor)]
+ }
+ const pad=(max-min)*.2
+ return [Math.max(low,min-pad),Math.min(high,max+pad)]
+}
 function priceTransform(low,high,log,base,scale,limits){
  const map=log?Math.log:x=>x,inverse=log?Math.exp:x=>x
  const min=map(low),max=map(high),mid=(min+max)/2
@@ -1629,7 +1648,7 @@ function priceTransform(low,high,log,base,scale,limits){
  return {y:v=>base*(hi-map(v))/(hi-lo),price:py=>inverse(hi-(hi-lo)*py/base)}
 }
 let manualRange=null,editing=null,full=false
-const switches=['macd','customMA','ema','ema50','ema200','sma200','bands','rsi','vol','marks','vwap','magnet','lockInk','showInk','grid']
+const switches=['macd','customMA','ema','ema50','ema200','sma200','bands','rsi','vol','marks','vwap','magnet','lockInk','showInk','grid','fitOverlays']
 function rememberChart(){
  try{
   const prefs={maPeriod:$('maPeriod').value,maType:$('maType').value,future:$('future').value,kind:$('kind').value,scaleMode:$('scaleMode').value}
@@ -1656,7 +1675,7 @@ for(const id of [...switches,'maPeriod','maType','future','kind','scaleMode'])$(
  }
  if(id==='vol')$('showVolume').checked=$('vol').checked
  if(id==='future')offset=0
- if(id==='scaleMode'||id==='marks')fitPrice()
+ if(id==='scaleMode'||id==='marks'||id==='fitOverlays')fitPrice()
  if(id==='marks'&&$('marks').checked)showPast(chosen)
  if(id==='lockInk'||id==='showInk')cancelDrawing()
  rememberChart();draw()
@@ -1693,6 +1712,11 @@ $('priceRange').onsubmit=e=>{
  const low=Number($('floorPrice').value),high=Number($('ceilPrice').value)
  if(!Number.isFinite(high)||!(high>low&&low>=0)||($('scaleMode').value==='log'&&low<=0))return text('rangeError','High must exceed low. Log scale needs a positive low.')
  manualRange=[low,high];$('chartOptions').close();draw()
+}
+$('fitView').onclick=()=>{
+ width=openingWidth()
+ $('future').value='30';$('fitOverlays').checked=false
+ rememberChart();$('latest').click()
 }
 $('autoScale').onclick=()=>{fitPrice();draw()}
 $('goDate').onclick=()=>{
@@ -1922,7 +1946,9 @@ function draw(){
   levels[0][0]='Entry min'
   levels.push(['Entry max',v.maxEntry,'#245cb0'],['3R ref',v.third,'#008465'])
  }
- const vals=a.flatMap(b=>[b[2],b[3]])
+ const candles=a.flatMap(b=>[b[2],b[3]])
+ if(ha)for(const study of studies)candles.push(study.ha[1],study.ha[2])
+ const vals=[...candles]
  for(const t of trades){
   const lv=tradeLevels(r,null,t)
   vals.push(lv.ref,lv.target,(t.geetha||t.breakout)?t.support:lv.stop)
@@ -1932,12 +1958,10 @@ function draw(){
  if($('ema').checked)vals.push(...a.map(b=>b[6]))
  if(scale===1&&(offset===0||ex||a.some(b=>b[0]===r.opened)))vals.push(...levels.map(l=>l[1]))
  for(const study of studies){
-  if(ha)vals.push(study.ha[1],study.ha[2])
   for(const [key] of overlays)if(study[key]!=null)vals.push(study[key])
  }
  const log=$('scaleMode').value==='log'
- const valid=vals.filter(v=>Number.isFinite(v)&&(!log||v>0))
- const low=Math.min(...valid),high=Math.max(...valid)
+ const [low,high]=chartBounds(candles,vals,log,reviewG||ex||$('fitOverlays').checked)
  let transform=priceTransform(low,high,log,base,scale,manualRange)
  // A fixed price pan can become unrelated to the next set of visible candles.
  if(!a.some(b=>transform.y(b[2])<=base&&transform.y(b[3])>=0)){

@@ -71,7 +71,25 @@ const run=s=>vm.runInContext(s,data)
  data.display({...ready,version:'3.0.25'})
  elements.tf.value='D';elements.tool.value='pan';elements.showInk.checked=true;elements.future.value='20'
  data.fixture=Array.from({length:120},(_,i)=>[new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10),100+i,102+i,99+i,101+i,400,100+i])
- run(`current={s:'TEST',bars:fixture};book={key:'/api/drawings',version:1,undo:[],redo:[],items:[
+ assert.match(html,/value="30" selected>30%/)
+ graph.clientWidth=1420
+ elements.latest.click=()=>elements.latest.onclick()
+ run("resetView();current={s:'TEST',bars:fixture};width=22;manualRange=[100,120]")
+ elements.fitView.onclick()
+ run("current={s:'TEST',bars:fixture};draw()")
+ assert.equal(run('geometry.a.length'),65)
+ assert.equal(run('geometry.slots'),93)
+ assert.equal(run('manualRange'),null)
+ assert.equal(elements.future.value,'30')
+ assert.deepEqual(Array.from(data.chartBounds([100,110],[30,100,110,300],false,false)),[98,112])
+ assert.deepEqual(Array.from(data.chartBounds([100,110],[30,100,110,300],false,true)),[30,300])
+ const [lo,hi]=data.chartBounds([100,110],[0,100,110,300],true,false)
+ assert(lo>90&&lo<=100&&hi>=110&&hi<120)
+ graph.clientWidth=1000;elements.future.value='20'
+ run('resetView()')
+ assert.equal(run('width'),46)
+ assert.equal(elements.future.value,'20')
+ run(`width=75;current={s:'TEST',bars:fixture};book={key:'/api/drawings',version:1,undo:[],redo:[],items:[
  {type:'line',color:'#1657aa',points:[[fixture[55][0],155],[fixture[95][0],195]]},
  {type:'level',color:'#1657aa',points:[[fixture[65][0],166]]}]};draw()`)
  const [[x,y,x2,y2]]=run('geometry.shapes[0].lines')
