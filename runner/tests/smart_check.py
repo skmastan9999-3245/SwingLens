@@ -140,6 +140,40 @@ class SmartTests(unittest.TestCase):
                 await restored.flush()
             asyncio.run(ready())
 
+    def test_closed_session_crossings_without_live_ticks(self):
+        import breakout
+        from types import SimpleNamespace
+        prior=[[f'2026-12-{i:02}',99,100,98,99,100] for i in range(1,21)]
+        day='2026-12-21'
+        histories={'TOUCH':prior+[[day,99,104,96,98,180]],'EQUAL':prior+[[day,99,100,96,98,180]],
+                   'CONFIRM':prior+[[day,99,102,98,101.9,140]],'STALE':prior,
+                   'SHORT':prior[-7:]+[[day,99,105,96,98,180]],
+                   'GAP':prior[:-1]+[[day,99,105,96,98,180]]}
+        async def check():
+            lens=SimpleNamespace(ready=True,last=day,geetha_generation=1,
+                caps={s:'Small' for s in histories},hist=histories)
+            state=breakout.snapshot(lens)
+            await lens.breakout_task
+            self.assertEqual(state['missing'],2)
+            self.assertEqual({p['s']:p['reason'] for p in state['historyProblems']},
+                {'STALE':'Stale close','SHORT':'Fewer than 16 candles'})
+            recovered={p['s']:p for p in state['closedCrossings']}
+            self.assertEqual(set(recovered),{'TOUCH','CONFIRM'})
+            failed=recovered['TOUCH']
+            self.assertEqual((failed['pivot'],failed['sessionHigh'],failed['close'],failed['volume']),(100,104,98,1.8))
+            self.assertEqual(failed['evidence'],'daily-high')
+            self.assertNotIn('tick',failed)
+            self.assertNotIn('entry',failed)
+            self.assertNotIn('signal',failed)
+            self.assertEqual(state['rows'][0]['s'],'CONFIRM')
+            self.assertEqual(state['rows'][0]['stage'],'Breakout')
+            # Rebuild from completed history, including after restart.
+            lens.geetha_generation+=1
+            state=breakout.snapshot(lens)
+            await lens.breakout_task
+            self.assertEqual({p['s'] for p in state['closedCrossings']},{'TOUCH','CONFIRM'})
+        asyncio.run(check())
+
     def test_period_breakout_at_close_only(self):
         from datetime import date
         from period_replay import calculate

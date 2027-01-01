@@ -509,6 +509,14 @@ function strengthPanel(s){
 }
 $('strengthFilter').onchange=()=>{renderCoverage();renderTabs();if($('all').firstChild)choose($('all').firstChild.dataset.s)}
 const quoteRows=new Map()
+function sessionBreakouts(g,journal){
+ const day=[g?.asof,journal?.liveDay].filter(Boolean).sort().at(-1)||''
+ const result=new Map()
+ for(const e of g?.closedCrossings||[])if(e.asof===day)result.set(e.s,e)
+ // Exact observations supersede retrospective evidence on the same date.
+ for(const e of journal?.liveEvents||[])if(e.asof===day)result.set(e.s,e)
+ return {day,records:[...result.values()]}
+}
 function stageSetup(r,id=tab){
  return breakout&&id==='liveBreak'?(r.liveSetup|| (r.setup?.stage==='Live Breakout'?r.setup:null)):r.setup
 }
@@ -568,7 +576,7 @@ function renderCoverage(){
   }))
  }
  $('noStocks').hidden=!!list.length
- if(!list.length)text('noStocks',!term&&!filter&&breakout&&tab==='liveBreak'&&rawDesk?.lens?.breakoutLive?'No observed breakouts'+(rawDesk.lens.breakoutLive.liveDay?' · '+rawDesk.lens.breakoutLive.liveDay:' · Requires fresh in-session ticks')+(scanG?.missing?' · '+scanG.missing+' histories incomplete':''):term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):filter?'No match in this list. Clear the filter or search all NSE stocks above.':inStrength()?(scanG?.research?.busy?'Checking filings…':'No matches. Choose All candidates to inspect coverage.'):watching?'Your watchlist is empty. Search by symbol or company and click ☆.':geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
+ if(!list.length)text('noStocks',!term&&!filter&&breakout&&tab==='liveBreak'&&rawDesk?.lens?.breakoutLive?(scanG?.busy?'Checking session crossings…':'No qualifying crossings')+(latestReport?.lens?.breakoutSession?' · '+latestReport.lens.breakoutSession:' · Waiting for completed history')+(scanG?.missing?' · '+scanG.missing+' histories incomplete':''):term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):filter?'No match in this list. Clear the filter or search all NSE stocks above.':inStrength()?(scanG?.research?.busy?'Checking filings…':'No matches. Choose All candidates to inspect coverage.'):watching?'Your watchlist is empty. Search by symbol or company and click ☆.':geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
  function renderRow(r,row){
   const pin=row.firstChild,pick=row.lastChild
   quoteRows.set(r.s,{r,row,renderRow})
@@ -584,7 +592,7 @@ function renderCoverage(){
   pin.textContent=saved?'★':'☆';pin.setAttribute('aria-pressed',String(saved))
   const note=pick.firstChild.lastChild,setup=stageSetup(r)
   const company=directory.get(r.s)?.name
-  note.textContent=watching&&!term?(r.stream===false?'Outside stream limit · ':'')+stamp(r):breakout&&setup?setup.kind+' · '+(setup.tick?time(setup.tick)+' IST · ':'')+(setup.volume==null?'Vol —':setup.volume.toFixed(1)+'× vol'):geetha&&r.setup?r.setup.stage+(r.setup.stage==='Rally'?' +'+r.setup.rally.toFixed(1)+'%':' · Pivot '+fmt(r.setup.pivot)):term&&company&&company!==r.s?company:r.preview?'Preview · EMA '+fmt(r.preview):r.cap+' · '+stamp(r);note.className=r.live?'green':''
+  note.textContent=watching&&!term?(r.stream===false?'Outside stream limit · ':'')+stamp(r):breakout&&setup?setup.kind+' · '+(setup.tick?time(setup.tick)+' IST · ':setup.evidence==='daily-high'?setup.asof+' · EOD high ₹'+fmt(setup.sessionHigh)+' · ':'')+(setup.volume==null?'Vol —':setup.volume.toFixed(1)+'× vol'):geetha&&r.setup?r.setup.stage+(r.setup.stage==='Rally'?' +'+r.setup.rally.toFixed(1)+'%':' · Pivot '+fmt(r.setup.pivot)):term&&company&&company!==r.s?company:r.preview?'Preview · EMA '+fmt(r.preview):r.cap+' · '+stamp(r);note.className=r.live?'green':''
   if(inStrength()&&!term){
    const d=scanG?.research?.stocks?.[r.s]
    note.textContent=r.setup.stage+' · '+(d?.pass?'Matches':d?.financial?.score==null||!d.sector?'Incomplete':'Below filter')
@@ -1038,17 +1046,17 @@ function alertRows(l,filter){
  for(const p of l.rows)add('plan',p,p.entry?'Open':'Next open',p.opened||p.signal,p,null)
  for(const e of (l.liveEvents||[]).slice().sort((a,b)=>b.tick-a.tick)){
   const active=quotes.get(e.s)?.preview
-  if(e.stage==='Live Breakout')add('preview',e,'Live Breakout · Unconfirmed',e.asof+' '+time(e.tick),null,null)
+  if(e.stage==='Live Breakout')add('preview',e,e.evidence==='daily-high'?'Session crossing · Time unknown':'Live Breakout · Unconfirmed',e.asof+(e.tick?' '+time(e.tick):''),null,null)
   else add('preview',e,active?'Preview':'Inactive',time(e.tick),{close:e.price},null)
  }
  for(const e of l.exits)add('exit',e,e.reason,e.day,null,e)
  return data
 }
 function liveAlerts(l){
- const active=l.coverage.filter(q=>q.preview).length,observed=breakout?(l.breakoutLive?.liveEvents||[]).length:0
+ const active=l.coverage.filter(q=>q.preview).length,observed=breakout?(l.liveEvents||[]).filter(e=>e.tick).length:0,closed=breakout?(l.liveEvents||[]).filter(e=>e.evidence==='daily-high').length:0
  const open=l.rows.filter(q=>q.entry).length
  $('liveNotice').hidden=false
- const summary=geetha&&!scanReady&&!l.rows.length&&!l.exits.length?'Breakout alerts · Scan pending':geetha?'Breakout  ›  '+(breakout?observed+' live observed · ':'')+(l.rows.length-open)+' pending · '+open+' open · '+l.exits.length+' exits':'Alerts  ›   '+active+' previews · '+(l.rows.length-open)+' pending · '+open+' open'
+ const summary=geetha&&!scanReady&&!l.rows.length&&!l.exits.length?'Breakout alerts · Scan pending':geetha?'Breakout  ›  '+(breakout?observed+' live observed · '+closed+' EOD crossings · ':'')+(l.rows.length-open)+' pending · '+open+' open · '+l.exits.length+' exits':'Alerts  ›   '+active+' previews · '+(l.rows.length-open)+' pending · '+open+' open'
  if($('liveNotice').textContent!==summary)text('liveNotice',summary)
  if(!$('liveLog').open)return
  const data=alertRows(l,$('logFilter').value)
@@ -1314,13 +1322,14 @@ function geethaLens(l){
  void loadGeetha()
  const g=scanG||{},plans=g.rows||[],watching=g.watching||[]
  const journal=breakout?l.breakoutLive:null
- const observed=new Map((journal?.liveEvents||[]).map(p=>[p.s,p]))
+ const session=breakout?sessionBreakouts(g,journal):{day:'',records:[]}
+ const observed=new Map(session.records.map(p=>[p.s,p]))
  const triggers=new Map((g.triggers||[]).map(p=>[p.s,p]))
  const setups=new Map([...plans,...watching].map(p=>[p.s,p]))
  const summary=['Daily close',g.status||'Starting scan',g.total?g.done+'/'+g.total+' checked':'',g.reused?g.reused+' reused':'',g.asof,g.missing?g.missing+' incomplete':'',g.retryIn?'Retry in ~'+Math.ceil(g.retryIn/60)+' min':''].filter(Boolean).join(' · ')
  $('scanG').dataset.state=geethaComplete(g)?'ok':g.busy?'busy':'waiting'
  text('scanG',!l.ready && l.status ? (l.error||l.status) : summary)
- $('scanG').title=$('scanG').textContent
+ $('scanG').title=[$('scanG').textContent,...(g.historyProblems||[]).map(p=>p.s+' · '+p.reason+' · '+p.bars+' bars · '+(p.last||'—'))].join('\n')
  if(!l.ready&&!l.error)$('scanG').dataset.state='busy'
  const coverage=l.coverage.map(q=>{
   const closedSetup=setups.get(q.s)
@@ -1333,14 +1342,14 @@ function geethaLens(l){
   const setup=setups.get(q.s)
   return {...q,setup,liveSetup:observed.get(q.s),preview:null,match:!!setup?.signal,gate:setup?'Pivot ₹'+fmt(setup.pivot):'No qualifying setup'}
  })
- if(selectG&&setups.size&&!book?.failed&&!book?.writing&&!draft&&!selection){
+ if(selectG&&(setups.size||observed.size)&&!book?.failed&&!book?.writing&&!draft&&!selection){
   const first=(tab==='liveBreak'&&journal?[...observed.values()]:[...setups.values()]).find(p=>p.stage===stages[tab])
   if(first){
    if(first.s!==chosen){chosen=first.s;resetView()}
    manual=true;selectG=false
   }
  }
- return {...l,coverage,rows:plans,exits:g.exits||[],liveEvents:journal?.liveEvents||[],audit:{},status:summary,ready:geethaComplete(g)}
+ return {...l,coverage,rows:plans,exits:g.exits||[],liveEvents:session.records,breakoutSession:session.day,audit:{},status:summary,ready:geethaComplete(g)}
 }
 function feedLabel(d){
  const raw=d.status||''
@@ -1641,13 +1650,13 @@ function paint(){
  $('star').className=watch.includes(r.s)?'gold':''
  if($('help').open&&lastQuality!==latestReport){lastQuality=latestReport;showQuality()}
  const setup=(selectedExit?.geetha||selectedExit?.breakout)&&selectedExit.s===r.s?selectedExit:r.setup
- text('why',breakout?(setup?[setup.kind,setup.stage,'Pivot ₹'+fmt(setup.pivot),setup.volume==null?'Volume pending':'Volume '+setup.volume.toFixed(2)+'× vs '+setup.period+' bars',setup.pullbackBars?setup.pullbackBars+' bars · Dry-up '+setup.dry.toFixed(2)+'×':'5-bar range '+setup.tight.toFixed(1)+'%',setup.tick?'First observed '+setup.asof+' '+time(setup.tick)+' IST · ₹'+fmt(setup.close):'',setup.checks,setup.sweep?'Support sweep':'',setup.hint].filter(Boolean).join(' · '):'No confirmed setup on this date.'):geetha?(setup?['Rally +'+setup.rally.toFixed(1)+'%', 'Pullback '+setup.pullback.toFixed(1)+'%', 'Final volume '+setup.dry.toFixed(2)+'×','RS +'+setup.rs.toFixed(1)+' pp','DMA '+setup.dma.map(fmt).join(' / '),'52w high '+fmt(setup.high52),setup.volume?'Breakout '+setup.volume.toFixed(2)+'× volume':'Waiting for breakout'].join(' · '):scanReady?'No qualifying breakout or base for this symbol.':geethaMessage(scanG)):external?'Outside the two strategy indices. Chart and watchlist only.':plan?`${r.s} · ${r.industry} · Close ₹${fmt(r.close)} below EMA20 ₹${fmt(r.ema)} · Prior rally +${fmt(r.rally)}% · Five-day range ${fmt(r.spread)}% · Peers +${fmt(r.peer)}% · ${fmt(r.breadth)}% advanced`:r.s+' · '+(scanReady?'No active plan':'Checking daily history'))
+ text('why',breakout?(setup?[setup.kind,setup.stage,'Pivot ₹'+fmt(setup.pivot),setup.volume==null?'Volume pending':'Volume '+setup.volume.toFixed(2)+'× vs '+setup.period+' bars',setup.pullbackBars?setup.pullbackBars+' bars · Dry-up '+setup.dry.toFixed(2)+'×':'5-bar range '+setup.tight.toFixed(1)+'%',setup.tick?'First observed '+setup.asof+' '+time(setup.tick)+' IST · ₹'+fmt(setup.close):setup.evidence==='daily-high'?setup.asof+' EOD high ₹'+fmt(setup.sessionHigh)+' · Close ₹'+fmt(setup.close):'',setup.checks,setup.sweep?'Support sweep':'',setup.hint].filter(Boolean).join(' · '):'No confirmed setup on this date.'):geetha?(setup?['Rally +'+setup.rally.toFixed(1)+'%', 'Pullback '+setup.pullback.toFixed(1)+'%', 'Final volume '+setup.dry.toFixed(2)+'×','RS +'+setup.rs.toFixed(1)+' pp','DMA '+setup.dma.map(fmt).join(' / '),'52w high '+fmt(setup.high52),setup.volume?'Breakout '+setup.volume.toFixed(2)+'× volume':'Waiting for breakout'].join(' · '):scanReady?'No qualifying breakout or base for this symbol.':geethaMessage(scanG)):external?'Outside the two strategy indices. Chart and watchlist only.':plan?`${r.s} · ${r.industry} · Close ₹${fmt(r.close)} below EMA20 ₹${fmt(r.ema)} · Prior rally +${fmt(r.rally)}% · Five-day range ${fmt(r.spread)}% · Peers +${fmt(r.peer)}% · ${fmt(r.breadth)}% advanced`:r.s+' · '+(scanReady?'No active plan':'Checking daily history'))
  const past=selectedExit?.s===r.s?selectedExit:r.closedToday||null
  if(reviewG)text('info','Review · '+setup.review+' · '+setup.stage+' · Select Latest to return')
  const v=tradeLevels(r,reviewG?setup:plan,past)
  if(breakout&&setup&&v&&(v.maxEntry||setup.entry)){
   const closed=!!setup.day
-  const state=v.preview?(setup.tick?'Observed break · Not a confirmed entry':'Preview · Await daily close'):v.estimate?'Confirmed · Next open':closed?'Exit ₹'+fmt(setup.price)+' · '+setup.reason:'Open · '+setup.opened
+  const state=v.preview?(setup.evidence==='daily-high'?'EOD crossing · Not an entry':setup.tick?'Observed break · Not a confirmed entry':'Preview · Await daily close'):v.estimate?'Confirmed · Next open':closed?'Exit ₹'+fmt(setup.price)+' · '+setup.reason:'Open · '+setup.opened
   const fields=[[state,'stage'],[v.estimate?'Entry zone ₹'+fmt(v.ref)+'–'+fmt(v.maxEntry):'Entry ₹'+fmt(v.ref),''],
    [(v.estimate?'Est. SL ':setup.trail?.length?'Trail SL ':'SL ')+'₹'+fmt(v.stop),'red'],
    [(v.estimate?'Est. ½ exit at 2R ':setup.partial?'½ exited at 2R ':'½ exit at 2R ')+'₹'+fmt(v.target),'green']]

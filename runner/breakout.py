@@ -335,16 +335,40 @@ def observe(lens,s,t,price,volume,now):
         return
     journal.observe(s,t,price,volume,lens.breakout_triggers.get(s,()),state.get('asof'),now)
 
+def closed_crossing(symbol,cap,rows,records,previous):
+    """Reconstruct a completed session's pivot touch from daily OHLCV.
+    Never infer an exact tick time, fill price or trade from a daily high.
+    """
+    if len(rows)<17 or rows[-2][0]!=previous:return
+    prior=rows[:-1]
+    day,o,h,l,c,v=rows[-1][:6]
+    if not (0<l<=min(o,c)<=max(o,c)<=h and v>0):return
+    # Same cooldown and candidates the live detector had before this session.
+    if any(p.get('signal') and prior[-30:][0][0]<=p['signal']<day for p in records):return
+    candidates=live_candidates(symbol,cap,prior)
+    crossed=[p for p in candidates if h>p['pivot']]
+    if not crossed:return
+    p=max(crossed,key=lambda p:p['pivot'])
+    return dict(p,stage='Live Breakout',asof=day,evidence='daily-high',sessionHigh=h,
+        close=c,volume=v/p['baseline'],checks='Completed session high crossed pivot · Exact time unknown · Not an entry',
+        lines=[[d,val,to or day,y] for d,val,to,y in p['lines']])
+
+
 async def run(lens,state):
     try:
+        previous=max((b[0] for symbol in lens.caps for b in lens.hist.get(symbol,[]) if b[0]<state['asof']),default=None)
         for symbol,cap in list(lens.caps.items()):
             if lens.breakout is not state:return
             rows=[r[:6] for r in lens.hist.get(symbol,[]) if r[0]<=state['asof']]
             if len(rows)<16 or rows[-1][0]!=state['asof']:
                 state['missing']+=1
+                reason='No history' if not rows else 'Stale close' if rows[-1][0]!=state['asof'] else 'Fewer than 16 candles'
+                state['historyProblems'].append(dict(s=symbol,reason=reason,bars=len(rows),last=rows[-1][0] if rows else None))
             else:
                 latest,records=await asyncio.to_thread(replay,symbol,cap,rows,False)
                 if lens.breakout is not state or state['generation']!=lens.geetha_generation:return
+                closed=closed_crossing(symbol,cap,rows,records,previous)
+                if closed:state['closedCrossings'].append(closed)
                 if latest:
                     state['rows' if latest.get('signal') else 'watching'].append(latest)
                     # A tick may already have arrived while the background scan ran.
@@ -377,7 +401,7 @@ def snapshot(lens):
         if old:old.cancel()
         lens.breakout_triggers={}
         state=lens.breakout=dict(generation=lens.geetha_generation,asof=lens.last,status='Scanning bases and volume',
-            busy=True,complete=False,total=len(lens.caps),done=0,missing=0,rows=[],watching=[],exits=[],triggers=[])
+            busy=True,complete=False,total=len(lens.caps),done=0,missing=0,rows=[],watching=[],exits=[],triggers=[],closedCrossings=[],historyProblems=[])
         lens.breakout_task=asyncio.create_task(run(lens,state))
     return state
 
