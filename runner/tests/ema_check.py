@@ -113,11 +113,22 @@ def check():
             restored.journal('2026-12-31',grid)
             assert not restored.liveEvents
             outside=Lens(True);outside.directory=master;outside.universe(groups)
+            assert 'M&M' in outside.selected
+            class Active(Hub):
+                active={'M&M'}
+                quotes={'M&M':dict(t=now,price=500)}
+            assert outside.snapshot(Active())['directoryTicks']==[['M&M',now,500]]
             outside.set_watch('M&M',True)
             assert len(outside.selected)==401 and 'M&M' not in outside.caps and 'M&M' not in outside.names
             assert outside.snapshot(Hub())['coverage'][-1]['cap']=='NSE'
             outside.set_watch('M&M',False)
-            assert len(outside.selected)==400
+            assert len(outside.selected)==401
+            outside.directory.update({f'EXTRA{i}':'Active' for i in range(5000)})
+            outside.update([])
+            assert len(set(outside.selected))==5000 and set(outside.names)<=set(outside.selected)
+            outside.set_watch('EXTRA4999',True)
+            assert outside.selected[0]=='EXTRA4999'
+            outside.set_watch('EXTRA4999',False)
             a=Lens(False);a.universe(groups);a.set_watch('M149',True)
             b=Lens(False);b.universe(groups)
             assert b.watch==['M149'] and b.selected[0]=='M149' and len(b.selected)==100

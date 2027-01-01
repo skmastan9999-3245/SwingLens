@@ -347,7 +347,8 @@ class Lens:
         except (OSError,ValueError):
             self.watch=[];self.watch_error='Cannot open watchlist on this Windows account.'
     def ticker(self,s):
-        return 'NSE:'+s+'-'+self.market.get(s,(None,'EQ'))[1]
+        series='EQ' if s in self.directory and s not in self.caps else self.market.get(s,(None,'EQ'))[1]
+        return 'NSE:'+s+'-'+series
     def wire_names(self):
         return [s if self.ticker(s).endswith('-EQ') else s+'~'+self.market[s][1] for s in self.selected]
     def known(self,s):
@@ -391,7 +392,10 @@ class Lens:
         self.rows=[r for r in rows if (r['s'],r['signal']) not in self.exited]
         # Fill unused stream slots evenly from both groups. Only matches are trade plans.
         priority=[s for s in self.watch if self.known(s)]+[r['s'] for r in self.rows]
-        self.selected=list(dict.fromkeys(priority+self.names))[:self.limit]
+        # Keep the feed independent of browser tabs and strategy filters.
+        # Subscribe the entire active EQ directory after the strategy universe.
+        extra=list(self.directory) if self.limit>100 and self.names else []
+        self.selected=list(dict.fromkeys(priority+self.names+extra))[:self.limit]
     def universe(self,groups):
         if set(groups['Small']) & set(groups['Mid']):raise ValueError('Overlapping constituents')
         self.groups=groups
@@ -492,6 +496,14 @@ class Lens:
         regular=clock.weekday()<5 and 555<=clock.hour*60+clock.minute<930
         matched={r['s'] for r in self.rows}
         tracked=list(dict.fromkeys(self.names+sorted(matched)+[s for s in self.watch if self.known(s)]))
+        # Send compact directory quotes without expanding scans or polling
+        # the entire exchange through REST when some shares haven't traded.
+        directory_ticks=[]
+        if self.directory and self.limit>100:
+            for s in selected.difference(tracked):
+                q=hub.quotes.get(s)
+                live=q and s in hub.active and hub.quote_view(s,q,now)['fresh']
+                directory_ticks.append([s,q['t'],q['price']] if live else [s])
         for s in tracked:
             q=hub.quotes.get(s)
             fresh=bool(q and s in selected and s in hub.active and hub.quote_view(s,q,now)['fresh'])
@@ -515,6 +527,8 @@ class Lens:
             if source=='Waiting' and bars:price,source=bars[-1][4],'Daily bar'
             date=datetime.fromtimestamp(stamp,IST).date().isoformat() if stamp else bars[-1][0] if bars else ''
             prev=next((b[4] for b in reversed(bars) if b[0]<date),None)
+            if fresh and prev is None and snap and str(datetime.fromtimestamp(snap[1],IST).date())==date:
+                prev=self.quote_prev.get(s)
             if source in ('Snapshot','Quote fetched'):
                 prev=self.quote_prev.get(s)
             coverage[s]=dict(s=s,marketCap=self.market.get(s,[None])[0],prev=prev,cap=self.caps.get(s,"NSE"),live=fresh,price=price,tick=stamp,source=source,
@@ -529,7 +543,7 @@ class Lens:
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
         return dict(charts=True,archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
-                    directoryDate=self.directory_date,tracked=len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
+                    directoryTicks=directory_ticks,directoryDate=self.directory_date,tracked=len(self.caps.keys() | self.directory.keys()) if self.limit>100 and self.names else len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
                     coverage=list(coverage.values()),sessions=self.sessions,unavailable=self.unavailable,
@@ -558,7 +572,8 @@ class Lens:
         tracked=list(dict.fromkeys([s for s in self.watch if self.known(s)]+[r['s'] for r in self.rows]+self.names))
         if now.weekday()<5 and 555<=minutes<930:
             selected=set(self.selected)
-            return None,[s for s in tracked if s not in selected or now.timestamp()-self.last_ticks.get(s,0)>60]
+            return None,[s for s in tracked if s not in selected or now.timestamp()-self.last_ticks.get(s,0)>60
+                         or (s not in self.caps and (s not in self.snap or datetime.fromtimestamp(self.snap[s][1],IST).date()!=now.date()))]
         phase=(str(now.date()),sum(minutes>=t for t in (930,940,950,965)))
         return phase,[s for s in tracked if self.after_pass.get(s)!=phase]
 

@@ -325,6 +325,24 @@ run(feed,engine=True)
                 clock.now.return_value=datetime(2026,12,31,hour,minute,tzinfo=IST)
                 self.assertEqual(server.market_guard(),expected)
 
+    def test_market_restart_needs_explicit_approval(self):
+        import server
+        from unittest.mock import Mock
+        offer=dict(id='a'*32,version='3.0.37',later=False)
+        async def decide(**kw):
+            req=Mock(json=AsyncMock(return_value=dict(offer,accept=True,**kw)))
+            return await server.decide_update(req)
+        with patch.object(server,'market_guard',return_value=True),patch.object(server,'update_offer',return_value=offer),patch.object(server,'updates') as policy:
+            policy.prepare=AsyncMock()
+            self.assertTrue(server.maintenance_busy())
+            for opt in ({},{'marketRestart':'true'}):
+                self.assertIn(b'busy',asyncio.run(decide(**opt)).body)
+            with patch.object(server.broker_lock,'locked',return_value=True):
+                self.assertIn(b'busy',asyncio.run(decide(marketRestart=True)).body)
+            policy.respond.assert_not_called()
+            self.assertTrue(asyncio.run(decide(marketRestart=True))['ok'])
+            policy.respond.assert_called_once_with(offer,True)
+
     def test_master_exact(self):
         raw={f"NSE:{s}-EQ":{"tradeStatus":1} for s in self.names}
         raw.update({"NSE:DEAD-EQ":{"tradeStatus":0},"NSE:NIFTY-INDEX":{"tradeStatus":1}})

@@ -60,8 +60,8 @@ def market_guard():
     now=datetime.now(IST)
     return MODE in MODES and now.weekday()<5 and 540<=now.hour*60+now.minute<950
 
-def maintenance_busy():
-    return bool(market_guard() or notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
+def maintenance_busy(manual=False):
+    return bool((not manual and market_guard()) or notifications.busy or (auth.pending and auth.clock() < auth.pending["expiry"])
                 or broker_lock.locked() or transition_lock.locked())
 
 updates=Policy(DATA,update_offer,maintenance_busy)
@@ -120,7 +120,7 @@ class Hub:
             dashboardActive=bool(self.listeners) or (last_dashboard is not None and time.monotonic()-last_dashboard<4),
             updateOffer=update_offer(),releaseCheck=release_check(),
             fyersNotify=bool(notifications.url),
-            marketGuard=market_guard(),maintenanceBusy=maintenance_busy(),autoUpdates=updates.active,
+            marketGuard=market_guard(),manualMarketUpdate=True,maintenanceBusy=maintenance_busy(manual=True),autoUpdates=updates.active,
             lens=self.lens.snapshot(self) if self.lens else None)
 hub=Hub()
 
@@ -450,9 +450,11 @@ async def decide_update(req:Request):
                 or data.get("version")!=offer["version"] or type(data.get("accept")) is not bool):
             return Response(status_code=409)
         if data["accept"]:
-            if maintenance_busy():return JSONResponse({"busy":True})
+            # The exception applies only to this paired, exact-version decision.
+            manual=data.get("marketRestart") is True
+            if maintenance_busy(manual):return JSONResponse({"busy":True})
             await updates.prepare(offer)
-            if offer!=update_offer() or maintenance_busy():return JSONResponse({"busy":True})
+            if offer!=update_offer() or maintenance_busy(manual):return JSONResponse({"busy":True})
             if updates.sent==offer['id']:return {"ok":True}
         updates.respond(offer,data['accept'])
         return {"ok":True}

@@ -47,6 +47,19 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(calls.length,2)
  assert.equal(calls.at(-1)[1].version,'3.0.24')
  data.display({...ready,version:'3.0.24'})
+ const guarded={...ready,version:'3.0.24',marketGuard:true,autoUpdates:true,updateOffer:{...offer,version:'3.0.25'}}
+ data.display(guarded)
+ assert.equal(elements.marketInstaller.hidden,false)
+ data.display({...guarded,manualMarketUpdate:true})
+ assert.equal(elements.approve.hidden,false)
+ data.confirm=()=>false
+ await elements.approve.onclick()
+ assert.equal(calls.length,2)
+ data.confirm=()=>true
+ await elements.approve.onclick()
+ await flush()
+ assert.equal(calls.at(-1)[1].marketRestart,true)
+ data.display({...ready,version:'3.0.25'})
  elements.tf.value='D';elements.tool.value='pan';elements.showInk.checked=true;elements.future.value='20'
  data.fixture=Array.from({length:120},(_,i)=>[new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10),100+i,102+i,99+i,101+i,400,100+i])
  run(`current={s:'TEST',bars:fixture};book={key:'/api/drawings',version:1,undo:[],redo:[],items:[
@@ -121,6 +134,11 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(run('scanPath()'),'/api/breakout')
  assert.equal(run('stages.saved'),'Breakout Soon')
  assert.equal(run('stages.matches'),'Retest')
+ run("watch=['M&M'];directory=stockIndex({'M&M':'Mahindra'});syncDirectoryPrices({directoryTicks:[['M&M',1700000000,510]]});tab='watchTab';renderTabs()")
+ assert.equal(run('inWatch()&&watchRows()[0].price'),510)
+ assert.equal(elements.watchTab.hidden,false)
+ run("tab='saved';watch=[];directory.clear()")
+ assert.equal(run('inWatch()'),false)
  labels.length=0
  run(`chartData=fixture;current={s:'TEST',bars:fixture}
  pastBases=[{s:'TEST',breakout:true,stage:'Breakout Soon',kind:'Cup & handle',start:[fixture[10][0],110],peak:[fixture[100][0],200],

@@ -150,10 +150,15 @@ async def fyers(proc,cfg,selection=None,on_state=None,limit=100,on_day=None,link
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,cwd=DATA)
         last=time.monotonic();rotation=False;receiving=False
         subscribed=set(names);previous={}
+        wire_set=set(wire);next_check=last+.5
         try:
             while True:
-                if selection and set(selection())!=set(wire):
-                    rotation=True;break
+                # The subscription set changes rarely. Avoid rebuilding thousands
+                # of FYERS tickers on every quote, day update and minute bar.
+                if selection and time.monotonic()>=next_check:
+                    next_check=time.monotonic()+.5
+                    if set(selection())!=wire_set:
+                        rotation=True;break
                 # RESET frames and duplicate quotes must not indefinitely postpone a restart.
                 if _retry_idle(time.monotonic()-last,datetime.now(IST)):
                     if on_state:on_state(names,"FYERS reconnecting after 60s without fresh trades")

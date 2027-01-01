@@ -6,14 +6,15 @@
 <div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
 
 <main>
-<div id="upgrade" hidden role="status"><span id="offer"></span><button id="approve" class="primary">Update</button><button id="later">Later</button></div>
+<div id="upgrade" hidden role="status"><span id="offer"></span><a id="marketInstaller" hidden target="_blank" rel="noopener noreferrer">Windows release</a><button id="approve" class="primary">Update</button><button id="later">Later</button></div>
 <section id="tracking" hidden>
 <aside>
 <div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search NSE symbol or company  /" autocomplete="off"><select id="group" aria-label="Market cap group"><option value="">All groups</option><option value="Small">Small + micro</option><option value="Mid">Mid cap</option></select></div>
 <div class="strategyRow"><label for="strategy">Strategy</label><select id="strategy"><option value="ema">EMA20</option><option value="geetha">VWAP - Geetha</option><option value="breakout">Breakout Stocks</option></select></div>
 <div id="scanG" role="status" hidden></div>
 <progress id="historyProgress" aria-label="Daily history and scan progress" hidden></progress>
-<nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button></nav>
+<nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button><button id="watchTab" hidden>Watchlist</button></nav>
+<div id="watchInfo" hidden><strong id="watchCount"></strong><span>Search NSE and select ☆ to stream</span></div>
 <button id="liveNotice" hidden aria-live="polite"></button>
 <div id="watchError" role="status" class="red"></div>
 <div id="searchHint" hidden></div><div class="list"><div id="all"></div><p id="noStocks" hidden></p></div>

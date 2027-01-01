@@ -88,25 +88,30 @@ function updateBlocked(){
 function renderUpdate(){
  const target=targetVersion(), waiting=sending?.phase==='waiting'
  const offered=!!target&&target===update?.version
- const automaticInstall=offered&&latestReport?.autoUpdates&&!update.later
- const guarded=latestReport?.marketGuard&&target
+ const guarded=!!(latestReport?.marketGuard&&target)
+ const legacy=guarded&&!latestReport.manualMarketUpdate
+ const automaticInstall=!guarded&&offered&&latestReport?.autoUpdates&&!update.later
+ $('marketInstaller').hidden=!legacy||!!sending
+ if(legacy)$('marketInstaller').href='https://github.com/skmastan9999-3245/SwingLens/releases/tag/hybrid-v'+target
+ text('approve',guarded?'Update now':'Update')
  const applying=sending&&['posting','installing'].includes(sending.phase)
  $('upgrade').hidden=!sending&&!updateError&&(!target||offered&&update.later)
  $('checkRelease').disabled=!connected||!!sending||!!automaticInstall||(!target&&!!latestReport?.releaseCheck?.pending)
- text('checkRelease',guarded?'After 15:50 IST':sending?'Updating…':automaticInstall?'Auto-updating…':target?'Update':connected?'Check for updates':'Update')
+ text('checkRelease',legacy?'After 15:50 IST':sending?'Updating…':automaticInstall?'Auto-updating…':target?'Update':connected?'Check for updates':'Update')
  $('approve').hidden=!target||!!sending||!!automaticInstall
  $('later').hidden=sending?!waiting:(!offered||!!automaticInstall||!!update.later)
  text('later',waiting?'Cancel':'Later')
  $('automatic').disabled=!connected||savingPolicy||!!sending
  $('stop').disabled=!connected||!!applying
- if(guarded&&!applying){
+ if(legacy&&!sending){
   $('checkRelease').disabled=true;$('approve').hidden=true
-  text('offer','Runner '+target+' · Market hours protected · '+(automaticInstall?'Automatic update after 15:50 IST':'Update available after 15:50 IST'))
+  text('offer','Runner '+target+' · Stop the old runner and install manually now, or update here after 15:50 IST.')
  }else if(applying)text('offer','Updating to '+sending.version+' · Verifying and reconnecting in this tab…')
  else if(waiting)text('offer',updateBlocked()?'Update queued · Finish FYERS setup or save your drawing.':
     'Waiting for this PC to verify '+sending.version+' · Keep this tab open'+(latestReport?.releaseCheck?'':' (up to 15 min)'))
  else if(sending)text('offer','Postponing update…')
  else if(updateError)text('offer',updateError)
+ else if(guarded)text('offer','Runner '+target+' · Update now pauses prices and alerts during restart. Automatic updates wait until 15:50 IST.')
  else if(automaticInstall)text('offer',(latestReport.maintenanceBusy?'Waiting for FYERS · ':'Preparing automatic update · ')+target)
  else if(target)text('offer','Runner '+target+' available · Prices may pause briefly while this tab reconnects.')
 }
@@ -122,6 +127,9 @@ function advanceUpdate(){
   sending=null;updateError='Update timed out. Check your runner and retry.';return
  }
  if(job.phase!=='waiting'||!connected)return
+ if(latestReport?.marketGuard&&!job.marketRestart){
+  sending=null;updateError='Market hours started. Confirm Update now to restart.';return
+ }
  const currentTarget=targetVersion()
  if(currentTarget&&currentTarget!==job.version){
   sending=null;updateError='Available version changed. Review the latest version in Runner.';return
@@ -133,7 +141,7 @@ async function submitUpdate(job,offer,accept){
  job.until=Date.now()+10*60000
  renderUpdate()
  try{
-  const result=await api('/api/control/update','POST',{id:offer.id,version:offer.version,accept})
+  const result=await api('/api/control/update','POST',{id:offer.id,version:offer.version,accept,...(accept&&job.marketRestart?{marketRestart:true}:{})})
   if(sending!==job)return
   if(result.busy&&accept){
    job.phase='waiting';job.retry=Date.now()+3000;job.until=job.deadline
@@ -155,8 +163,10 @@ async function requestUpdate(){
  updateError=''
  const version=targetVersion()
  if(version){
-  const deadline=Date.now()+18*60000
-  sending={from:installedVersion,version,key:pair.get(),phase:'waiting',deadline,until:deadline,retry:0}
+  const marketRestart=!!latestReport?.marketGuard
+  if(marketRestart&&(!latestReport.manualMarketUpdate||!confirm('Update to '+version+' during market hours? Prices, scans and alerts may pause during restart. The dashboard will reconnect.')))return
+  const deadline=Date.now()+(marketRestart?3:18)*60000
+  sending={from:installedVersion,version,marketRestart,key:pair.get(),phase:'waiting',deadline,until:deadline,retry:0}
   advanceUpdate();renderUpdate()
   if(sending?.phase!=='waiting'||update?.version===version)return
  }else{
@@ -293,7 +303,10 @@ async function toggleWatch(symbol){
  saving=true;text('watchError','')
  try{
   const d=await api('/api/watch','POST',{symbol,add:!watch.includes(symbol)})
-  watch=d.watch;renderTabs();renderCoverage();paint()
+  watch=d.watch
+  if(rawDesk?.lens)rawDesk.lens.watch=watch
+  if(inWatch()&&watch.includes(symbol))$('find').value=''
+  renderTabs();renderCoverage();paint()
  }catch{text('watchError','Could not save. Check connection and watchlist limit.')}
  finally{saving=false}
 }
@@ -341,20 +354,41 @@ function findStocks(index,tracked,raw){
  tracked.forEach(rank);index.forEach(rank)
  return results.sort((a,b)=>a.score-b.score||a.r.s.localeCompare(b.r.s)).map(x=>x.r)
 }
+function syncDirectoryPrices(l){
+ if(!directory.size||!l?.directoryTicks)return
+ for(const r of directory.values()){
+  r.price=null;r.live=false;r.stream=false;r.tick=null;r.source='Chart only'
+ }
+ for(const [s,tick,price] of l.directoryTicks){
+  const r=directory.get(s)
+  if(r)Object.assign(r,{stream:true,tick,price,live:!!tick,source:tick?'Live':'Waiting'})
+ }
+}
 async function syncCatalog(l){
  if(!l.directoryDate||directoryDate===l.directoryDate||directoryBusy||Date.now()<retryCatalog)return
  directoryBusy=true
  try{
   const data=await api('/api/catalog')
   if(data.date&&latestReport?.lens?.directoryDate===data.date){
-   directory=stockIndex(data.symbols);directoryDate=data.date;searchCache=null;renderCoverage()
+   directory=stockIndex(data.symbols);directoryDate=data.date;syncDirectoryPrices(rawDesk?.lens);searchCache=null;renderCoverage()
   }
  }catch{retryCatalog=Date.now()+15000}
  finally{directoryBusy=false}
 }
+function inWatch(){return tab===(geetha?'watchTab':'saved')}
+function watchRows(){
+ const byName=new Map(universe.map(q=>[q.s,q]))
+ return watch.map(s=>byName.get(s)||directory.get(s)||{s,cap:'NSE',source:'Subscribing…'})
+}
 function renderCoverage(changes){
  const term=$('find').value.trim(),cap=$('group').value
- const browsing=geetha&&!term&&!scanReady&&!universe.some(q=>q.setup)&&universe.length>0
+ const watching=inWatch()
+ $('watchInfo').hidden=!watching
+ $('group').hidden=watching
+ $('find').placeholder=watching?'Search all NSE stocks to add':'Search NSE symbol or company  /'
+ const pinned=watching?watchRows():[]
+ if(watching)text('watchCount',pinned.filter(r=>r.live).length+'/'+watch.length+' live · '+Math.min(400,rawDesk?.lens?.limit||100)+' max')
+ const browsing=!watching&&geetha&&!term&&!scanReady&&!universe.some(q=>q.setup)&&universe.length>0
  let list
  if(term){
   if(searchCache?.term!==term||searchCache.universe!==universe){
@@ -366,6 +400,8 @@ function renderCoverage(changes){
     latestReport?.lens?.directoryDate===undefined?'Tracked only · Update runner for NSE search':'Tracked only · Loading NSE directory'
   const hint=source+' · '+(results.length>80?'Top 80 of ':'')+results.length+' results · All tabs'
   if($('searchHint').textContent!==hint)text('searchHint',hint)
+ }else if(watching){
+  list=pinned
  }else if(browsing){
   list=universe.filter(q=>!cap||q.cap===cap)
   text('searchHint','Browse '+list.length+' tracked stocks · Stage results pending')
@@ -384,7 +420,7 @@ function renderCoverage(changes){
   }))
  }
  $('noStocks').hidden=!!list.length
- if(!list.length)text('noStocks',term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
+ if(!list.length)text('noStocks',term?(directory.size?'No active NSE match. Check the symbol or company name.':'No tracked match. NSE directory unavailable.'):watching?'Your watchlist is empty. Search by symbol or company and click ☆.':geetha?(scanReady?'No qualifying setups in this view':geethaMessage(scanG)):tab==='saved'?'Select ☆ in Tracked to save a stock.':tab==='preview'?'No live previews. Requires fresh trades and enough current peer prices.':tab==='matches'?(scanReady?'No active EMA20 setups':'Checking daily candles…'):'Waiting for index members')
  list.forEach((r,i)=>{
   const row=root.children[i],pin=row.firstChild,pick=row.lastChild
   if(changes instanceof Map&&!changes.has(r.s)&&row.dataset.s===r.s)return
@@ -398,7 +434,9 @@ function renderCoverage(changes){
   pin.textContent=saved?'★':'☆';pin.setAttribute('aria-pressed',String(saved))
   const note=pick.firstChild.lastChild
   const company=directory.get(r.s)?.name
-  note.textContent=breakout&&r.setup?r.setup.kind+' · '+r.setup.volume.toFixed(1)+'× vol':geetha&&r.setup?r.setup.stage+(r.setup.stage==='Rally'?' +'+r.setup.rally.toFixed(1)+'%':' · Pivot '+fmt(r.setup.pivot)):term&&company&&company!==r.s?company:r.preview?'Preview · EMA '+fmt(r.preview):r.cap+' · '+stamp(r);note.className=r.live?'green':''
+  note.textContent=watching&&!term?(r.stream===false?'Outside stream limit · ':'')+stamp(r):breakout&&r.setup?r.setup.kind+' · '+r.setup.volume.toFixed(1)+'× vol':geetha&&r.setup?r.setup.stage+(r.setup.stage==='Rally'?' +'+r.setup.rally.toFixed(1)+'%':' · Pivot '+fmt(r.setup.pivot)):term&&company&&company!==r.s?company:r.preview?'Preview · EMA '+fmt(r.preview):r.cap+' · '+stamp(r);note.className=r.live?'green':''
+  pick.lastChild.dataset.feed=r.live?'Live':r.source==='Chart only'?'':r.source==='Daily bar'?'Close':r.source==='Quote fetched'?'Quote':r.source||'Waiting'
+  pick.lastChild.title=stamp(r)
   pick.title=company||r.s
   note.title=stamp(r)
   const pct=change(r)
@@ -406,19 +444,22 @@ function renderCoverage(changes){
   pick.children[1].textContent=pct;pick.lastChild.textContent=r.source==='Chart only'?'Chart ›':fmt(r.price)
  })
 }
-for(const id of ['market','saved','preview','matches'])$(id).onclick=()=>{
- if(geetha&&($('tf').value!=='D'||reviewG)){selectedExit=null;$('tf').value='D';resetView()}
- tab=id;selectG=geetha
+for(const id of ['market','saved','preview','matches','watchTab'])$(id).onclick=()=>{
+ if(geetha&&(reviewG||id!=='watchTab'&&$('tf').value!=='D')){selectedExit=null;$('tf').value='D';resetView()}
+ tab=id;selectG=geetha&&!inWatch()
  if(!geetha)try{local?.setItem('desk-tab',id)}catch{}
  $('find').value='';$('group').value='';$('all').parentNode.scrollTop=0
  renderTabs();renderCoverage()
  const first=$('all').firstChild
- if(first&&(!geetha||universe.some(q=>q.setup))&&(reviewG||!$('all').querySelector('.selected')))choose(first.dataset.s)
+ if(first&&(inWatch()||!geetha||universe.some(q=>q.setup))&&(reviewG||!$('all').querySelector('.selected')))choose(first.dataset.s)
  if(first&&(!geetha||universe.some(q=>q.setup)))selectG=false
 }
 try{const t=local?.getItem('desk-tab');if(['market','saved','preview','matches'].includes(t))tab=t}catch{}
 function renderTabs(){
+ $('watchTab').hidden=!geetha
  if(geetha){
+  text('watchTab','Watchlist '+watch.length)
+  $('watchTab').setAttribute('aria-pressed',String(inWatch()))
   for(const [id,stage] of Object.entries(stages)){
    const count=universe.filter(q=>q.setup?.stage===stage).length
    text(id,stage+' '+(count||scanReady?count:'—'))
@@ -714,14 +755,17 @@ function track(l,now){
  text('sources',[rawDesk?.engine?'Stream engine · '+rawDesk.engine:'',l.historySource,l.archiveStatus].filter(Boolean).join(' · '))
 
  $('tracking').hidden=false
- universe=l.coverage;syncCatalog(l);watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events)
- const live=universe.filter(x=>x.live).length,snap=universe.filter(x=>['Snapshot','Quote fetched'].includes(x.source)).length
+ universe=l.coverage;syncDirectoryPrices(l);syncCatalog(l);watch=l.watch;events=l.exits;liveAlerts(l);renderTabs();renderExits(events)
+ const live=universe.filter(x=>x.live).length+(l.directoryTicks||[]).filter(q=>q[1]).length,snap=universe.filter(x=>['Snapshot','Quote fetched'].includes(x.source)).length
  $('switchPlan').hidden=l.limit!==100
+ const strategyRows=geetha?universe.filter(r=>r.setup):universe.filter(r=>r.cap!=='NSE')
+ const coverageLabel=geetha?(breakout?'Breakout Stocks':'Geetha'):'EMA20'
+ const currentFeed=coverageLabel+' · '+strategyRows.filter(r=>r.live).length+'/'+strategyRows.length+' live · '+strategyRows.filter(r=>r.stream).length+' requested'
  const counts=['Small','Mid'].map(c=>{
   const members=universe.filter(q=>q.cap===c)
   return c+' '+members.filter(q=>q.live).length+'/'+members.length
  })
- text('totals',`${l.limit===100?'Standard':'Prime'} · ${live} fresh · ${l.subscribed}/${l.tracked||l.total} requested · ${snap} snapshots\n${counts.join('   ·   ')} fresh · ${l.archiveStatus||'Details'} ›`)
+ text('totals',`${l.limit===100?'Standard':'Prime'} · ${live} fresh · ${l.subscribed}/${l.tracked||l.total} requested · ${snap} snapshots\n${currentFeed}\n${counts.join('   ·   ')} fresh · ${l.archiveStatus||'Details'} ›`)
  text('dates',['Small','Mid'].map(c=>c+' daily close '+(l.sessions[c]||'pending')).join(' · '))
  renderCoverage()
  const today=new Date((now+19800)*1000).toISOString().slice(0,10)
@@ -793,7 +837,7 @@ function summary(d){
 }
 function health(d){
  const l=d.lens
- const lines=[d.status,l.status+' · '+l.done+'/'+l.total+' stock histories',l.subscribed+' requested · '+l.coverage.filter(r=>r.live).length+' fresh trades']
+ const lines=[d.status,l.status+' · '+l.done+'/'+l.total+' stock histories',l.subscribed+' requested · '+(l.coverage.filter(r=>r.live).length+(l.directoryTicks||[]).filter(q=>q[1]).length)+' fresh trades']
  if(d.engine)lines.push('Independent FYERS + Java engine · '+d.engine+' · Buffer gaps '+(d.engineGaps||0))
  for(const cap of ['Small','Mid']){
   const group=l.coverage.filter(r=>r.cap===cap),last=l.sessions[cap]
@@ -996,7 +1040,7 @@ function display(d){
  $('workspace').hidden=false;$('empty').hidden=true
  if(!manual||(!universe.some(x=>x.s===chosen)&&!directory.has(chosen))){
   if(!chosen){try{const old=local?.getItem('desk-symbol');if(universe.some(q=>q.s===old)){chosen=old;manual=true}}catch{}}
-  const first=(manual&&universe.find(x=>x.s===chosen))||universe.find(r=>!geetha&&r.s===watch[0]&&tab==='saved')||universe.find(r=>r.s===rows[0]?.s&&tab==='matches')||universe.find(r=>r.s===chosen&&r.history)||universe.find(r=>r.history)||universe[0]
+  const first=(manual&&universe.find(x=>x.s===chosen))||universe.find(r=>inWatch()&&r.s===watch[0])||universe.find(r=>r.s===rows[0]?.s&&tab==='matches')||universe.find(r=>r.s===chosen&&r.history)||universe.find(r=>r.history)||universe[0]
   if(first&&first.s!==chosen){chosen=first.s;chartData=[];fetched=0}renderCoverage()
  }
  paint()
@@ -1016,6 +1060,13 @@ function updateTicks(ticks){
  if(rawDesk?.lens?.coverage&&rawDesk.lens.coverage!==universe)
   for(const r of rawDesk.lens.coverage)apply(r)
  for(const r of universe)apply(r)
+ if(rawDesk?.lens?.directoryTicks){
+  for(const q of rawDesk.lens.directoryTicks){
+   const next=changes.get(q[0])
+   if(next){q[1]=next.tick;q[2]=next.price}
+  }
+ }
+ for(const s of changes.keys())if(directory.has(s))apply(directory.get(s))
  if(changes.has(chosen))paint()
  renderCoverage(changes)
 }
@@ -1164,7 +1215,7 @@ function paint(){
    a.className=['stage','','green','red',value.includes('-')?'red':'green'][i]
    a.textContent=displayDate(value);return a
   }))
- }else text('levels',external?(watch.includes(r.s)?'Watch only · Outside EMA20 universe':'☆ Add to watchlist to request live ticks'):scanReady?'No active signal':'Checking history…')
+ }else text('levels',external?(r.stream||watch.includes(r.s)?'Outside strategy universe · '+stamp(r):'☆ Add to watchlist to request live ticks'):scanReady?'No active signal':'Checking history…')
  $('loading').hidden=!!r.bars.length
  if(!r.bars.length)text('loading',chartError||(!fetched||loading?'Loading candles…':'History unavailable · Retrying'))
  draw()
