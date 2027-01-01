@@ -523,7 +523,7 @@ function renderCoverage(){
  $('find').placeholder=watching?'Search all NSE stocks to add':'Search NSE symbol or company  /'
  const pinned=watching?watchRows():[]
  if(watching)text('watchCount',pinned.filter(r=>r.live).length+'/'+watch.length+' live · '+Math.min(400,rawDesk?.lens?.limit||100)+' max')
- const browsing=!inStrength()&&!watching&&geetha&&!term&&!scanReady&&!universe.some(q=>q.setup)&&universe.length>0
+ const browsing=!breakout&&!inStrength()&&!watching&&geetha&&!term&&!scanReady&&!universe.some(q=>q.setup)&&universe.length>0
  let list
  if(term){
   if(searchCache?.term!==term||searchCache.universe!==universe){
@@ -596,7 +596,9 @@ function renderCoverage(){
  }
  list.forEach((r,i)=>renderRow(r,root.children[i]))
 }
-for(const id of ['market','saved','preview','matches','watchTab','strengthTab','liveBreak','priceBreak'])$(id).onclick=()=>{
+for(const id of ['market','saved','preview','matches','watchTab','strengthTab','liveBreak','priceBreak'])$(id).onclick=()=>changeStage(id)
+$('stagePicker').onchange=()=>changeStage($('stagePicker').value)
+function changeStage(id){
  chartLaunch=null
  if(geetha&&(reviewG||id!=='watchTab'&&intraday())){selectedExit=null;if(intraday())$('tf').value='D';resetView()}
  tab=id;selectG=geetha&&!inWatch()&&!inStrength()
@@ -625,6 +627,13 @@ function renderTabs(){
    text(id,(breakout&&stage==='Breakout'?'Confirmed Breakout':stage)+' '+(count||scanReady?count:'—'))
    $(id).setAttribute('aria-pressed',String(tab===id))
   }
+  if(breakout){
+   for(const option of $('stagePicker').options){
+    const label=$(option.value).textContent
+    if(option.textContent!==label)option.textContent=label
+   }
+   if($('stagePicker').value!==tab)$('stagePicker').value=tab
+  }
   return
  }
  for(const [id,label,count] of [['market','Tracked',universe.length],['saved','Watchlist',watch.length],['preview','Preview',universe.filter(q=>q.preview).length],['matches','Plans',rows.length]]){
@@ -637,7 +646,7 @@ function expandStocks(on){
  button.setAttribute('aria-pressed',String(on))
  button.title=on?'Restore strategy controls':'Use the full sidebar for this list'
  button.textContent=on?'Show filters':'Expand list'
- $('listFind').placeholder=on?'Search '+($(tab).textContent||'this list').replace(/ (?:[0-9]+|—)$/,'')+'…':'Search this list…'
+ $('listFind').placeholder=on&&!breakout?'Search '+($(tab).textContent||'this list').replace(/ (?:[0-9]+|—)$/,'')+'…':'Search this list…'
 }
 $('expandList').onclick=()=>expandStocks($('expandList').getAttribute('aria-pressed')!=='true')
 function refreshList(){
@@ -1222,6 +1231,8 @@ function strategyUI(){
  $('strategy').value=breakout?'breakout':geetha?'geetha':'ema'
  $('breakoutTab').setAttribute('aria-pressed',String(breakout))
  $('breakoutRules').hidden=!breakout
+ $('stagePicker').hidden=!breakout;$('stageTabs').hidden=breakout
+ if(breakout)$('stagePicker').value=tab
  $('scanG').hidden=!geetha;$('stageTabs').classList.toggle('geetha',geetha)
  $('emaRules').hidden=geetha;$('geethaRules').hidden=!geetha||breakout
  text('ruleName',breakout?'Breakout Stocks':geetha?'VWAP - Geetha':'EMA20 pullback')
@@ -1248,6 +1259,7 @@ $('strategy').onchange=()=>{
  selectedExit=null;entryRequest++;lastLog='';searchCache=null;nextG=0
  text('notice','');$('listFind').value='';$('find').value='';$('group').value=''
  tab=breakout?'saved':geetha?'market':'matches';selectG=geetha
+ if(breakout)$('stagePicker').value=tab
  if(geetha){if(!higher())$('tf').value='D';$('marks').checked=true;resetView()}else{manual=false;chosen='';resetView()}
  if(rawDesk)display(rawDesk)
 }

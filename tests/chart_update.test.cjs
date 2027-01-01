@@ -353,3 +353,38 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(data.tradeLevels({setup:{...setup,signal:'2026-12-31',stage:'Breakout'}}).preview,false)
  assert.equal(data.tradeLevels({setup:{...setup,entry:102,stage:'Breakout',target:116}}).target,116)
 }
+
+// Exercise stage changes against real list rendering with an isolated dashboard.
+{
+ const ids=Object.fromEntries(Object.keys(elements).map(id=>[id,el()]))
+ for(const element of Object.values(ids))element.querySelector=()=>({...graph})
+ const root=ids.all
+ root.parentNode={}
+ root.replaceChildren=(...rows)=>{root.children=rows;root.firstChild=rows[0]}
+ root.querySelector=()=>null
+ ids.stagePicker.options=Array.from(html.split('id="stagePicker"')[1].split('</select>')[0].matchAll(/option value="(.*?)"/g),m=>({value:m[1]}))
+ const doc={...data.document,querySelector:()=>({...graph}),getElementById:id=>ids[id],createElement(){
+  const row=el(),pick=el()
+  row.firstChild=el();row.lastChild=pick
+  pick.firstChild={firstChild:el(),lastChild:el()};pick.children=[pick.firstChild,el(),el()];pick.lastChild=pick.children[2]
+  return row
+ }}
+ const desk=vm.createContext({...data,document:doc,location:{origin:'http://127.0.0.1:8765',hash:'#chart=ABC/D/breakout/market'}})
+ const execute=s=>vm.runInContext(s,desk)
+ for(const file of ['pairing','runner'])execute(fs.readFileSync('runner/web/'+file+'.js','utf8').replace(/\npoll\(\)\s*/,'\n'))
+ execute(`paint=()=>{};scanReady=true;universe=Array.from({length:51},(_,i)=>({s:'STOCK'+i,price:100,setup:{stage:i?'Price Break':'Base',kind:'Test'}}));renderTabs()`)
+ assert.equal(ids.stagePicker.options.length,8)
+ assert.equal(ids.stagePicker.options[5].textContent,'Price Break 50')
+ assert.equal(ids.stageTabs.hidden,true)
+ ids.stagePicker.value='priceBreak';ids.stagePicker.onchange()
+ assert.equal(root.children.length,50)
+ assert.equal(execute('chosen'),'STOCK1')
+ ids.listFind.value='stock50';ids.listFind.oninput()
+ assert.equal(root.children.length,1)
+ assert.equal(root.firstChild.dataset.s,'STOCK50')
+ assert.equal(ids.listCount.textContent,'1 / 50')
+ ids.stagePicker.value='market';ids.stagePicker.onchange()
+ assert.equal(ids.listFind.value,'')
+ assert.equal(root.firstChild.dataset.s,'STOCK0')
+ console.log('Breakout dropdown, row counts, scoped search and stage switch passed')
+}
