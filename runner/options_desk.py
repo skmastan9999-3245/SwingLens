@@ -177,14 +177,14 @@ class Desk:
             # Bound the lookback and split requests to keep date windows small.
             dates=set()
             end=today-timedelta(days=1)
-            for _ in range(5):
+            for _ in range(6):
                 start=end-timedelta(days=94)
                 result=await fetch(api.expiry_dates,date_format='1',range_from=str(start),range_to=str(end))
                 items=result.get('data',{}).get('expiry_dates',{}).get('options',[])
                 dates.update(d for d in items if str(start)<=d<=str(end))
                 if len(dates)>=int(q.get('count',1)):break
                 end=start-timedelta(days=1)
-            self.expiries=sorted(dates,reverse=True)[:60]
+            self.expiries=sorted(dates,reverse=True)[:72]
             return dict(dates=self.expiries)
         date=q.get('date')
         if date not in self.expiries or date>=str(today):raise ValueError()
@@ -211,7 +211,9 @@ class Desk:
             legs=[]
             for symbol in set(symbols):
                 match=re.fullmatch(r'NSE:NIFTY\d{2}(?:[A-Z]{3}|[1-9OND]\d{2})(\d+)(CE|PE)',symbol)
-                if match:legs.append(dict(s=symbol,strike=int(match[1]),side=match[2]))
+                # Some dates list only distant long-dated strikes.
+                if match and abs(int(match[1])/under[0][1]-1)<=.01:
+                    legs.append(dict(s=symbol,strike=int(match[1]),side=match[2]))
             legs.sort(key=lambda x:(abs(x['strike']-under[0][1]),x['strike'],x['s']))
             chosen=[r for side in ('CE','PE') for r in [x for x in legs if x['side']==side][:3]]
             self.replay_symbols[date]={r['s'] for r in chosen}

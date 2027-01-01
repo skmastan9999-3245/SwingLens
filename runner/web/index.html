@@ -187,8 +187,8 @@ Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target 
 <label>Lot through 30 Dec 2025 <input type="number" min="1" value="75" id="opEarlyLot"></label>
 <label>Later lot <input type="number" min="1" value="65" id="opLateLot"></label>
 <button id="opHistory" class="primary">Run FYERS backtest</button><button id="opDemo">Try demo</button><button id="opCancel" hidden>Stop</button></div>
-<small>Expiry days only · three calls and three puts nearest the opening index. Relative gamma within that sample. 1m close → next open, completed 5m volume, no historical bid/ask check. Stop first on ties. Time exit 15:15 IST. Verify lot sizes, costs and risk settings. Allow up to 6 expired intraday requests per expiry plus index and lookup calls. Loaded contracts are reused until page reload.</small>
-<p id="opProgress" role="status"></p>
+<small>Expiry days only · up to three calls and puts each within 1% of the opening index. Relative gamma within that sample. 1m close → next open, completed 5m volume, no historical bid/ask check. Stop first on ties. Time exit 15:15 IST. Verify lot sizes, costs and risk settings. Allow up to 6 expired intraday requests per expiry plus index and lookup calls. Large runs take several minutes. Stop keeps completed results. Run again to reuse data until page reload.</small>
+<progress id="opMeter" hidden aria-label="Expiry progress" style="width:100%"></progress><p id="opProgress" role="status"></p>
 <div id="opPlayer" hidden>
 <div class="opBar"><select id="opSession" aria-label="Replay session"></select><select id="opLeg" aria-label="Replay contract"></select>
 <button id="opPlay">Play</button><button id="opNext">Next trade</button>
@@ -208,4 +208,4 @@ Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target 
 <div id="opResults"></div></details>
 <details><summary>Paper journal</summary><div id="opLog"></div></details>
 </section></div></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk31"></script><script src="/ui/option-model.js?v=replay1"></script><script src="/ui/options.js?v=replay1"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk32"></script><script src="/ui/option-model.js?v=replay2"></script><script src="/ui/options.js?v=replay2"></script></body></html>

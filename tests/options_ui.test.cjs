@@ -116,7 +116,7 @@ const flush=()=>new Promise(r=>setImmediate(r))
  assert.match($('opEvent').textContent,/Target/)
  assert.equal($('opLog').children.length,1)
  // Exercise all 60 sessions and re-run without downloading unchanged contracts.
- const dates=Array.from({length:60},(_,i)=>new Date(Date.UTC(2026,11,29-7*i)).toISOString().slice(0,10))
+ const dates=Array.from({length:60},(_,i)=>new Date(Date.UTC(2026,11,22-7*i)).toISOString().slice(0,10))
  let legs=0
  data.api=async(path,method,q)=>{
   if(q.op==='gamma-dates')return {dates}
@@ -132,6 +132,35 @@ const flush=()=>new Promise(r=>setImmediate(r))
   assert.equal(legs,6*count)
  }
  assert.equal($('opLog').children.length,1)
+ // Reproduce a far-only expiry, a missing contract and Stop mid-request.
+ const log=[]
+ let stall=true
+ data.api=async(path,method,q,stream,signal)=>{
+  log.push(q.symbol||q.op)
+  if(q.op==='gamma-dates')return {dates:['2026-12-31','2026-12-29']}
+  const start=Date.parse(q.date+'T03:45:00Z')/1000
+  const under=Array.from({length:375},(_,i)=>[start+i*60,25260,25265,25255,25260+i/100,0])
+  if(q.op==='gamma-session')return {under,legs:[0,1,2].map(i=>({s:q.date+'-'+i,side:'CE',strike:(q.date==='2026-12-31'?29000:25200)+i*50}))}
+  if(stall&&q.symbol.endsWith('-1'))return new Promise((_,reject)=>{
+   signal.addEventListener('abort',()=>reject(Error('abort')))
+  })
+  return {bars:q.symbol.endsWith('-0')?[]:under.map(b=>[...b.slice(0,5),100,.001])}
+ }
+ $('opSessions').value=1
+ const pending=$('opHistory').onclick()
+ await flush()
+ assert.match($('opProgress').textContent,/2\/3/)
+ $('opCancel').onclick()
+ await pending
+ assert.match($('opProgress').textContent,/Stopped/)
+ assert.equal($('opHistory').disabled,false)
+ stall=false
+ await $('opHistory').onclick()
+ assert.match($('opProgress').textContent,/1\/1 sessions.*1 skipped/)
+ assert.equal(log.filter(s=>s==='2026-12-29-0').length,1)
+ assert(!log.some(s=>s.startsWith('2026-12-31-')))
+ assert.equal($('opLeg').children.length,2)
+ assert.doesNotMatch($('opEvent').textContent,/Premium missing/)
  $('optDesk').onclose();writer.close()
  console.log('Option desk simulation passed')
 })()

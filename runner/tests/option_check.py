@@ -84,6 +84,11 @@ async def replay_test():
     assert len(result['legs'])==6 and result['legs'][0]['strike']==25000
     leg=dict(op='gamma-leg',date=day,symbol=result['legs'][0]['s'])
     assert [r[6] for r in (await d.get(lens,leg))['bars']]==[None,.002]
+    class FarOnly(Replay):
+        async def request(self,fn,args):
+            if fn==2:return dict(s='ok',data=dict(contracts=dict(options=['NSE:NIFTY26DEC29000CE'])))
+            return await super().request(fn,args)
+    assert not (await d.get(FarOnly(),dict(op='gamma-session',date=day)))['legs']
     try:await d.get(lens,dict(leg,symbol='NSE:NIFTY26DEC24500PE'))
     except ValueError:pass
     else:raise AssertionError('Unexpected contract')

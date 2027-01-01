@@ -3,7 +3,7 @@ const openOptions=(()=>{
  const m=OptionModel,el=id=>$('op'+id),desk=$('optDesk'),put=(id,v)=>text('op'+id,v)
  const value=id=>el(id).value,f=x=>Number.isFinite(x)?x.toLocaleString('en-IN',{maximumFractionDigits:2}):'—'
  const stamp=t=>displayDate(new Date((t+19800)*1000).toISOString().slice(0,16).replace('T',' '))
- const call=q=>api('/api/options','POST',q).then(r=>{if(r.error)throw Error(r.error);return r})
+ const call=(q,signal)=>api('/api/options','POST',q,undefined,signal).then(r=>{if(r.error)throw Error(r.error);return r})
  const message=e=>e.status?'Update the Windows runner and check pairing.':e.message
  let chain,row,bars,signal,position,history=[],quote,context,serial=0,busy=false,checking=false,ready=false
  let pending=false,chainDue=0,barDue=0,heartbeat=0,storageOK=false
@@ -369,7 +369,7 @@ const openOptions=(()=>{
  function disconnect(){
   channel?.abort();channel=null
  }
- desk.onclose=()=>{cancelled=true;stopPlay();stopGamma();if(!position)disconnect()}
+ desk.onclose=()=>{cancelRun();stopPlay();stopGamma();if(!position)disconnect()}
  function receive({ticks,now,forming={}}){
   heartbeat=Date.now()
   now=Math.max(now,Math.floor(heartbeat/1000))
@@ -510,6 +510,7 @@ const openOptions=(()=>{
  }
  // Historical sessions never enter the live quote, order or paper journal paths.
  const historyCache=new Map()
+ let inflight
  let sessions=[],running=false,cancelled=false,playTimer,source=''
  const stopPlay=()=>{if(playTimer)clearInterval(playTimer);playTimer=null;put('Play','Play')}
  const selectedSession=()=>sessions[+value('Session')]
@@ -519,7 +520,9 @@ const openOptions=(()=>{
   const t=d.under[+value('Minute')][0],leg=d.legs[+value('Leg')]
   const visible=rows=>rows.filter(b=>b[0]<=t)
   const p=visible(leg.bars),last=p.at(-1)
-  chart('IndexReplay',visible(d.under));chart('LegReplay',p)
+  chart('IndexReplay',visible(d.under))
+  chart('LegReplay',last?.[0]===t?p:[])
+  if(last?.[0]!==t)put('LegReplayLabel','No premium candle at this minute')
   const a=d.events.find(a=>a.s===leg.s&&a.t<=t&&!(d.trades.find(b=>b.t===a.t)?.end<t))
   const exit=d.trades.find(a=>a.s===leg.s&&a.end===t)
   const state=d.unresolved===leg.s&&a&&!last?.[5]?'Unresolved':exit?'Exit · '+exit.reason+' ₹'+f(exit.exit)+' · Net ₹'+f(exit.pnl):a?'BUY ₹'+f(a.entry)+' · SL '+f(a.sl)+' · target '+f(a.target):'Watching'
@@ -532,7 +535,9 @@ const openOptions=(()=>{
   if(!d)return
   el('Leg').replaceChildren(...d.legs.map((a,i)=>new Option(a.s,i)))
   el('Leg').value='0'
-  el('Minute').max=d.under.length-1;el('Minute').value=0
+  el('Minute').max=d.under.length-1
+  const first=d.legs[0].bars.find(b=>b[6]>0)||d.legs[0].bars[0]
+  el('Minute').value=Math.max(0,d.under.findIndex(b=>b[0]>=first[0]))
   frame()
  }
  el('Session').onchange=selectSession
@@ -609,7 +614,11 @@ const openOptions=(()=>{
   }
   return {date:'2026-12-29',under,legs}
  }
- el('Cancel').onclick=()=>{cancelled=true;put('Progress','Stopping after current request…')}
+ function cancelRun(){
+  cancelled=true
+  inflight?.abort()
+ }
+ el('Cancel').onclick=cancelRun
  async function runHistory(demo){
   if(running||armed||position)return
   const cfg=config(),early=+value('EarlyLot'),late=+value('LateLot')
@@ -621,35 +630,67 @@ const openOptions=(()=>{
   el('Player').hidden=true;el('Report').replaceChildren()
   el('History').disabled=el('Demo').disabled=true;el('Cancel').hidden=false
   render()
-  let status='',omitted=0
-  const count=demo?1:+value('Sessions')
+  let status='',stage='',timer,started=Date.now(),timedOut=false
+  const count=demo?1:+value('Sessions'),skips=[]
+  const meter=el('Meter')
+  meter.max=count;meter.value=0;meter.hidden=demo
+  function progress(){
+   const sec=Math.floor((Date.now()-started)/1000)
+   put('Progress',sessions.length+'/'+count+' loaded · '+skips.length+' skipped · '+stage+' · '+Math.floor(sec/60)+'m '+sec%60+'s')
+   timer=setTimeout(progress,1000)
+  }
+  async function request(q,label){
+   if(cancelled)throw Error('Stopped')
+   stage=label
+   clearTimeout(timer);progress()
+   const ctl=inflight=new AbortController()
+   const limit=setTimeout(()=>{timedOut=true;ctl.abort()},45000)
+   try{
+    const data=await call(q,ctl.signal)
+    if(cancelled||timedOut)throw Error('Interrupted')
+    return data
+   }finally{clearTimeout(limit);inflight=null}
+  }
   try{
-   put('Progress','Loading NIFTY expiries…')
-   const dates=demo?['2026-12-29']:(await call({op:'gamma-dates',count})).dates.slice(0,count)
+   // Keep a few extra dates for expiries without tradable near-money history.
+   const dates=demo?['2026-12-29']:(await request({op:'gamma-dates',count:count+Math.min(12,Math.ceil(count/5)+1)},'Loading NIFTY expiries')).dates
    for(const date of dates){
-    if(cancelled)break
-    put('Progress',date+' · '+sessions.length+' loaded · '+omitted+' unavailable · '+count+' requested')
-    const cached=historyCache.get(date)
-    const d=demo?demoSession():cached||await call({op:'gamma-session',date})
-    if(!d.under.length||!d.legs.length){omitted++;continue}
-    if(!demo&&!cached)for(const r of d.legs){
-     if(cancelled)break
-     r.bars=(await call({op:'gamma-leg',date,symbol:r.s})).bars
-    }
-    if(cancelled)break
-    if(!demo&&!cached&&d.legs.every(r=>r.bars.some(b=>b[6]>0))){
-     if(historyCache.size>=60)historyCache.delete(historyCache.keys().next().value)
+    if(cancelled||sessions.length>=count)break
+    let d=historyCache.get(date)
+    if(demo)d=demoSession()
+    else if(!d){
+     d=await request({op:'gamma-session',date},date+' · Index and strike lookup')
+     // Also protect browsers still connected to a 3.0.56 runner.
+     d.legs=d.legs.filter(r=>Math.abs(r.strike/d.under[0]?.[1]-1)<=.01)
+     if(!d.under.length||!['CE','PE'].some(side=>d.legs.filter(r=>r.side===side).length>=2)){
+      skips.push(date+' · No comparable near-ATM strikes');continue
+     }
+     if(historyCache.size>=72)historyCache.delete(historyCache.keys().next().value)
      historyCache.set(date,d)
     }
+    if(!demo)for(const [i,r] of d.legs.entries()){
+     if(r.bars)continue
+     const part=await request({op:'gamma-leg',date,symbol:r.s},date+' · '+(i+1)+'/'+d.legs.length+' · '+r.s)
+     r.bars=part.bars
+    }
+    if(cancelled)break
+    const legs=d.legs.filter(r=>r.bars.some(b=>b[6]>0))
+    if(!legs.length){skips.push(date+' · No premium with gamma');historyCache.delete(date);continue}
     const lot=date<='2025-12-30'?early:late
-    sessions.push({...d,...m.gammaReplay({...d,date},{...cfg,lot})})
+    const result=m.gammaReplay({...d,legs,date},{...cfg,lot})
+    if(!result.coverage){skips.push(date+' · No aligned gamma peers');historyCache.delete(date);continue}
+    sessions.push({...d,legs,...result})
+    meter.value=sessions.length
    }
-   status=cancelled?'Stopped':sessions.length!==count?'Partial coverage':!demo&&sessions.some(d=>!d.coverage||d.unresolved||d.missing||d.legs.length<6)?'Loaded with gaps':'Complete'
-  }catch(e){status='Incomplete · '+message(e)}
+   status=cancelled?'Stopped':sessions.length!==count?'Partial coverage':!demo&&sessions.some(d=>d.unresolved||d.missing||d.legs.length<6)?'Loaded with gaps':'Complete'
+  }catch(e){status=cancelled?'Stopped':timedOut?'Timed out · '+stage+' · Run again to resume':'Incomplete · '+stage+' · '+message(e)}
   finally{
+   clearTimeout(timer);meter.hidden=true
    running=false;el('History').disabled=el('Demo').disabled=false;el('Cancel').hidden=true
-   put('Progress',status+' · '+sessions.length+'/'+count+' sessions · '+source)
-   report(cfg);render()
+   put('Progress',status+' · '+sessions.length+'/'+count+' sessions · '+source+(skips.length?' · '+skips.length+' skipped · '+skips.slice(0,2).join(' · '):''))
+   if(sessions.length)report(cfg)
+   else put('Report',cancelled?'Run again to resume.':'No usable sessions. Check FYERS history access or try demo.')
+   render()
   }
  }
  el('Replay').ontoggle=()=>{if(!el('Replay').open)stopPlay();else if(!el('Player').hidden)frame()}
