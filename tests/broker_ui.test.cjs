@@ -189,3 +189,24 @@ for(const mode of ['','1']){
  const trade={s:'TEST',signal:'2024-01-01',opened:'2024-01-02',entry:100}
  assert.equal(ctx.verifiedTrades('TEST',[trade,trade,{s:'TEST',stage:'Ready'},{...trade,s:'OTHER'}]).length,1)
 }
+
+async function chartSwitchTest(){
+ const desk=fs.readFileSync('runner/web/runner.js','utf8'),pending=[]
+ const app={AbortController,AbortSignal,epoch:1,rawDesk:null,chosen:'A',connected:false,
+  $:()=>({value:'D'}),intraday:()=>false,chartData:[],loading:false,fetched:0,chartError:'',
+  api:(path,m,p,stream,signal)=>new Promise(resolve=>pending.push({path,signal,resolve}))}
+ vm.runInNewContext(desk.slice(desk.indexOf('let paging=false'),desk.indexOf('function renderTicker(')),app)
+ const first=app.loadChart('A')
+ app.cancelChart();app.chosen='B'
+ const second=app.loadChart('B')
+ assert.equal(pending.length,2)
+ assert(pending[0].signal.aborted)
+ pending[0].resolve({bars:[['A']]});await first
+ assert(app.loading);assert.equal(app.chartData.length,0)
+ pending[1].resolve({bars:[['B']]});await second
+ assert.equal(app.chartData[0][0],'B')
+ app.cancelChart();app.fetched=0;app.chartData=[]
+ await app.loadChart('B')
+ assert.equal(pending.length,2);assert.equal(app.chartData[0][0],'B')
+}
+chartSwitchTest().catch(e=>{console.error(e);process.exitCode=1})

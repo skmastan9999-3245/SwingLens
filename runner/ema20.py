@@ -1,6 +1,7 @@
 """One daily setup. All FYERS data stays on the paired computer."""
 import asyncio, csv, io, json, math, os, time, urllib.request, sqlite3
 from collections import Counter
+from contextlib import nullcontext
 from datetime import datetime,timedelta
 from statistics import mean
 from feeds import DATA, ROOT
@@ -688,7 +689,10 @@ class Lens:
     async def chart_history(self,s,source,interval,before=''):
         """Extend only this chart. Never seed strategy calculations with chart pages."""
         if not source:return {'bars':[]}
-        async with self.chart_lock:
+        # Daily snapshots never await I/O. Read the last committed archive
+        # without queuing behind minute downloads or older chart pages.
+        snapshot = interval == 'D' and not before
+        async with (nullcontext() if snapshot else self.chart_lock):
             recent=list(source)
             archive=self.chart_archive.get(s,[])
             # Keep the overlapping anchor in the cache to detect a price adjustment.

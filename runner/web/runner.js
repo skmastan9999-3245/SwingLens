@@ -319,6 +319,7 @@ function message(title,hint,action=''){
  $('workspace').hidden=true;$('empty').hidden=false
  $('login').hidden=action!=='login'
  text('title',title);text('hint',hint);previous='';rows=[];current=null
+ candleCache.clear();cancelChart();fetched=0;chartError=''
  universe=[];events=[];watch=[];chosen='';chartData=[];manual=false;renderCoverage();text('notice','');$('reports').close();$('help').close()
 }
 function offline(reason){
@@ -327,7 +328,7 @@ function offline(reason){
  text('transport','')
  $('tracking').hidden=true
  if(reason.includes('valid pairing'))sending=null
- viewId++;paging=false;closeInk();connected=false;update=null;versions();$('connect').hidden=true;text('runner','Runner offline ▾');$('stop').disabled=true
+ closeInk();connected=false;update=null;versions();$('connect').hidden=true;text('runner','Runner offline ▾');$('stop').disabled=true
  $('breakoutTab').hidden=true;text('state','Runner offline');text('feed','');text('updated','Daily signals · IST')
  if(sending){
   message('Updating SwingLens','Waiting for your runner to reconnect in this tab…')
@@ -1428,7 +1429,7 @@ function extendLeft(all=false,pan=null){
  const keepWidth=width
  void (async()=>{
   try{
-   const data=await api('/api/chart?symbol='+encodeURIComponent(s)+'&interval='+tf+'&before='+encodeURIComponent(before))
+   const data=await chartRequest('/api/chart?symbol='+encodeURIComponent(s)+'&interval='+tf+'&before='+encodeURIComponent(before))
    if(view!==viewId||!connected||s!==chosen||tf!==$('tf').value)return
    if(data.error||data.historyNote)throw Error(data.historyNote||data.error)
    if(data.more===undefined)throw Error('Use Runner → Update for earlier candles')
@@ -1456,19 +1457,43 @@ function extendLeft(all=false,pan=null){
   }
  })()
 }
+const candleCache=new Map()
+let chartController=null
+function cancelChart(){
+ viewId++;paging=loading=false;queuedPage=null
+ chartController?.abort();chartController=null
+}
+function chartRequest(path){
+ if(typeof AbortController==="undefined"||!AbortSignal.any)return api(path)
+ chartController=new AbortController()
+ const signal=AbortSignal.any([chartController.signal,AbortSignal.timeout(20000)])
+ return api(path,'GET',undefined,undefined,signal)
+}
 async function loadChart(s){
  const tf=$('tf').value
- if(!s||paging||loading||Date.now()-fetched<(chartError?30000:intraday()?60000:chartData.length?10000:2000))return
+ if(!s||paging||loading)return
+ const key=[epoch,s,tf,rawDesk?.lens?.asof].join('|')
+ const cached=candleCache.get(key)
+ if(!chartData.length&&!fetched&&cached&&Date.now()-cached.at<10000){
+  chartData=cached.bars;fetched=cached.at;return
+ }
+ if(Date.now()-fetched<(chartError?30000:intraday()?60000:chartData.length?10000:2000))return
  loading=true
- const version=epoch
+ const version=epoch,view=viewId
+ const active=()=>view===viewId&&chosen===s&&version===epoch&&tf===$('tf').value
  try{
-  const data=await api('/api/chart?symbol='+encodeURIComponent(s)+'&interval='+tf)
-  if(chosen===s&&version===epoch&&tf===$('tf').value){
+  const data=await chartRequest('/api/chart?symbol='+encodeURIComponent(s)+'&interval='+tf)
+  if(active()){
    if(data.bars.length||!chartData.length)chartData=data.bars
    chartError=data.error||'';fetched=Date.now()
+   if(!chartError&&data.bars.length&&!intraday()){
+    if(candleCache.size>=32)candleCache.delete(candleCache.keys().next().value)
+    candleCache.set(key,{bars:data.bars,at:fetched})
+   }
   }
- }catch{if(chosen===s&&version===epoch&&tf===$('tf').value){fetched=Date.now();chartError='History request failed'}}
- finally{loading=false}
+ }catch{if(active()){fetched=Date.now();chartError='History request failed'}}
+ finally{if(view===viewId)loading=false}
+ if(!active())return
  const queued=queuedPage;queuedPage=null
  if(queued?.view===viewId)extendLeft(queued.all,queued.pan)
  if(connected&&!$('tracking').hidden)paint()
@@ -1574,7 +1599,7 @@ function resetView(){
  width=openingWidth()
  periodStudy=null
  pastKey='';pastTrades=[];pastBases=[];reviewG=null
- viewId++;paging=false;retryOlder=0;oldest='';text('historyState','')
+ cancelChart();retryOlder=0;oldest='';text('historyState','')
  closeInk()
  chartData=[];fetched=offset=0;fitPrice();hover=-1;editing=drag=draft=null;chartError=''
 }

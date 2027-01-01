@@ -740,7 +740,11 @@ run(feed,engine=True)
             lens=SimpleNamespace(ticker=lambda s:'NSE:'+s+'-EQ',chart_archive={},chart_lock=asyncio.Lock(),api=SimpleNamespace(history=None),request=req)
             async def get(before,interval='D'):
                 return await Lens.chart_history(lens,'TEST',data,interval,before)
+            async with lens.chart_lock:
+                self.assertEqual([b[:6] for b in (await asyncio.wait_for(get(''),.5))['bars']],data)
             first=await get(data[0][0])
+            async with lens.chart_lock:
+                self.assertEqual((await asyncio.wait_for(get(''),.5))['bars'],first['bars'])
             self.assertEqual([b[:6] for b in first['bars']],[bar(480),bar(400),*data])
             self.assertEqual(data,[bar(344),bar(343)])
             self.assertEqual(first,await get(data[0][0]))
