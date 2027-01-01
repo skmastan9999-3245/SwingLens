@@ -375,6 +375,35 @@ async def historical_market(lens,bars,market):
         lens.geetha_archive=market
     return market
 
+async def prior_sessions(lens,s,anchor):
+    """Read chart-only lookback for the first visible bar, on the same price basis."""
+    import sqlite3
+    from ema20 import candles,Pause
+    key=(s,tuple(anchor))
+    if not hasattr(lens,'replay_warm'):lens.replay_warm={}
+    cache=lens.replay_warm
+    if key in cache:return cache[key]
+    high=date.fromisoformat(anchor[0])
+    low=high-timedelta(days=365)
+    warm=[]
+    archive=getattr(lens,'archive',None)
+    if archive:
+        try:warm=await asyncio.to_thread(archive.older,s,anchor,low)
+        except (OSError,ValueError,RuntimeError,sqlite3.Error):pass
+    if not warm or warm[0][0]>str(high-timedelta(days=360)):
+        try:
+            result=await lens.request(lens.api.history,dict(symbol=lens.ticker(s),resolution='D',
+                date_format='1',range_from=str(low),range_to=str(high),cont_flag='1'))
+            rows=candles(result.get('candles',[]))
+            if rows and rows[-1]==anchor and len(rows)>len(warm)+1:
+                warm=rows[:-1]
+        except (ValueError,TypeError,AttributeError,KeyError,OSError,RuntimeError,Pause):pass
+    if warm and warm[0][0]<=str(high-timedelta(days=360)):
+        if len(cache)>=32:cache.pop(next(iter(cache)))
+        cache[key]=warm
+    return warm
+
+
 async def history(lens,s,markers=False):
     from ema20 import chart_bars
     if not lens or not lens.known(s) or not lens.api:return {'error':'Select a known NSE symbol'}
@@ -386,21 +415,12 @@ async def history(lens,s,markers=False):
         if not source and s not in lens.caps:source=await lens.history(lens.api,s,datetime.now(IST))
         source=[r for r in source if r[0]<=lens.last]
         if not source:return {'error':'Daily history unavailable'}
-        page=await lens.chart_history(s,source,'D',source[0][0])
-        b=[r[:6] for r in page['bars']]
-        if page['historyNote'] or not b or b[0][0]>str(date.fromisoformat(b[-1][0])-timedelta(days=364)):
-            return {'error':'Insufficient aligned 52-week history'}
-        # On the oldest chart page load warm-up data only for indicator calculations.
-        shown=b
-        if b[0][0]<=str(date.fromisoformat(lens.last)-timedelta(days=5*365-10)):
-            try:
-                from ema20 import candles
-                high=date.fromisoformat(b[0][0])
-                res=await lens.request(lens.api.history,dict(symbol=lens.ticker(s),resolution='D',
-                    date_format='1',range_from=str(high-timedelta(days=365)),range_to=str(high),cont_flag='1'))
-                warm=candles(res.get('candles',[]))
-                if warm and warm[-1]==b[0]:b=warm[:-1]+b
-            except Exception:pass
+        page=await lens.chart_history(s,source,'D')
+        shown=[r[:6] for r in page['bars'] if r[0]<=lens.last]
+        if not shown:return {'error':'Daily history unavailable'}
+        warm=await prior_sessions(lens,s,shown[0])
+        b=warm+shown
+        partial=b[0][0]>str(date.fromisoformat(shown[0][0])-timedelta(days=364))
         if len(b)<221:return {'error':'Need 221 or more sessions for breakout replay'}
         market=await historical_market(lens,b,market)
         cap=lens.caps.get(s,'NSE')
@@ -412,7 +432,7 @@ async def history(lens,s,markers=False):
             await asyncio.to_thread(lens.scans.write,slot,key,records)
         records=[p for p in records if p['review']>=shown[0][0]]
         if markers:
-            return dict(records=records,partial=min(market)>b[157][0])
+            return dict(records=records,partial=partial or min(market)>b[157][0])
         return dict(bars=chart_bars(shown,'D'),records=records,benchmarkFrom=min(market),
-                    partial=min(market)>b[157][0])
+                    partial=partial or min(market)>b[157][0])
     except Exception:return {'error':'Earlier candles unavailable. Retry after the scan finishes.'}

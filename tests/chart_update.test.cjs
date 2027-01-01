@@ -133,6 +133,30 @@ const run=s=>vm.runInContext(s,data)
  elements.strategy.value='ema';elements.strategy.onchange()
  assert.equal(run('pastBases.length'),0)
  assert.equal(run('breakout'),false)
+ run(`geetha=true;breakout=false;rawDesk={lens:{asof:fixture[119][0],coverage:[{s:'TEST',price:100,prev:90}]}};
+   universe=[{...rawDesk.lens.coverage[0]}];renderCoverage=()=>{};chosen='TEST';
+   chartData=structuredClone(fixture);$('tf').value='D'
+   paint=()=>liveBar({...universe[0],bars:chartData})
+   updateTicks([['TEST',Date.parse(fixture[119][0]+'T06:00:00Z')/1000,225]])`)
+ assert.equal(run("chartData.at(-1)[4]"),225)
+ assert.equal(run("chartData.at(-1)[2]"),225)
+ assert.equal(run("rawDesk.lens.coverage[0].price"),225)
+ assert.equal(run("universe[0].live"),true)
+ assert.equal(run(`(()=>{
+   const pos=new Map(fixture.map((r,i)=>[r[0],i]))
+   const p=(l,h,r)=>({start:[fixture[l][0],100],peak:[fixture[h][0],125],asof:fixture[r][0],stage:'Consolidation'})
+   const now=p(63,91,110)
+   const picks=visibleBases([p(1,12,24),p(60,84,101),now],pos,120,now)
+   return picks.length===2&&picks[0].p===now&&picks[1].lo===1
+ })()`),true)
+ assert.equal(run(`(()=>{
+   const bars=structuredClone(fixture)
+   bars[30][2]=150
+   const early=priceOutlines(bars,bars[34][0])
+   const late=priceOutlines(bars,bars[40][0])
+   return !early.length&&late.length===1&&late[0].priceOnly&&!late[0].signal&&late[0].asof===bars[40][0]
+ })()`),true)
+ console.log('Streamed price, daily candle, non-overlapping history and price-only cutoff passed')
  console.log('Drag at left boundary added earlier candles in one request, preserving zoom')
  console.log('Single-click update, version binding, cancellation, busy/reconnect, drawing hit, edit, delete and undo passed')
 })().catch(e=>{console.error(e);process.exitCode=1})

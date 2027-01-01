@@ -6,6 +6,21 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_replay_warmup_matches_anchor(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from geetha import prior_sessions
+        anchor=['2026-01-01',10,11,9,10,100]
+        warm=[['2025-01-01',9,10,8,9,200]]
+        older=Mock(return_value=warm)
+        lens=SimpleNamespace(archive=SimpleNamespace(older=older))
+        for _ in range(2):
+            self.assertEqual(asyncio.run(prior_sessions(lens,'TEST',anchor)),warm)
+        self.assertEqual(older.call_count,1)
+        older.return_value=[]
+        self.assertEqual(asyncio.run(prior_sessions(lens,'TEST',anchor[:-1]+[200])),[])
+        self.assertEqual(older.call_count,2)
+
     def test_breakout_stocks_daily_and_replay(self):
         import breakout
         from datetime import date,timedelta

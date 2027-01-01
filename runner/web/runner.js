@@ -536,7 +536,10 @@ function showPast(symbol){
    const result=await api(path)
    if(pastKey!==key||isG!==geetha||symbol!==chosen)return
    const items=isG?result.records:result.replay?.exits
-   if(!paging&&(result.partial||result.replay?.partial))text('historyState','Partial replay · Waiting for aligned history')
+   if(!paging){
+    if(result.partial||result.replay?.partial)text('historyState','Partial replay · Waiting for aligned history')
+    else if(items&&$('historyState').textContent.startsWith('Partial replay'))text('historyState','From '+chartData[0][0])
+   }
    if(!items)throw Error()
    pastTrades=verifiedTrades(symbol,items)
    pastBases=isG?items.filter(t=>t.s===symbol&&t.asof&&t.peak&&!t.opened):[]
@@ -544,7 +547,10 @@ function showPast(symbol){
    if(replayCache.size>=80)replayCache.delete(replayCache.keys().next().value)
    replayCache.set(key,{items:pastTrades,bases:pastBases,until:pastRetry})
    draw()
-  }catch{if(pastKey===key)pastRetry=Date.now()+120000}
+  }catch{if(pastKey===key){
+   pastRetry=Date.now()+30000
+   if(!paging)text('historyState','Partial replay · Retrying')
+  }}
  },45)
 }
 function focusTrade(t,bars){
@@ -906,7 +912,7 @@ function geethaLens(l){
  void loadGeetha()
  const g=scanG||{},plans=g.rows||[],watching=g.watching||[]
  const setups=new Map([...plans,...watching].map(p=>[p.s,p]))
- const summary=[g.status||'Starting scan',g.total?g.done+'/'+g.total+' checked':'',g.reused?g.reused+' reused':'',g.asof,g.missing?g.missing+' incomplete':'',g.retryIn?'Retry in ~'+Math.ceil(g.retryIn/60)+' min':''].filter(Boolean).join(' · ')
+ const summary=['Daily close',g.status||'Starting scan',g.total?g.done+'/'+g.total+' checked':'',g.reused?g.reused+' reused':'',g.asof,g.missing?g.missing+' incomplete':'',g.retryIn?'Retry in ~'+Math.ceil(g.retryIn/60)+' min':''].filter(Boolean).join(' · ')
  $('scanG').dataset.state=geethaComplete(g)?'ok':g.busy?'busy':'waiting'
  text('scanG',!l.ready && l.status ? (l.error||l.status) : summary)
  if(!l.ready&&!l.error)$('scanG').dataset.state='busy'
@@ -1005,6 +1011,10 @@ function updateTicks(ticks){
   Object.assign(r,next)
   return true
  }
+ // Pattern tabs derive copies from the latest runner frame. Preserve new
+ // prices when a slower scan response re-renders those copies.
+ if(rawDesk?.lens?.coverage&&rawDesk.lens.coverage!==universe)
+  for(const r of rawDesk.lens.coverage)apply(r)
  for(const r of universe)apply(r)
  if(changes.has(chosen))paint()
  renderCoverage(changes)
@@ -1452,7 +1462,50 @@ function stopSegments(t,start,finish,pos){
  result.push([start,finish,value])
  return result
 }
+// Price-only outlines use closed candles and never feed either strategy.
+const outlineCache=new WeakMap()
+function priceOutlines(bars,through){
+ const old=outlineCache.get(bars)
+ if(old&&old.through===through&&old.length===bars.length)return old.results
+ const results=[]
+ for(let i=15;i+5<bars.length&&bars[i+5][0]<=through;i++){
+  const peak=bars[i]
+  if(bars.slice(i-5,i+6).some(b=>b[2]>peak[2]))continue
+  let j=i-1
+  for(let k=Math.max(0,i-32);k<i;k++)if(bars[k][3]<bars[j][3])j=k
+  const rally=100*(peak[2]/bars[j][3]-1)
+  if(rally<15||i-j<4)continue
+  let last=i,low=peak[2]
+  for(let k=i+1;k<=i+44&&k<bars.length&&bars[k][0]<=through;k++){
+   if(bars[k][4]>peak[2]||bars[k][3]<peak[2]*.7)break
+   low=Math.min(low,bars[k][3]);last=k
+  }
+  if(last-i<5||low>.98*peak[2])continue
+  results.push({priceOnly:true,stage:'Base',start:[bars[j][0],bars[j][3]],peak:[peak[0],peak[2]],
+   days:i-j,rally,asof:bars[last][0],support:low,pivot:peak[2],waves:[]})
+ }
+ outlineCache.set(bars,{through,length:bars.length,results})
+ return results
+}
+function visibleBases(records,pos,count,current){
+ const ranked=[]
+ for(const p of records){
+  if(!p?.start||!p.peak)continue
+  const lo=pos.get(p.start[0]),peak=pos.get(p.peak[0]),hi=pos.get(p.signal||p.asof)
+  if(![lo,peak,hi].every(Number.isFinite)||hi<0||lo>=count)continue
+  const score=p===current?6:p.opened?5:p.signal?4:p.priceOnly?0:p.stage==='Ready'?3:p.stage==='Consolidation'?2:1
+  ranked.push({p,lo,peak,hi,score})
+ }
+ ranked.sort((a,b)=>b.score-a.score||b.hi-a.hi||b.p.rally-a.p.rally)
+ const picked=[]
+ for(const item of ranked){
+  if(picked.some(q=>item.lo<=q.hi&&q.lo<=item.hi))continue
+  picked.push(item)
+ }
+ return picked
+}
 function draw(){
+ $('patternKey').hidden=true
  $('tradeReview').hidden=true
  const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1
  geometry=null
@@ -1573,6 +1626,7 @@ function draw(){
  }
  // Consolidate successive observations of one impulse. A confirmed
  // breakout takes priority over the earlier developing base on the chart.
+ const annotationSpace=[]
  const breakoutDrawings=[]
  if(detailed&&breakout){
   const now=ex||r.setup
@@ -1583,14 +1637,14 @@ function draw(){
    if(!p?.breakout||p.s!==r.s||!pos.has(p.start[0])||!pos.has(p.asof))continue
    const i=pos.get(p.start[0]),j=pos.get(p.asof)
    if(i>=a.length||j<0)continue
-   if(p!==now&&!p.signal&&breakoutDrawings.length>=3)continue
+   if(p!==now&&!p.signal&&breakoutDrawings.length>=3&&step>=5)continue
    if(breakoutDrawings.some(q=>q.asof===p.asof||(!p.signal&&q.start[0]<=p.asof&&q.asof>=p.start[0])))continue
    breakoutDrawings.push(p)
   }
   ctx.save()
   ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
   const px=t=>x(pos.get(t)),ink='#2b527c',wine='#aa4251',teal='#007d73'
-  const tags=[]
+  const tags=annotationSpace
   function note(caption,at,py,color){
    const size=ctx.measureText(caption).width+12
    const left=Math.max(1,Math.min(end-size,at-size/2))
@@ -1625,14 +1679,14 @@ function draw(){
     ctx.quadraticCurveTo((px(d2)+px(d3))/2,bottom,px(d3),y(v3)+5)
     ctx.setLineDash([4,3]);ctx.strokeStyle=wine;ctx.lineWidth=1.6;ctx.stroke();ctx.setLineDash([])
    }
-   if(step>=4||p===now){
+   if(step>=5||p===now||hover>=0&&hover>=left&&hover<=right){
     note(p.kind,mid,Math.min(base-12,floor+20),ink)
     const roof=p.lines.length?Math.min(top,y(p.lines[0][1])):top
     note((p.lines.length?'Trendline ':'Resistance ')+fmt(p.pivot),mid,Math.max(12,roof-15),wine)
     if(p.kind!=='Tight range'&&p.tight<=6&&right<end&&right-left>160)note('Tight range',box,low+17,teal)
    }
-   if(p.sweep&&visible(p.sweep[0]))note('Sweep',px(p.sweep[0]),y(p.sweep[1])+16,wine)
-   if(p.retest&&visible(p.retest[0])){
+   if(step>=5&&p.sweep&&visible(p.sweep[0]))note('Sweep',px(p.sweep[0]),y(p.sweep[1])+16,wine)
+   if(step>=5&&p.retest&&visible(p.retest[0])){
     const at=px(p.retest[0])
     ctx.fillStyle='#087c6920';ctx.fillRect(right,top-5,at-right+step,10)
     line(right,top,at,top,teal,[3,3]);note('Retest',at,top+18,teal)
@@ -1649,77 +1703,76 @@ function draw(){
   ctx.restore()
  }
 
- const bases=new Map()
  if(detailed&&geetha&&!breakout){
-  const add=p=>{
-   if(!p?.geetha||!p.peak||!p.start||!pos.has(p.start[0])||!pos.has(p.peak[0])||p.start[0]>a.at(-1)[0]||(p.signal||p.asof)<a[0][0])return
-   for(const [key,other] of bases){
-    if(!other.opened&&other.start[0]===p.start[0])bases.delete(key)
-   }
-   bases.set(p.peak[0],p)
-  }
+  const primary=ex||r.setup
+  const records=[primary]
   if(!reviewG&&!ex){
-   for(const p of [...pastBases].reverse())if(p.s===r.s)add(p)
-   for(const t of pastVisible)add(t)
+   records.push(...pastVisible,...pastBases.filter(p=>p.s===r.s&&p.geetha))
+   const through=rawDesk?.lens?.asof
+   if(through)records.push(...priceOutlines(all,through))
   }
-  add(ex||r.setup)
- }
- for(const pattern of bases.values()){
-  const p=pattern,px=t=>x(slotFor(t))
-  const [day,low]=p.start,[top,high]=p.peak
-  const left=px(day),right=px(top),last=px(p.signal||p.asof)
-  const blue='#2864c4',teal='#007f78',purple='#7652ac'
-  function arrow(at,from,to,color){
-   if(Math.abs(to-from)<9)return
-   const dy=to>from?-6:6
-   line(at,from,at,to,color);line(at-5,to+dy,at,to,color);line(at+5,to+dy,at,to,color)
-  }
-  function measure(a,b,from,to,color,name,extra=''){
-   if(b<0||a>end)return
-   const mid=(Math.max(0,a)+Math.min(end,b))/2
-   const up=to>from,delta=to-from
-   ctx.fillStyle=color+'12';ctx.fillRect(a,y(from),b-a,y(to)-y(from))
-   for(const val of [from,to])line(a,y(val),b,y(val),color)
-   arrow(mid,y(from),y(to),color)
-   const s=name+' '+(up?'+':'−')+'₹'+fmt(Math.abs(delta))+' ('+(delta/from*100).toFixed(1)+'%)'+extra
-   const size=ctx.measureText(s).width+12
-   label(s,Math.max(2,Math.min(end-size-2,mid-size/2)),Math.max(12,Math.min(base-12,y(to)+(up?-14:16))),color)
-  }
-  if(Number.isFinite(left+right+last)){
-   ctx.save();ctx.lineWidth=1.3;ctx.font='600 12px "Segoe UI",sans-serif'
-   measure(left,right,low,high,blue,'Rally',' · '+p.days+' bars')
-   if(p.stage!=='Rally'){
-    const floor=p.waves.length?Math.min(...p.waves.map(w=>w[2])):p.support
-    measure(right,last,high,floor,p.stage==='Consolidation'?'#ac780b':purple,p.waves.length?'VCP':'Base')
-    const [anchor,resistance]=p.resistance
-    const slope=(y(resistance)-y(high))/(px(anchor)-right||1)
-    const edge=Math.min(end,last+(p.day||p.asof!==r.setup?.asof?0:step*6))
-    line(right,y(high),edge,y(high)+(edge-right)*slope,blue)
-    for(const [from,at,price,to] of p.waves){
-     const mid=px(at),bottom=y(price)+6
-     ctx.beginPath();ctx.moveTo(px(from),bottom-16)
-     ctx.quadraticCurveTo(mid,bottom+16,px(to),bottom-16)
-     ctx.strokeStyle=teal;ctx.lineWidth=1.7;ctx.stroke()
+  const picks=visibleBases(records,pos,a.length,primary)
+  const cursor=hover<0?-1:index(hover)
+  const hit=cursor>=0&&cursor<a.length?picks.find(q=>q.lo<=cursor&&cursor<=q.hi):null
+  const focus=hit||picks[0]
+  geometry.bases=picks
+   $('patternKey').hidden=!picks.some(q=>q.p.priceOnly)
+  ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
+  ctx.font='600 11px "Segoe UI",sans-serif'
+  for(const q of picks){
+   const {p,lo,hi,peak}=q
+   const left=x(lo),right=x(peak),last=x(hi)
+   const high=p.peak[1],low=p.start[1]
+   const floor=p.waves?.length?Math.min(...p.waves.map(w=>w[2])):p.support
+   const tinted=p.priceOnly
+   const blue=tinted?'#718397':'#296dc1',teal=tinted?'#718397':'#087e72'
+   const accent=q===focus&&(step>=5||hit===q)
+   const full=accent&&!tinted
+   const mark=tinted?[3,4]:[]
+   ctx.lineWidth=accent?1.5:1
+   // One rising leg per impulse. No stacked measurement boxes.
+   line(left,y(low),right,y(high),blue,mark)
+   if(p.stage!=='Rally'&&last>right){
+    if(full){
+     ctx.fillStyle='#198d840b'
+     ctx.fillRect(right,y(high),last-right,y(floor)-y(high))
     }
-    if(p.stage==='Consolidation'){
-     for(const [price,caption,col] of [[p.pivot,'Pivot',teal],[p.support,'Base low',purple]]){
-      line(Math.max(6,right),y(price),edge,y(price),col,[3,3])
-      if(edge>0&&last<end)label(caption+' '+fmt(price),Math.min(edge,end-115),y(price),col)
-     }
+    const anchor=p.resistance
+    const ai=anchor&&pos.get(anchor[0])
+    const slope=ai>peak?(anchor[1]-high)/(ai-peak):0
+    const roof=high+slope*(hi-peak)
+    line(right,y(high),last,y(roof>floor?roof:high),blue,mark)
+    line(right,y(floor),last,y(floor),teal,[3,3])
+    if(full)for(const [from,at,pr,to] of p.waves||[]){
+     const bottom=y(pr)+4
+     ctx.beginPath();ctx.moveTo(x(pos.get(from)),bottom-10)
+     ctx.quadraticCurveTo(x(pos.get(at)),bottom+10,x(pos.get(to)),bottom-10)
+     ctx.strokeStyle=teal;ctx.stroke()
     }
-    if(p.waves.length){
-     line(px(p.waves.at(-1)[0]),y(p.pivot),edge,y(p.pivot),teal)
-     if(p.stage==='Ready'&&last>=0&&last<end&&step>=6)label('Pivot '+fmt(p.pivot),Math.min(last,end-105),y(p.pivot),teal)
-     if(p.partial&&px(p.partial)>=0&&px(p.partial)<end)label('½ at 2R',px(p.partial),y(p.target)-15,teal)
-     if(v&&p===r.setup&&!p.opened&&last>=0&&last<end){
-      const at=Math.min(end-116,Math.max(14,last+18))
-      arrow(at,y(v.ref),y(v.target),teal)
-      arrow(at+10,y(v.ref),y(v.stop),'#bc374a')
-     }
+    if(full&&p.pivot&&p.pivot>floor&&p.pivot<=high*1.05){
+     line(Math.max(right,last-step*5),y(p.pivot),last,y(p.pivot),teal)
     }
    }
-   ctx.restore()
+   if(peak>=0&&peak<a.length){
+    ctx.beginPath();ctx.arc(right,y(high),accent?3:2,0,Math.PI*2);ctx.fillStyle=blue;ctx.fill()
+   }
+   if(accent&&!p.opened&&peak>=0&&peak<a.length){
+    const caption=(tinted?'Price only · ':'')+'+'+p.rally.toFixed(1)+'% · '+p.days+' bars'
+    const len=ctx.measureText(caption).width+10
+    const at=Math.max(2,Math.min(end-len-3,right-len/2))
+    const top=Math.max(11,y(high)-17)
+    label(caption,at,top,blue)
+    annotationSpace.push([at,at+len,top])
+   }
+   if(hit===q&&!p.opened){
+    const baseLine=p.stage==='Rally'?'':'\nBase −'+(100*(1-floor/high)).toFixed(1)+'%   ·   Low ₹'+fmt(floor)+'   ·   Pivot ₹'+fmt(p.pivot)
+    text('tradeReview',(tinted?'Price only · No signal':p.stage)+'   ·   '+p.start[0]+' → '+(p.signal||p.asof)+'\nRally +'+p.rally.toFixed(1)+'%   ·   '+p.days+' bars'+baseLine)
+    $('tradeReview').style.left=hover>end/2?'10px':'auto'
+    $('tradeReview').style.right=hover>end/2?'auto':'78px'
+    $('tradeReview').hidden=false
+   }
   }
+  ctx.restore()
  }
  if(detailed&&!geetha&&!ex?.pattern)for(const t of [...historical,active]){
   const signal=pos.get(t.signal)
@@ -1784,7 +1837,7 @@ function draw(){
   ctx.fillStyle=b[4]>=b[1]?'#06997b55':'#e1525155';ctx.fillRect(x(i)-size/2,volumeEnd-vh,size,vh)
  })
  if(vol)for(const p of breakoutDrawings){
-  if(!visible(p.asof)||p.volume<1.4)continue
+  if(!visible(p.asof)||p.volume<1.4||step<5&&p!==r.setup)continue
   const j=pos.get(p.asof),px=x(j),top=volumeEnd-(volumeEnd-base-6)*a[j][5]/maxVol
   const ty=Math.max(base+10,top-14)
   line(px,top,px,ty,'#087c69')
@@ -1823,7 +1876,7 @@ function draw(){
   edge=px+size+15
  })
  if(detailed){
-  const occupied=[]
+  const occupied=annotationSpace
   const cursor=hover<0?-1:index(hover)
   const blue='#235fa9',red='#be394c',green='#007e68',purple='#7546a3'
   const stamps=[]
@@ -1847,7 +1900,7 @@ function draw(){
    const stops=stopSegments(t,begin,finish,pos)
    const over=cursor>=0&&cursor>=begin&&cursor<=finish
    const prefix=t.day?'Past ':''
-   const show=over||trades.length===1||right-left>=95
+   const show=over||(!t.day||step>=5)&&(trades.length===1||right-left>=95)
    function level(name,value,color,dash){
     line(left,y(value),right,y(value),color,dash)
     if(show)stamps.push([prefix+name,value,left,color,over])
