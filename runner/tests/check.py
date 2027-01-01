@@ -114,7 +114,14 @@ with tempfile.TemporaryDirectory() as temp:
         except urllib.error.HTTPError as e:assert e.code==400 and b'fixture-secret' not in e.read()
         print('Embedded desk framing and private broker endpoint checks passed')
 
-        assert b'EMA20' in get('/') and b'Backtest' not in get('/')
+        # Historical simulation is confined to the options dialog.
+        page=get('/')
+        stocks,options=page.split(b'<dialog id="optDesk"',1)
+        options,tail=options.split(b'</dialog>',1)
+        assert b'EMA20' in stocks and b'Backtest' not in stocks+tail
+        assert b'Backtest' in options and b'id="opRun"' in options
+        assert b'OptionModel' in get('/ui/option-model.js')
+        assert b'openOptions' in get('/ui/options.js')
         for path in ['/api/research/daily','/api/universe','/api/alerts']:
             try:get(path)
             except urllib.error.HTTPError as e:assert e.code==404
