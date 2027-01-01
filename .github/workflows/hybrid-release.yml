@@ -8,9 +8,11 @@ permissions:
   contents: read
 concurrency:
   group: hybrid-signed-release
-  cancel-in-progress: false
+  # Supersede only the blocked archive verification on this exact predecessor.
+  cancel-in-progress: ${{ github.event.before == 'df3474226fa84edeefed598e0b2879a04dab6058' }}
 jobs:
   verify:
+    timeout-minutes: 15
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     steps:

@@ -451,10 +451,12 @@ run(feed,engine=True)
             async def pause(seconds):
                 if seconds==900:raise asyncio.CancelledError
             row=['2026-12-30',1,2,1,2,10,2]
-            with patch.object(a,'cutoff',return_value='2026-12-31'),patch.object(a,'window',return_value=a.date(2026,12,29)),patch.object(a,'report',side_effect=[ValueError(),{'TEST':row}]) as fetch,patch.object(a.asyncio,'sleep',side_effect=pause):
+            with patch.object(a,'cutoff',return_value='2026-12-31'),patch.object(a,'window',return_value=a.date(2026,12,29)),patch.object(a,'report',side_effect=[ValueError(),{'TEST':row}]+[None]*60) as fetch,patch.object(a.asyncio,'sleep',side_effect=pause):
                 with self.assertRaises(asyncio.CancelledError):
                     asyncio.run(cache.run(SimpleNamespace(ready=True)))
-                self.assertEqual(fetch.call_count,2)
+                self.assertEqual(fetch.call_args_list[0].args[0],a.date(2026,12,31))
+                self.assertEqual(fetch.call_args_list[1].args[0],a.date(2026,12,30))
+                self.assertEqual(fetch.call_args_list[-1].args[0],a.date(2026,10,30))
                 self.assertIn('2/3 sessions',cache.status)
                 self.assertEqual(cache.prepare(),{d:1,row[0]:1})
 

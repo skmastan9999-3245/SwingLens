@@ -36,3 +36,20 @@ result=screen(day,{'GOOD':trend+[['2099-01-01',0,0,0,0,0]],'STALE':trend[:-1]},N
 assert result['aligned']==1 and result['groups'][4]['checked']==1
 assert result['groups'][4]['matches'][0][0]=='GOOD'
 print('Five daily screens, history limits and session alignment passed')
+
+from swing_scanners import fourth_high
+prices=[87]*22+[100,98,96,97,99,105,103,101,102,104,110,108,106,107,109,115,114,113,110]
+pattern=candles(prices)
+pattern[-4][1]=109
+pattern[-4][5]=18000
+pattern[-1][1]=113
+assert fourth_high(pattern[:-4]) is False
+assert fourth_high(pattern[:-3])['stage']=='Fourth high watch'
+assert fourth_high(pattern[:-1])['stage']=='Stalled'
+assert fourth_high(pattern)['confirm']==pattern[-1][0]
+assert screen(pattern[-1][0],{'TEST':pattern},None)['groups'][5]['matches'][0][3]['support']==112
+pattern[-1][2]=118
+assert fourth_high(pattern) is False
+pattern[-4][5]=17999
+assert fourth_high(pattern[:-3]) is False
+print('Three bases, fourth high, volume, stall, breakdown and invalidation passed')

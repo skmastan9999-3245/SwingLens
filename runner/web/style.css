@@ -415,3 +415,5 @@ aside .search :is(input,select),aside #strategy{padding:4px 7px;font-size:13px}
 #dailyRows span:first-child{font-weight:650;color:#115aae}
 #dailyRows span:last-child,#dailyDesk small,#dailyCount{color:#526881}
 @media(max-width:600px){#dailyRows button{grid-template-columns:1fr 1fr}#dailyRows span:last-child{grid-column:1/-1}}
+#dailyRows>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+#dailyRows a{font-size:12px;color:#105db9;padding:8px}

@@ -63,13 +63,14 @@ class Archive:
             try:
                 end=date.fromisoformat(cutoff(datetime.now(IST)))
                 first=window(end)
+                fetch_from=first-timedelta(days=60)
                 known=await asyncio.to_thread(self.prepare)
                 count=sum(1 for d,n in known.items() if n and str(first)<=d<=str(end))
                 failures=streak=0
                 expected=sum(str(first)<=d<=str(end) for d in calendar)
                 suffix=f'/{expected}' if first>=date(2022,1,1) and end<=date(2026,12,31) else ''
                 # Extra sessions for the prior 1,250-day high, after the chart cache.
-                for i in range((end-first).days+61):
+                for i in range((end-fetch_from).days+1):
                     d=end-timedelta(days=i)
                     if str(d) in known and (known[str(d)] or str(d) not in calendar):continue
                     if '2022-01-01'<=str(d)<='2026-12-31' and str(d) not in calendar:continue

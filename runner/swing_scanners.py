@@ -89,7 +89,7 @@ def evaluate(rows):
 
 
 def screen(day, history, archive):
-    groups = [dict(matches=[],checked=0) for _ in range(5)]
+    groups = [dict(matches=[],checked=0) for _ in range(6)]
     aligned = 0
     for symbol,bars in history.items():
         rows = [b for b in bars if b[0]<=day]
@@ -101,6 +101,11 @@ def screen(day, history, archive):
             except (OSError,sqlite3.Error):
                 pass
         try:
+            pattern = fourth_high(rows)
+            if pattern is not None:groups[5]['checked'] += 1
+            if pattern:
+                detail=f"{pattern['stage']} · {pattern['volume']}× vol"
+                groups[5]['matches'].append([symbol,rows[-1][4],detail,pattern])
             result = evaluate(rows)
         except (ValueError,TypeError,IndexError):
             continue
@@ -109,3 +114,52 @@ def screen(day, history, archive):
             g['checked'] += 1
             if reason:g['matches'].append([symbol,rows[-1][4],reason])
     return dict(day=day,total=len(history),aligned=aligned,groups=groups)
+
+
+def fourth_high(rows):
+    """Four rising pushes with three intervening bases. Only closed bars."""
+    if len(rows)<30:return None
+    rows=rows[-66:]
+    peaks=[]
+    for i in range(2,len(rows)-2):
+        h=rows[i][2]
+        if h>max(rows[i-1][2],rows[i-2][2]) and h>=max(rows[i+1][2],rows[i+2][2]):
+            peaks.append(i)
+    # Check only the most recent seven bars plus today's potential breakout.
+    for j in range(len(rows)-1,len(rows)-9,-1):
+        event=rows[j]
+        avg=mean([r[5] for r in rows[j-20:j]],20)
+        if avg<=0 or event[5]<1.5*avg or event[4]<=event[1]:continue
+        prior=[i for i in peaks if i<=j-3][-3:]
+        if len(prior)!=3 or event[4]<=rows[prior[-1]][2]:continue
+        indices=prior+[j]
+        bases=[]
+        for left,right in zip(indices,indices[1:]):
+            top=rows[left][2]
+            if not 4<=right-left<=16 or rows[right][2]<1.01*top:break
+            base=rows[left+1:right]
+            # The base ends at the next high. Permit a short final breakout run.
+            trough=min(range(len(base)),key=lambda k:base[k][3])
+            low=base[trough][3]
+            if not .88*top<=low<=.98*top:break
+            if max(r[2] for r in base[:3])>top or max(r[2] for r in base)>rows[right][2]:break
+            if bases and low<=bases[-1][3]:break
+            bases.append([base[0][0],base[-1][0],top,low])
+        if len(bases)!=3 or any(r[2]>event[2] for r in rows[j+1:]):continue
+        stage='Fourth high watch'
+        support=None
+        confirm=None
+        after=rows[j+1:]
+        if len(after)>=2:
+            if any(r[4]<event[4]*.97 for r in after[:2]):continue
+            support=min(r[3] for r in after[:2])
+            stage='Stalled'
+            for bar in after[2:]:
+                if bar[4]<support and bar[4]<bar[1]:
+                    confirm=bar[0]
+                    stage='Reversal confirmed'
+                    break
+            if confirm and rows[-1][4]>=support:continue
+        return dict(stage=stage,peaks=[[rows[i][0],rows[i][2]] for i in indices],
+                    bases=bases,support=support,confirm=confirm,volume=round(event[5]/avg,2))
+    return False
