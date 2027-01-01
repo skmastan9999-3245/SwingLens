@@ -3563,7 +3563,7 @@ function installChartGuide(read){
  <h3>మన strategyలో ఎలా ఉపయోగిస్తాం?</h3>
  <ul><li><b>Rally</b> ధర బలంగా పైకి కదలడం.</li>
  <li><b>Resistance</b> అమ్మకాల ఒత్తిడితో ధర ఆగే అవకాశం ఉన్న స్థాయి.</li>
- <li><b>Pivot</b> Breakout నిర్ధారణకు ధర దాటాల్సిన స్థాయి. Dhanayogaలో ఇది baseలోని గరిష్ఠ ధర.</li>
+ <li><b>Pivot</b> Breakout నిర్ధారణకు ధర దాటాల్సిన స్థాయి.</li>
  <li><b>Support</b> కొనుగోళ్లతో ధరకు మద్దతు లభించే అవకాశం ఉన్న స్థాయి.</li>
  <li><b>Retest</b> Breakout తర్వాత ధర మళ్లీ pivot దగ్గరకు వచ్చి, ఆ స్థాయి వద్ద లేదా పైన close అవ్వడం.</li></ul>
  <small>Model signals మాత్రమే. ఇవి broker orders కావు.</small>`
