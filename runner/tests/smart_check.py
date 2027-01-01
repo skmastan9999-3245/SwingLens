@@ -140,6 +140,29 @@ class SmartTests(unittest.TestCase):
             state=breakout.snapshot(lens)
             await lens.breakout_task
             self.assertEqual(state['rows'][0]['s'],'TEST')
+            rows.append(['2026-01-22',101,104,100,102,120])
+            lens.geetha_generation+=1
+            state=breakout.snapshot(lens)
+            await lens.breakout_task
+            plan=state['rows'][0]
+            self.assertEqual((plan['entry'],plan['stop'],plan['target'],plan['third']),(101,98,107,110))
+            from ema20 import Lens
+            from market_common import IST
+            import datetime
+            lens.sessions={'Mid':lens.last}
+            lens.selected=['TEST']
+            lens.rows=[]
+            stamp=datetime.datetime(2026,1,22,12,tzinfo=IST).timestamp()
+            Lens.daily_tick(lens,'TEST',stamp,101,108,99,107,200)
+            self.assertEqual(plan['partial'],'2026-01-22')
+            for _ in range(2):Lens.daily_tick(lens,'TEST',stamp,101,108,97,98,250)
+            self.assertEqual(state['rows'],[])
+            self.assertEqual([e['price'] for e in state['exits']],[98])
+            rows[-1]=['2026-01-22',105,106,104,105,100]
+            lens.geetha_generation+=1
+            state=breakout.snapshot(lens)
+            await lens.breakout_task
+            self.assertFalse(state['rows'] or state['exits'])
         asyncio.run(check())
 
     def test_ema_archive_peers_and_exit(self):

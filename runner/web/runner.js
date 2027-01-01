@@ -875,6 +875,12 @@ $('hideLog').onclick=()=>$('liveLog').close()
 function tradeLevels(q,plan,exit){
  const g=exit||plan||q?.setup
  if(g?.geetha||g?.breakout){
+  if(g.breakout&&!g.entry&&(g.stage==='Live Breakout'||g.signal)&&!g.reason){
+   const ref=g.pivot,stop=g.support,risk=ref-stop
+   if(!(Number.isFinite(ref)&&Number.isFinite(stop)&&ref>stop&&stop>0))return null
+   return {ref,stop,target:ref+2*risk,third:ref+3*risk,maxEntry:ref*1.03,
+    estimate:true,preview:!g.signal,move:'—'}
+  }
   if(['Price Break','Live Breakout','Base'].includes(g.stage)||g.reason==='Open outside entry zone')return null
   if(['Rally','Consolidation'].includes(g.stage))return null
   const ref=g.entry||g.pivot
@@ -980,7 +986,8 @@ function track(l,now){
   if(seen.has(key))continue
   seen.add(key)
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
-  deliver(key,r.s,strategy,r.entry?'Entry':'Confirmed',prefix+r.s+' · '+(r.entry?r.opened+' open ₹'+fmt(r.entry)+' · SL ₹'+fmt(r.stop)+' · Target ₹'+fmt(r.target):r.signal+' confirmed · Awaiting open'))
+  const next=strategy==='breakout'?'Next open ₹'+fmt(r.pivot)+'–'+fmt(r.pivot*1.03)+' · SL ₹'+fmt(r.support):'Awaiting open'
+  deliver(key,r.s,strategy,r.entry?'Entry':'Confirmed',prefix+r.s+' · '+(r.entry?r.opened+' open ₹'+fmt(r.entry)+' · SL ₹'+fmt(r.stop)+(isG?' · ½ exit at 2R ₹':' · Target ₹')+fmt(r.target):r.signal+' confirmed · '+next))
  }
  for(const e of l.exits){
   if(e.day!==today)continue
@@ -1434,6 +1441,11 @@ function paint(){
   current={...quote,...p,setup:p,live:false,bars:reviewG.bars,price:reviewG.bars.at(-1)[4],prev:reviewG.bars.at(-2)?.[4]}
  }
  const r=current
+ if(breakout&&!nativePeriod()&&!reviewG&&!plan&&!selectedExit&&rawDesk?.now){
+  const today=new Date((rawDesk.now+19800)*1000).toISOString().slice(0,10)
+  r.closedToday=events?.find(t=>t.breakout&&t.s===r.s&&t.day===today&&t.entry)
+  if(r.closedToday)r.setup=r.closedToday
+ }
  const lastBar=r.bars.at(-1)
  renderTicker(r,lastBar)
  strengthPanel(r.s)
@@ -1445,10 +1457,21 @@ function paint(){
  if($('help').open&&lastQuality!==latestReport){lastQuality=latestReport;showQuality()}
  const setup=(selectedExit?.geetha||selectedExit?.breakout)&&selectedExit.s===r.s?selectedExit:r.setup
  text('why',breakout?(setup?[setup.kind,setup.stage,'Pivot ₹'+fmt(setup.pivot),setup.volume==null?'Volume pending':'Volume '+setup.volume.toFixed(2)+'× vs '+setup.period+' bars',setup.pullbackBars?setup.pullbackBars+' bars · Dry-up '+setup.dry.toFixed(2)+'×':'5-bar range '+setup.tight.toFixed(1)+'%',setup.checks,setup.sweep?'Support sweep':'',setup.hint].filter(Boolean).join(' · '):'No confirmed setup on this date.'):geetha?(setup?['Rally +'+setup.rally.toFixed(1)+'%', 'Pullback '+setup.pullback.toFixed(1)+'%', 'Final volume '+setup.dry.toFixed(2)+'×','RS +'+setup.rs.toFixed(1)+' pp','DMA '+setup.dma.map(fmt).join(' / '),'52w high '+fmt(setup.high52),setup.volume?'Breakout '+setup.volume.toFixed(2)+'× volume':'Waiting for breakout'].join(' · '):scanReady?'No qualifying breakout or base for this symbol.':geethaMessage(scanG)):external?'Outside the two strategy indices. Chart and watchlist only.':plan?`${r.s} · ${r.industry} · Close ₹${fmt(r.close)} below EMA20 ₹${fmt(r.ema)} · Prior rally +${fmt(r.rally)}% · Five-day range ${fmt(r.spread)}% · Peers +${fmt(r.peer)}% · ${fmt(r.breadth)}% advanced`:r.s+' · '+(scanReady?'No active plan':'Checking daily history'))
- const past=selectedExit?.s===r.s?selectedExit:null
+ const past=selectedExit?.s===r.s?selectedExit:r.closedToday||null
  if(reviewG)text('info','Review · '+setup.review+' · '+setup.stage+' · Select Latest to return')
  const v=tradeLevels(r,reviewG?setup:plan,past)
- if(geetha){
+ if(breakout&&setup&&v&&(v.maxEntry||setup.entry)){
+  const closed=!!setup.day
+  const state=v.preview?'Preview · Await daily close':v.estimate?'Confirmed · Next open':closed?'Exit ₹'+fmt(setup.price)+' · '+setup.reason:'Open · '+setup.opened
+  const fields=[[state,'stage'],[v.estimate?'Entry zone ₹'+fmt(v.ref)+'–'+fmt(v.maxEntry):'Entry ₹'+fmt(v.ref),''],
+   [(v.estimate?'Est. SL ':setup.trail?.length?'Trail SL ':'SL ')+'₹'+fmt(v.stop),'red'],
+   [(v.estimate?'Est. ½ exit at 2R ':setup.partial?'½ exited at 2R ':'½ exit at 2R ')+'₹'+fmt(v.target),'green']]
+  if(setup.third||v.third)fields.push(['3R ref ₹'+fmt(setup.third||v.third),'green'])
+  $('levels').replaceChildren(...fields.map(([value,style])=>{
+   const chip=document.createElement('span')
+   chip.className=style;chip.textContent=displayDate(value);return chip
+  }))
+ }else if(geetha){
   text('levels',breakout&&setup&&!v?setup.kind+' · Resistance ₹'+fmt(setup.pivot)+' · '+(setup.checks||setup.reason||'Watching'):setup&&v?[
    breakout?setup.kind:'',
    past?past.reason+' ₹'+fmt(past.price):setup.entry?'Open · '+setup.opened:setup.signal?'Confirmed · Next open':'Watching',
@@ -1874,7 +1897,7 @@ function draw(){
  const studies=(ha||rs||mc||overlays.length)?chartStudies(all,period,$('maType').value).slice(first,first+a.length):[]
  const pastVisible=!intraday()&&!reviewG&&$('marks').checked?verifiedTrades(r.s,[...pastTrades,...(nativePeriod()?[]:events)].filter(t=>(breakout?!!t.breakout:geetha?!!t.geetha:!t.geetha&&!t.breakout))):[]
  const visible=day=>pos.has(day)&&pos.get(day)>=0&&pos.get(day)<a.length
- const ex=selectedExit?.s===r.s?selectedExit:null
+ const ex=selectedExit?.s===r.s?selectedExit:r.closedToday||null
  const historical=ex||reviewG?[]:pastVisible.filter(t=>t.day&&t.signal!==r.signal&&pos.get(t.opened)<a.length&&pos.get(t.day)>=0)
  const detailed=!intraday()&&$('marks').checked
  const v=ex?.pattern?null:tradeLevels(r,r.signal?r:null,ex)
@@ -1883,6 +1906,10 @@ function draw(){
  if(detailed&&active.opened&&active.entry&&pos.get(active.opened)<a.length&&(!active.day||pos.get(active.day)>=0))trades.push(active)
  const levels=$('marks').checked&&v&&(!detailed||!active.opened)&&(!offset||visible(r.signal)||visible(r.setup?.asof))?
   [[v.estimate?(geetha?'Pivot':'Ref'):'Entry',v.ref,'#245cb0'],[geetha?(v.estimate?'Est 2R':'Target 2R'):v.estimate?'Est Tgt':'Target',v.target,'#008465'],[v.estimate?'Est SL':'SL',v.stop,'#ca3a45']]:[]
+ if(levels.length&&v.maxEntry){
+  levels[0][0]='Entry min'
+  levels.push(['Entry max',v.maxEntry,'#245cb0'],['3R ref',v.third,'#008465'])
+ }
  const vals=a.flatMap(b=>[b[2],b[3]])
  for(const t of trades){
   const lv=tradeLevels(r,null,t)
@@ -2303,7 +2330,7 @@ function draw(){
   let tag=py
   while(used.some(k=>Math.abs(k-tag)<17))tag+=17
   if(tag>base){tag=py;while(used.some(k=>Math.abs(k-tag)<17))tag-=17}
-  used.push(tag);label(title+' '+fmt(value),end-100,tag,color)
+  used.push(tag);label(title+' '+fmt(value),end-(v?.maxEntry?134:100),tag,color)
   if(title==='Entry'||title==='Exit'){
    const day=title==='Exit'?ex.day:ex?.opened||r.opened
    const i=a.findIndex(b=>b[0].slice(0,10)===day)

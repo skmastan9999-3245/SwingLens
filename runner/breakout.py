@@ -1,7 +1,7 @@
 """Breakout Stocks. Closed daily bars only. No order routing."""
 import asyncio
 from scan_cache import signature
-from geetha import manage
+from geetha import manage,update_day
 
 def avg(rows,k):
     return sum(r[k] for r in rows)/len(rows)
@@ -225,7 +225,15 @@ async def run(lens,state):
                 state['missing']+=1
             else:
                 latest,records=await asyncio.to_thread(replay,symbol,cap,rows,False)
-                if latest:state['rows' if latest.get('signal') else 'watching'].append(latest)
+                if lens.breakout is not state or state['generation']!=lens.geetha_generation:return
+                if latest:
+                    state['rows' if latest.get('signal') else 'watching'].append(latest)
+                    # A tick may already have arrived while the background scan ran.
+                    # Only evaluate the session immediately following the last closed bar.
+                    history=lens.hist.get(symbol,[])
+                    if (latest.get('signal') and len(history)>=2 and
+                            history[-2][0]==state['asof']<history[-1][0]):
+                        update_day(lens,symbol,history[-1][:6],state)
                 if not any(p.get('signal') and p['signal']>=rows[-30:][0][0] for p in records):
                     trigger=pullback(symbol,cap,rows)
                     if trigger:state.setdefault('triggers',[]).append(trigger)

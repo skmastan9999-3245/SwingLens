@@ -439,9 +439,10 @@ class Lens:
         if history[-1][0]==day:history[-1]=bar
         elif history[-1][0]<day:history.append(bar)
         else:return
-        if getattr(self,'geetha',None):
-            from geetha import update_day
-            update_day(self,s,bar)
+        from geetha import update_day
+        for state in (getattr(self,'geetha',None),getattr(self,'breakout',None)):
+            if state and state.get('generation',self.geetha_generation)==self.geetha_generation:
+                update_day(self,s,bar,state)
         for row in self.rows:
             if row['s']!=s:continue
             if row['entry'] is None:

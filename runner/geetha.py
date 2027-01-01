@@ -297,10 +297,10 @@ async def monitor(lens):
         snapshot(lens)
         await asyncio.sleep(15)
 
-def update_day(lens,s,bar):
+def update_day(lens,s,bar,state=None):
     # Use the reported opening price, never the first observed tick. Close-based
     # exits and revised trails are computed only by the completed-session scan.
-    state=lens.geetha
+    if state is None:state=lens.geetha
     day,o,h,l,c,v=bar
     if not lens.ready or state.get('asof')!=lens.last or day<=lens.last:return
     for p in list(state['rows']):

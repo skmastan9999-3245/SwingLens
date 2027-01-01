@@ -241,3 +241,14 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(elements.alertCount.textContent,1)
  run('inbox.clear();local=window.localStorage;refreshInbox()')
 }
+
+{
+ const setup={breakout:true,stage:'Live Breakout',pivot:100,support:95}
+ const v=data.tradeLevels({setup})
+ assert.equal(v.preview,true)
+ assert.deepEqual([v.ref,v.maxEntry,v.target,v.third,v.stop],[100,103,110,115,95])
+ assert.equal(data.tradeLevels({setup:{...setup,stage:'Price Break'}}),null)
+ assert.equal(data.tradeLevels({setup:{...setup,support:100}}),null)
+ assert.equal(data.tradeLevels({setup:{...setup,signal:'2026-12-31',stage:'Breakout'}}).preview,false)
+ assert.equal(data.tradeLevels({setup:{...setup,entry:102,stage:'Breakout',target:116}}).target,116)
+}
