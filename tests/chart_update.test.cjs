@@ -250,6 +250,16 @@ const run=s=>vm.runInContext(s,data)
  for(const [live,price] of [[false,110],[true,100]]){
   assert.equal(run(`livePullback({tick:rawDesk.now,live:${live},price:${price},trigger:{pivot:100,lines:[]}})`),undefined)
  }
+ // A saved observation remains selectable alongside the same stock's
+ // daily confirmed breakout, even when market is closed and no tick is fresh.
+ run(`rawDesk={now:Date.parse('2027-01-01T14:11:00Z')/1000};scanG={asof:'2027-01-01',rows:[{s:'TEST',stage:'Breakout',signal:'2027-01-01',pivot:100}]};
+  selectG=false;nextG=Infinity;
+  globalThis.journalLens=geethaLens({asof:'2027-01-01',ready:true,coverage:[{s:'TEST',live:false,price:101}],
+    breakoutLive:{liveDay:'2027-01-01',liveEvents:[{s:'TEST',stage:'Live Breakout',pivot:100,asof:'2027-01-01',tick:1798779600,close:101}]}})`)
+ assert.equal(run("stageSetup(journalLens.coverage[0],'liveBreak').stage"),'Live Breakout')
+ assert.equal(run("stageSetup(journalLens.coverage[0],'preview').stage"),'Breakout')
+ assert.equal(run('journalLens.liveEvents.length'),1)
+ run('nextG=0')
  run('rawDesk=null;scanG=null')
  assert.equal(elements.strategy.value,'breakout')
  assert.equal(run('scanPath()'),'/api/breakout')

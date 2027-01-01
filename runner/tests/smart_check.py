@@ -91,6 +91,55 @@ class SmartTests(unittest.TestCase):
         bars[-1][5]=10000
         self.assertIsNone(breakout.pullback('TEST','Small',bars))
 
+    def test_live_breakout_journal(self):
+        import breakout
+        from datetime import datetime,date
+        from market_common import IST
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            journal=breakout.LiveJournal(Path(folder)/'live.json')
+            rows=[[str(date(2026,1,1)+timedelta(days=i)),99,100,98,99,100] for i in range(100)]
+            rows[-1][4]=99.8
+            rows[-1][0]='2026-12-31'
+            async def ready():
+                lens=SimpleNamespace(ready=True,last='2026-12-31',geetha_generation=1,
+                    caps={'ABC':'Small','MISS':'Small'},hist={'ABC':rows},breakout_live=journal)
+                state=breakout.snapshot(lens)
+                await lens.breakout_task
+                self.assertEqual(state['missing'],1)
+                self.assertEqual(state['watching'][0]['stage'],'Breakout Soon')
+                self.assertEqual(lens.breakout_triggers['ABC'][0]['kind'],'Tight range')
+                t=datetime(2027,1,1,10,30,tzinfo=IST).timestamp()
+                breakout.observe(lens,'ABC',t,101,300,t+61)
+                self.assertFalse(journal.events)
+                breakout.observe(lens,'ABC',t,100,100,t)
+                self.assertFalse(journal.events)
+                breakout.observe(lens,'ABC',t+1,101,300,t+1)
+                self.assertEqual(journal.events['ABC']['tick'],t+1)
+                self.assertEqual(journal.events['ABC']['volume'],3)
+                self.assertNotIn('signal',journal.events['ABC'])
+                breakout.observe(lens,'ABC',t+2,99,400,t+2)
+                breakout.observe(lens,'ABC',t+3,102,500,t+3)
+                self.assertEqual(journal.events['ABC']['close'],101)
+                # Reconciliation and restart preserve observation without turning it into entry.
+                lens.last='2027-01-01'
+                lens.geetha_generation+=1
+                rows.append(['2027-01-01',99,102,98,101.9,140])
+                state=breakout.snapshot(lens)
+                await lens.breakout_task
+                self.assertEqual(state['rows'][0]['stage'],'Breakout')
+                await journal.flush()
+                restored=breakout.LiveJournal(journal.path)
+                self.assertEqual(restored.events,journal.events)
+                closed=datetime(2027,1,1,19,41,tzinfo=IST).timestamp()
+                self.assertIsNone(restored.session(closed))
+                self.assertEqual(restored.day,'2027-01-01')
+                monday=datetime(2027,1,4,9,15,tzinfo=IST).timestamp()
+                self.assertEqual(restored.session(monday),'2027-01-04')
+                self.assertFalse(restored.events)
+                await restored.flush()
+            asyncio.run(ready())
+
     def test_period_breakout_at_close_only(self):
         from datetime import date
         from period_replay import calculate

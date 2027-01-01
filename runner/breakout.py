@@ -1,5 +1,7 @@
-"""Breakout Stocks. Closed daily bars only. No order routing."""
-import asyncio
+"""Breakout Stocks: closed-bar setups and read-only intraday observations."""
+import asyncio, math
+from datetime import datetime
+from market_common import IST,SYMBOL
 from scan_cache import signature
 from geetha import manage,update_day
 
@@ -45,21 +47,17 @@ def context(rows):
         return direction+' ABCD-like',pts[-4:]
     return '',[]
 
-def classic(symbol,cap,rows):
-    # Last bar is the test. Every pivot, support and trendline uses earlier bars.
-    if len(rows)<16:return
-    b=rows[:-1]
-    day,o,h,l,c,v=rows[-1][:6]
-    if min(c,l,v)<=0 or h<=l:return
+def classic_candidate(symbol,cap,b,day=None):
+    # All geometry comes from completed candles. The same projected pivot
+    # serves both the next-session tick detector and the daily-close model.
+    if len(b)<15:return
     edge=b[-15:]
     hi=max(edge,key=lambda r:r[2])
     floor=min(edge,key=lambda r:r[3])
     pivot=hi[2]
-    if c<pivot*.78 or c>pivot*1.08:return
     support=min(r[3] for r in b[-5:])
     baseline=avg(b[-50:],5)
     if baseline<=0 or support>=pivot:return
-    ratio=v/baseline
     tight=max(r[2] for r in b[-5:])/support-1
     span=pivot/floor[3]-1
     left=edge[0]; points=[]; curves=[]; kind=''
@@ -108,22 +106,48 @@ def classic(symbol,cap,rows):
         if not kind and span<=.18 and tight<=.075:
             kind='Short-history base' if len(b)<30 else 'Tight range'
         if not kind:return
-    if support>=pivot or not .88*pivot<=c<=1.05*pivot:return
+    if support>=pivot:return
     # A support sweep must recover the old low on the same candle.
     old=min(r[3] for r in edge[:-5])
     sweep=next(([r[0],r[3]] for r in edge[-5:] if r[3]<old<r[4]),None)
+    return dict(s=symbol,cap=cap,breakout=True,kind=kind,
+        start=[left[0],left[2]],peak=[hi[0],hi[2]],pivot=pivot,support=support,
+        baseline=baseline,period=min(len(b),50),tight=100*tight,curves=curves,lines=points,
+        floor=floor[3],sweep=sweep,box=b[-5][0],boxHigh=max(r[2] for r in b[-5:]))
+
+def classic(symbol,cap,rows):
+    if len(rows)<16:return
+    b=rows[:-1]
+    day,o,h,l,c,v=rows[-1][:6]
+    if min(c,l,v)<=0 or h<=l:return
+    # Preserve the original daily classifier's two price gates.
+    high=max(r[2] for r in b[-15:])
+    if not .78*high<=c<=1.08*high:return
+    p=classic_candidate(symbol,cap,b,day)
+    if not p:return
+    pivot,support=p['pivot'],p['support']
+    if not .88*pivot<=c<=1.05*pivot:return
+    ratio=v/p['baseline']
     strong=c>o and c>=l+.70*(h-l)
     trend=c>avg(b[-20:],4) and (len(b)<50 or c>avg(b[-50:],4))
     crossed=b[-1][4]<=pivot<c
     confirmed=crossed and strong and trend and ratio>=1.4 and c<=1.03*pivot and support>=.88*pivot
     if c>pivot and not confirmed:return
-    stage='Breakout' if confirmed else 'Breakout Soon' if c>=.97*pivot and tight<=.06 and trend else 'Base'
+    stage='Breakout' if confirmed else 'Breakout Soon' if c>=.97*pivot and max(r[2] for r in b[-5:])/support-1<=.06 and trend else 'Base'
     hint,swings=context(b[-60:]) if confirmed else ('',[])
-    return dict(s=symbol,cap=cap,breakout=True,stage=stage,kind=kind,asof=day,
-        start=[left[0],left[2]],peak=[hi[0],hi[2]],pivot=pivot,support=support,
-        volume=ratio,period=min(len(b),50),close=c,tight=100*tight,curves=curves,lines=points,
-        floor=floor[3],sweep=sweep,hint=hint,swings=swings,box=b[-5][0],boxHigh=max(r[2] for r in b[-5:]),
-        preferred=bool(sweep or ratio>=1.4))
+    p.pop('baseline')
+    return dict(p,stage=stage,asof=day,volume=ratio,close=c,hint=hint,swings=swings,
+                preferred=bool(p['sweep'] or ratio>=1.4))
+
+def live_candidates(symbol,cap,b):
+    # No current-day OHLC or synthetic bar is used. Classic patterns and
+    # descending pullbacks are independent; keep both eligible levels.
+    if len(b)<16:return []
+    b=b[-105:]
+    p=classic_candidate(symbol,cap,b)
+    classic_ok=p and .88*p['pivot']<=b[-1][4]<=p['pivot'] and p['support']>=.88*p['pivot']
+    return [x for x in (p if classic_ok else None,pullback(symbol,cap,b)) if x]
+
 
 def pullback(symbol,cap,b,day=None):
     """Project both wick envelopes one candle forward using closed bars only."""
@@ -140,7 +164,7 @@ def pullback(symbol,cap,b,day=None):
         if not peak*.70<=floor<=peak*.98:continue
         impulse=avg(b[u:j+1],5)
         quiet=avg(b[-3:],5)
-        if not 0<quiet<.8*impulse:continue
+        if not 0<quiet<.8*impulse or avg(b[-50:],5)<=0:continue
         m=max((b[i][2]-peak)/(i-j) for i in range(j+2,end))
         if m>=-.001*peak or b[j+1][2]>peak+m+.001*peak:continue
         pivot=peak+m*(end-j)
@@ -216,6 +240,101 @@ def replay(symbol,cap,bars,history=True):
         if i==len(bars)-1:latest=p
     return latest,records[::-1]
 
+class LiveJournal:
+    """One first-observed crossing per stock/session; local, never an order."""
+    def __init__(self,path):
+        from broker_vault import read_preferences
+        self.path=path
+        self.day=''
+        self.events={}
+        self.error=''
+        self.dirty=False;self.writer=None
+        try:
+            saved=read_preferences(path,{})
+            if isinstance(saved,dict):
+                self.day=saved.get('day','')
+                self.events={e['s']:e for e in saved.get('events',[]) if
+                    isinstance(e,dict) and SYMBOL.fullmatch(e.get('s','')) and
+                    e.get('asof')==self.day and e.get('stage')=='Live Breakout'}
+        except (OSError,ValueError,TypeError,KeyError):
+            self.error='Earlier live breakout history unavailable'
+
+    def session(self,t):
+        clock=datetime.fromtimestamp(t,IST)
+        day=clock.date().isoformat()
+        if clock.weekday()>=5 or not 555<=clock.hour*60+clock.minute<930 or day<self.day:return
+        if day!=self.day:
+            self.day=day
+            self.events={}
+            self.save()
+        return day
+
+    def write(self,payload):
+        from broker_vault import save_preferences
+        try:
+            save_preferences(self.path,payload)
+            return ''
+        except (OSError,ValueError):
+            return 'Live breakout history in memory only'
+
+    def payload(self):
+        return dict(day=self.day,events=list(self.events.values()))
+
+    def save(self):
+        # Batch disk writes off the quote loop. A graceful stop waits for them.
+        self.dirty=True
+        try:loop=asyncio.get_running_loop()
+        except RuntimeError:
+            self.error=self.write(self.payload());self.dirty=False
+            return
+        if not self.writer or self.writer.done():self.writer=loop.create_task(self.persist())
+
+    async def persist(self):
+        while self.dirty:
+            await asyncio.sleep(.1)
+            self.dirty=False
+            self.error=await asyncio.to_thread(self.write,self.payload())
+            if self.error:
+                self.dirty=True
+                return
+
+    async def flush(self):
+        if self.writer:await asyncio.gather(self.writer,return_exceptions=True)
+        if self.dirty:
+            self.error=await asyncio.to_thread(self.write,self.payload())
+            self.dirty=bool(self.error)
+
+    def observe(self,s,t,price,volume,candidates,anchor,now):
+        if not 0<=now-t<=60 or not math.isfinite(price) or price<=0:return
+        day=self.session(t)
+        if not day or not anchor or day<=anchor or s in self.events:return
+        crossed=[p for p in candidates if price>p['pivot']]
+        if not crossed:return
+        p=max(crossed,key=lambda p:p['pivot'])
+        event=dict(p,stage='Live Breakout',asof=day,tick=t,close=price,
+            volume=volume/p['baseline'] if volume is not None and volume>=0 else None,
+            checks='First observed intraday break · Not a confirmed entry',
+            lines=[[d,v,to or day,y] for d,v,to,y in p['lines']])
+        self.events[s]=event
+        self.save()
+
+    def view(self):
+        return dict(liveDay=self.day,liveEvents=list(self.events.values()),liveLogError=self.error)
+
+def observe(lens,s,t,price,volume,now):
+    journal=lens.breakout_live
+    # New session clears old events on the first fresh in-session trade, even
+    # while history is loading. Keep the last session after market close.
+    if not 0<=now-t<=60:return
+    if not lens.breakout_triggers:
+        journal.session(t)
+        return
+    state=getattr(lens,'breakout',{})
+    if state.get('generation')!=lens.geetha_generation:
+        journal.session(t)
+        return
+    journal.observe(s,t,price,volume,lens.breakout_triggers.get(s,()),state.get('asof'),now)
+
 async def run(lens,state):
     try:
         for symbol,cap in list(lens.caps.items()):
@@ -235,8 +354,10 @@ async def run(lens,state):
                             history[-2][0]==state['asof']<history[-1][0]):
                         update_day(lens,symbol,history[-1][:6],state)
                 if not any(p.get('signal') and p['signal']>=rows[-30:][0][0] for p in records):
-                    trigger=pullback(symbol,cap,rows)
-                    if trigger:state.setdefault('triggers',[]).append(trigger)
+                    triggers=live_candidates(symbol,cap,rows)
+                    if triggers:
+                        state['triggers'].extend(triggers)
+                        if hasattr(lens,'breakout_triggers'):lens.breakout_triggers[symbol]=triggers
                 since=rows[max(0,len(rows)-30)][0]
                 state['exits'].extend(p for p in records if p.get('day') and p['day']>=since)
             state['done']+=1
@@ -254,6 +375,7 @@ def snapshot(lens):
             state.get('retry',float('inf'))<=asyncio.get_running_loop().time()):
         old=getattr(lens,'breakout_task',None)
         if old:old.cancel()
+        lens.breakout_triggers={}
         state=lens.breakout=dict(generation=lens.geetha_generation,asof=lens.last,status='Scanning bases and volume',
             busy=True,complete=False,total=len(lens.caps),done=0,missing=0,rows=[],watching=[],exits=[],triggers=[])
         lens.breakout_task=asyncio.create_task(run(lens,state))

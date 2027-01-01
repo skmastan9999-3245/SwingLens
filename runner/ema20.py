@@ -325,6 +325,8 @@ class Lens:
         self.historySource='Checking NSE'
         self.exchangeDate=None
         self.preview={};self.liveEvents={};self.eventDay=''
+        from breakout import LiveJournal
+        self.breakout_live=LiveJournal(DATA/'breakout-live.json');self.breakout_triggers={}
         self.api=None;self.minute_cache={};self.chart_lock=asyncio.Lock()
         self.limit=5000 if prime else 100
         self.prime=bool(prime)
@@ -440,6 +442,14 @@ class Lens:
         if closed_key!=self.closed_key:
             self.closed_key=closed_key;self.geetha_generation+=1
         self.update(sorted(rows,key=lambda x:x['signal'],reverse=True))
+        # Build tomorrow/today's closed-bar pivots independently of the tab.
+        # Unit tests may invoke evaluate without a running loop.
+        if self.ready:
+            try:asyncio.get_running_loop()
+            except RuntimeError:pass
+            else:
+                from breakout import snapshot
+                snapshot(self)
 
     def daily_tick(self,s,t,o,h,l,c,v):
         day=datetime.fromtimestamp(t,IST).date().isoformat()
@@ -470,6 +480,10 @@ class Lens:
             else:row['age']+=1
             bars.append([*bar,bars[-1][6]+2/21*(c-bars[-1][6])])
             break
+    def breakout_tick(self,s,t,price,volume,now):
+        if s not in self.caps:return
+        from breakout import observe
+        observe(self,s,t,price,volume,now)
     def tick(self,s,t,price):
         self.last_ticks[s]=t
         for row in self.rows:
@@ -560,7 +574,7 @@ class Lens:
             audit={cap:{'state':'Feed error' if self.error or getattr(hub,'error','') else 'Loading history'} for cap in self.groups}
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,dataBudget=self.data_budget(),archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,breakoutLive=self.breakout_live.view(),dataBudget=self.data_budget(),archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     directoryTicks=directory_ticks,directoryDate=self.directory_date,tracked=len(self.caps.keys() | self.directory.keys()) if self.limit>100 and self.names else len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],
@@ -846,10 +860,15 @@ class Lens:
                             if bars[-1][0]<cutoff:
                                 prior[symbol]=bars
                                 del self.hist[symbol]
+                    retry_stale=bool(self.exchangeDate and self.exchangeDate>=str(expected) or
+                                     str(expected) in self.sessions.values())
                     for i,s in enumerate(self.names):
-                        if s in self.hist:continue
+                        existing=self.hist.get(s)
+                        # A merged but stale symbol is still incomplete. Retry it
+                        # without discarding the last valid candles or short IPOs.
+                        if existing and (not retry_stale or existing[-1][0]>=str(expected)):continue
                         self.status=f'FYERS history · checking {i+1}/{len(self.names)}'
-                        try:bars=await self.history(api,s,now,prior.get(s))
+                        try:bars=await self.history(api,s,now,existing or prior.get(s))
                         except Pause:raise
                         except (OSError,ValueError,KeyError,TypeError):bars=[]
                         old=cached.get('hist',{}).get(s)

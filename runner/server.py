@@ -91,7 +91,10 @@ class Hub:
             _,s,t,p,v,op=f
             self.quotes[s]={'s':s,'t':int(t),'price':float(p),'volume':int(v),'change':100*(float(p)/float(op)-1)}
             self.last=time.time();self.count+=1
-            if self.lens and s in self.active:self.lens.tick(s,int(t),float(p))
+            if self.lens and s in self.active:
+                self.lens.tick(s,int(t),float(p))
+                if LIVE and s in self.lens.caps and self.quote_view(s,self.quotes[s],self.last).get('fresh'):
+                    self.lens.breakout_tick(s,int(t),float(p),int(v),self.last)
             if s in self.active:
                 for changed,dirty in self.listeners.items():
                     dirty.add(s);changed.set()
@@ -237,6 +240,8 @@ async def stop_services():
     for task in tasks:task.cancel()
     await asyncio.gather(*tasks,return_exceptions=True)
     tasks=[]
+    journal=getattr(hub.lens,'breakout_live',None)
+    if journal:await journal.flush()
     if stream_link and stream_link.info and not stream_link.hold:
         await asyncio.to_thread(stream_link.close)
     if hub.redis:
@@ -728,8 +733,9 @@ async def breakout_results(symbol:str='',markers:bool=False,interval:str='D',str
     state=breakout.snapshot(hub.lens)
     if strength:
         import strength as research
-        return research.snapshot(hub.lens,state)
-    return state
+        state=research.snapshot(hub.lens,state)
+    journal=getattr(hub.lens,'breakout_live',None)
+    return {**state,**journal.view()} if journal else state
 
 @app.get('/api/geetha')
 async def geetha_results(symbol:str='',markers:bool=False,interval:str='D'):
