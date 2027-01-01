@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=replay1"></head>
+<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk58"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
 <div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="opTab">Options</button><button id="inboxTab" aria-haspopup="dialog" aria-controls="inbox">Alerts <span id="alertCount" hidden></span></button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
@@ -156,48 +156,34 @@
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
 <dialog id="optDesk" aria-label="Options desk">
-<div class="opBar"><strong>Options</strong><small>Paper simulation</small><a id="opLive" hidden target="_blank" rel="noopener noreferrer" style="color:#ffccbf;font-weight:600">Live order ↗</a>
+<div class="opTop">
+<strong>Options</strong><span class="opPill">Paper mode</span>
 <select id="opMarket" aria-label="Market"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>NSE stock</option><option>NATURALGAS</option><option>CRUDEOIL</option></select>
 <input hidden id="opName" placeholder="NSE ticker" aria-label="Stock" maxlength="25">
 <select id="opExpiry" aria-label="Expiry"><option value="">Nearest expiry</option></select>
-<button id="opRefresh">Refresh</button><span id="opStatus" role="status"></span><button id="opClose">Close</button></div>
-<div class="opGrid">
-<section><div class="opBar"><b id="opSpot">Option chain</b><span id="opPCR"></span></div>
-<div class="opBar"><select id="opSide" aria-label="Side"><option>CE</option><option>PE</option></select><button id="opAuto">Liquid ATM</button><span id="opTime"></span></div>
-<div class="opScroll"><table><thead><tr><th>Strike</th><th>Premium</th><th>OI</th><th>Δ OI</th><th>Volume</th><th>IV</th></tr></thead><tbody id="opRows"></tbody></table></div>
-<div id="opStats"></div></section>
-<section>
-<div class="opBar"><strong id="opContract">Choose a strike</strong><select id="opRule" aria-label="Signal rule"></select><button id="opSettings">Risk settings</button></div>
+<button id="opRefresh">Refresh</button><span id="opStatus" role="status"></span><a id="opLive" hidden target="_blank" rel="noopener noreferrer" style="color:#ffccbf;font-weight:600">Live order ↗</a>
+<button id="opSettings">Risk settings</button><button id="opClose">Close ×</button></div>
 <div id="opRisk" hidden class="opBar">
 <label>Capital ₹<input id="opCapital" type="number" value="100000"></label><label>Risk %<input id="opRiskPct" type="number" value="1" step=".1"></label>
 <label>Daily loss ₹<input type="number" id="opLimit" value="2000"></label><label>Lot multiplier<input type="number" id="opLot" placeholder="Verify"></label>
 <label>Stop %<input id="opStop" type="number" value="15"></label><label>Costs ₹ / round trip<input type="number" id="opFee" value="60"></label>
 <label>Slip % / side<input type="number" id="opSlip" step=".05" value=".25"></label><label><input type="checkbox" id="opTrail"> Trail 1R</label>
 <small>Illustrative assumptions. Verify multiplier and costs. A gap can exceed the loss budget.</small></div>
-<div class="opBar"><button id="opGamma">Gamma Blast · Start paper auto</button><small id="opGammaState" role="status">NIFTY · nearest expiry · scan CE + PE</small></div>
+<div class="opGrid">
+<section class="opChain"><div class="opBar"><h2>Option chain</h2><b id="opSpot"></b><span id="opPCR"></span></div>
+<div class="opBar"><select id="opSide" aria-label="Side"><option value="CE">Calls (CE)</option><option value="PE">Puts (PE)</option></select><button id="opAuto">Find ATM</button><span id="opTime"></span></div>
+<div class="opScroll"><table><thead><tr><th>Strike</th><th>Premium</th><th>OI</th><th>Δ OI</th><th>Volume</th><th>IV</th></tr></thead><tbody id="opRows"></tbody></table></div>
+<div id="opStats"></div></section>
+<section class="opQuotes">
+<div class="opBar"><strong id="opContract">Choose a strike</strong><select id="opRule" aria-label="Signal rule"></select></div>
+<div class="opBar opAutoBar"><b>Gamma Blast</b><button id="opGamma">Start paper auto</button><small id="opGammaState" role="status">NIFTY · nearest expiry · scan CE + PE</small></div>
 <details id="opGammaRules"><summary>Gamma Blast rules and limits</summary>
 <small>Scan calls and puts within 0.5% of spot · gamma ≥80% of same-side peak · spread ≤2% on chain snapshot. Last closed 5m volume ≥1.5× prior three-bar average. Over 60s, spot moves ≥0.1% in direction and premium rises ≥10% above its starting value and clears the last 5m high.<br>
 Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target · ₹1,500 daily loss budget or tighter risk settings · two entries/day · five-minute cooldown. Entries 09:35–15:00 IST. Time exit on first fresh tick from 15:15. Closing Options stops new entries. Keep this browser running for exits. Gaps can exceed limits.</small></details>
 <div id="opSignal" role="status"></div>
 <div class="opCharts"><div><b id="opUnder">Underlying · 5m</b><div id="opULabel" class="opQuote"></div><canvas id="opU"></canvas></div><div><b id="opPrice">Premium · 5m</b><div id="opPLabel" class="opQuote"></div><canvas id="opP"></canvas></div></div>
 <div class="opBar"><button class="primary" disabled id="opBuy">Paper entry</button><button disabled id="opExit">Paper exit</button><button hidden id="opDiscard">Abandon simulation</button><span id="opPosition"></span></div>
-<small>One position · LTP simulation · Keep this tab running. Missing ticks and closed tabs can miss exits. No automatic square-off.</small>
-<details id="opReplay"><summary>Gamma Blast · Market Replay &amp; Backtest</summary>
-<div class="opBar"><label>NIFTY expiries <select id="opSessions"><option value="1">Last 1</option><option value="30">Last 30</option><option value="60">Last 60</option></select></label>
-<label>Lot through 30 Dec 2025 <input type="number" min="1" value="75" id="opEarlyLot"></label>
-<label>Later lot <input type="number" min="1" value="65" id="opLateLot"></label>
-<button id="opHistory" class="primary">Run FYERS backtest</button><button id="opDemo">Try demo</button><button id="opCancel" hidden>Stop</button></div>
-<small>Expiry days only · up to three calls and puts each within 1% of the opening index. Relative gamma within that sample. 1m close → next open, completed 5m volume, no historical bid/ask check. Stop first on ties. Time exit 15:15 IST. Verify lot sizes, costs and risk settings. Allow up to 6 expired intraday requests per expiry plus index and lookup calls. Large runs take several minutes. Stop keeps completed results. Run again to reuse data until page reload.</small>
-<progress id="opMeter" hidden aria-label="Expiry progress" style="width:100%"></progress><p id="opProgress" role="status"></p>
-<div id="opPlayer" hidden>
-<div class="opBar"><select id="opSession" aria-label="Replay session"></select><select id="opLeg" aria-label="Replay contract"></select>
-<button id="opPlay">Play</button><button id="opNext">Next trade</button>
-<input id="opMinute" type="range" min="0" value="0" aria-label="Minute of session"></div>
-<b id="opEvent"></b>
-<div class="opCharts"><div><b>NIFTY · 1m</b><div class="opQuote" id="opIndexReplayLabel"></div><canvas id="opIndexReplay"></canvas></div>
-<div><b>Premium · 1m</b><div class="opQuote" id="opLegReplayLabel"></div><canvas id="opLegReplay"></canvas></div></div>
-</div>
-<div id="opReport"></div></details>
+<small>Paper trades use last prices. Keep this page open for simulated exits.</small>
 <details id="opTest"><summary>Compare 7 strategies · Backtest</summary>
 <div class="opBar"><select aria-label="Days" id="opDays"><option value="5">5 days</option><option value="15">15 days</option><option value="30">30 days</option></select>
 <input id="opOld" placeholder="Expired FYERS symbol (optional)" aria-label="Expired contract">
@@ -206,6 +192,38 @@ Paper only · one broker lot · ₹10,000 premium cap · 15% stop · 30% target 
 <button id="opRun" class="primary">Compare</button></div>
 <small>Fixed strike · 5m close → next open · 2R target · stop first on ties · exit at last available bar. Use historical lot multiplier for expired contracts.</small>
 <div id="opResults"></div></details>
-<details><summary>Paper journal</summary><div id="opLog"></div></details>
-</section></div></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk32"></script><script src="/ui/option-model.js?v=replay2"></script><script src="/ui/options.js?v=replay2"></script></body></html>
+</section>
+<section id="opReplay">
+<div class="opBar"><h2>Gamma Blast backtest</h2><span class="opPill">NIFTY · Replay</span></div>
+<div class="opBar">
+<label>Expiries <select id="opSessions"><option value="1">Latest expiry</option><option value="5">Last 5</option><option value="10">Last 10</option><option value="30">Last 30</option><option value="60">Last 60</option></select></label>
+<button id="opHistory" class="primary">Run FYERS backtest</button><button id="opDemo">Try demo</button><button id="opCancel" hidden>Stop</button>
+<small id="opDuration"></small></div>
+<details><summary>Lot sizes &amp; test rules</summary><div class="opBar">
+<label>Through 30 Dec 2025 <input type="number" min="1" value="75" id="opEarlyLot"></label>
+<label>Later lot <input type="number" min="1" value="65" id="opLateLot"></label></div>
+<small>One lot · 15% stop · 30% target · 15:15 IST exit. Up to three calls and three puts within 1% of the opening index. Gamma is compared within that sample. Entry at the next minute’s open after a signal, using completed 5m volume. Stop first on ties. Historical bid/ask spreads unavailable. Verify costs under Risk settings. Each expiry may use six expired contract requests plus index and date lookups.</small></details>
+<progress id="opMeter" hidden aria-label="Expiry progress"></progress>
+<p id="opProgress" role="status"></p>
+</section>
+<section id="opJournal"><div class="opBar"><h2>Paper journal</h2><span id="opToday"></span></div>
+<div id="opLog"></div><small>Saved on this browser · excludes backtests</small></section>
+<div id="opSummary" hidden>
+<div><small>Closed trades</small><b id="opCount"></b></div>
+<div><small>Net P&amp;L</small><b id="opNet"></b></div>
+<div><small>Win rate</small><b id="opWin"></b></div>
+<div><small>Max drawdown</small><b id="opDD"></b></div>
+</div>
+<div id="opPlayer" class="opCard" hidden>
+<div class="opEyebrow">MARKET REPLAY · IST</div>
+<div class="opBar"><select id="opSession" aria-label="Replay session"></select><select id="opLeg" aria-label="Replay contract"></select>
+<button id="opPlay">Play</button><button id="opNext">Next trade</button>
+<select id="opSpeed" aria-label="Replay speed"><option value="1000">1×</option><option value="250" selected>4×</option><option value="100">10×</option></select>
+<input id="opMinute" type="range" min="0" value="0" aria-label="Minute of session"></div>
+<b id="opEvent"></b>
+<div class="opCharts"><div><b>NIFTY · 1m</b><div class="opQuote" id="opIndexReplayLabel"></div><canvas id="opIndexReplay"></canvas></div>
+<div><b>Premium · 1m</b><div class="opQuote" id="opLegReplayLabel"></div><canvas id="opLegReplay"></canvas></div></div>
+</div>
+<div id="opReport" class="opCard" hidden></div></div>
+</dialog>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk32"></script><script src="/ui/option-model.js?v=replay2"></script><script src="/ui/options.js?v=desk58"></script></body></html>

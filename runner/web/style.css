@@ -288,8 +288,66 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 @media(max-width:1020px){#optDesk .opGrid{grid-template-columns:1fr}#optDesk .opScroll{max-height:220px}}
 @media(max-width:650px){#optDesk .opCharts{grid-template-columns:1fr}#optDesk section{padding:8px}}
 #optDesk .opQuote{font-size:11px;color:#485e77;line-height:1.55;padding:5px 0;min-height:28px;font-variant-numeric:tabular-nums}
-#opReplay{padding:10px;border:1px solid #ccdfeb;border-radius:8px;background:#f7fbff}
-#opReplay .opBar{margin:10px 0}#opReplay input[type=number]{width:66px}
-#opMinute{flex:1;min-width:110px}#opEvent,#opProgress{font-size:13px;color:#155975}
-#opPlayer .opCharts{margin:10px 0;background:white;padding:8px}
-#opReport{overflow:auto;max-height:48vh}#opReport table{margin:8px 0;background:white}
+/* One options workspace. The chain and its journal share the left column. */
+#optDesk .opTop{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:11px 16px;background:#10233d;color:white;position:sticky;top:0;z-index:4}
+#optDesk .opTop strong{font-size:18px}
+#optDesk .opPill{font-size:11px;font-weight:600;padding:4px 9px;background:#dff7f1;color:#00675c;border-radius:20px}
+#opStatus{margin-right:auto;font-size:12px;color:#c9dfef;overflow-wrap:anywhere}
+#opLive{font-weight:600;margin:0 7px}
+#optDesk #opRisk{background:white;color:#294563;border-bottom:1px solid #dbe3ef}
+#optDesk #opRisk small{color:#566b82}
+#optDesk .opGrid{align-items:stretch;gap:12px;padding:12px}
+#optDesk section,.opCard{background:white;border:1px solid #dce5ed;border-radius:10px;min-width:0;padding:14px;gap:8px}
+#optDesk h2{font-size:16px;color:#132f50}
+#optDesk .opChain .opScroll{max-height:clamp(215px,35vh,370px)}
+#optDesk .opChain th:first-child,#optDesk .opChain td:first-child{position:sticky;left:0;background:inherit}
+#optDesk .opChain th:first-child{background:#f4f7fc;z-index:2}
+#optDesk .opChain tbody tr:not(.active){background:#fff}
+#optDesk .opChain tr:hover{background:#eff6ff!important}
+#opSpot,#opPCR,#opTime,#opToday{font-size:12px}
+#opTime,#opToday,#opPCR{margin-left:auto}
+#opStats,#opSignal{font-size:12px;line-height:1.55;padding:8px 10px}
+#optDesk .opAutoBar{padding:7px 10px;background:#edf9f6;border-radius:6px;color:#076d61}
+#optDesk .opAutoBar #opGamma{border-color:#84caba;color:#006655;font-weight:600}
+#optDesk #opRule{margin-left:auto}
+#optDesk summary{padding:3px 0}
+#optDesk .opCharts canvas{height:clamp(155px,24vh,270px)}
+#optDesk .opCharts b{display:block;line-height:1.6;font-size:12px}
+#optDesk .opQuote{min-height:34px}
+#optDesk #opReplay{grid-column:2;grid-row:2;border-top:3px solid #2075ca}
+#opJournal{grid-column:1;grid-row:2}
+#optDesk #opLog{max-height:122px;font-size:12px;color:#425975;padding:8px 0;flex:1}
+#opLog>div{display:grid;grid-template-columns:1fr auto;gap:2px;padding:6px 0;border-bottom:1px solid #e8edf5}
+#opLog>div small{grid-column:1/-1}
+#opLog span{font-weight:600}
+#opReplay input[type=number]{width:74px}
+#opReplay details .opBar{margin:8px 0}
+#opReplay progress{width:100%;height:8px;accent-color:#087f72}
+#opProgress{margin:0;color:#17537c;font-size:13px;overflow-wrap:anywhere}
+#opProgress:empty{display:none}
+#optDesk #opCancel{color:#b52f30;border-color:#ebb3b4;background:#fff6f5}
+#optDesk #opMeter:not([hidden])~p{font-weight:600}
+#opSummary,.opCard{grid-column:1/-1}
+#opSummary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+#opSummary>div{background:white;padding:14px 18px;border:1px solid #dce5ed;border-radius:9px}
+#opSummary b{display:block;font-size:20px}
+#opPlayer .opBar{margin:10px 0}
+#opEvent{display:block;padding:8px;background:#eff7ff;border-radius:5px;margin-bottom:10px;color:#15547d}
+#opMinute{flex:1;min-width:120px;accent-color:#0c8474}
+#opReport{overflow:auto;max-height:52vh}
+#opReport table{margin:9px 0}
+#opReport p{margin:6px 0}
+.opEyebrow{color:#456584;font-size:11px;font-weight:700;letter-spacing:1px}
+#optDesk select,#optDesk input{max-width:100%}
+@media(max-width:1020px){
+ #optDesk #opReplay,#optDesk #opJournal{grid-column:1;grid-row:auto}
+ #optDesk .opChain .opScroll{max-height:190px}
+ #optDesk .opTop{position:static}
+}
+@media(max-width:650px){
+ #optDesk .opGrid{padding:6px;gap:7px}
+ #opSummary{grid-template-columns:1fr 1fr}
+ #optDesk .opCharts .opQuote{min-height:18px}
+ #optDesk #opRule{margin-left:0}
+ #opMinute{flex-basis:100%}
+}

@@ -96,12 +96,20 @@ const openOptions=(()=>{
  const name=()=>value('Market')==='NSE stock'?value('Name').trim().toUpperCase():value('Market')
  function journal(){
   el('Log').replaceChildren()
+  const today=history.filter(h=>m.day(h.t)===m.day(Date.now()/1000)&&Number.isFinite(h.pnl))
+  const total=today.reduce((sum,h)=>sum+h.pnl,0)
+  put('Today','Today · '+today.length+' closed · ₹'+f(total))
+  el('Today').className=total<0?'red':total>0?'green':''
   for(const h of history.slice(0,100)){
-   const line=document.createElement('div')
-   line.textContent=stamp(h.t)+(h.gamma?' · Gamma Blast · ':' · ')+h.s+' × '+h.qty+' · '+f(h.entry)+' → '+f(h.exit)+' · '+h.reason+' · ₹'+f(h.pnl)
-   el('Log').append(line)
+   const line=document.createElement('div'),name=document.createElement('b')
+   const move=document.createElement('span'),detail=document.createElement('small')
+   name.textContent=h.s+' × '+h.qty
+   move.textContent=h.pnl==null?'Unresolved':'₹'+f(h.pnl)
+   move.className=h.pnl==null?'':h.pnl<0?'red':'green'
+   detail.textContent=stamp(h.t)+(h.gamma?' · Gamma Blast':'')+' · '+f(h.entry)+' → '+f(h.exit)+' · '+h.reason
+   line.append(name,move,detail);el('Log').append(line)
   }
-  if(!history.length)put('Log','No completed paper trades on this browser.')
+  if(!history.length)put('Log','Your completed paper trades will appear here.')
  }
  function notify(kind,t,body){
   const id=['opt',row.s,kind,t,value('Rule')].join('/')
@@ -325,9 +333,12 @@ const openOptions=(()=>{
   for(const id of ['Market','Name','Side','Expiry','Auto','Rule','Limit'])el(id).disabled=!!position||armed
   for(const id of ['Capital','RiskPct','Stop','Fee','Slip','Trail','Lot'])el(id).disabled=!!gamma||running
   for(const id of ['EarlyLot','LateLot','Sessions'])el(id).disabled=running
-  el('Replay').hidden=!!position||armed
+  const blocked=!!position||armed
+  el('Demo').disabled=el('History').disabled=running||blocked
+  if(blocked)put('Duration',position?'Available after paper exit':'Stop paper auto to backtest')
+  else if(!running)durationHint()
   el('Gamma').disabled=running||!armed&&(!!position||!row||!storageOK)
-  put('Gamma',armed?'Stop paper auto':'Gamma Blast · Start paper auto')
+  put('Gamma',armed?'Stop paper auto':'Start paper auto')
   put('GammaState',position?.gamma?'Gamma Blast · Monitoring paper exit':gammaStatus||'NIFTY · nearest expiry · scan CE + PE')
   el('Test').hidden=!!gamma||running
   const live=fresh(),price=quote?.[1]??row?.ltp
@@ -535,6 +546,8 @@ const openOptions=(()=>{
   if(!d)return
   el('Leg').replaceChildren(...d.legs.map((a,i)=>new Option(a.s,i)))
   el('Leg').value='0'
+  el('Next').disabled=!d.events.length
+  put('Next',d.events.length?'Next trade':'No entries')
   el('Minute').max=d.under.length-1
   const first=d.legs[0].bars.find(b=>b[6]>0)||d.legs[0].bars[0]
   el('Minute').value=Math.max(0,d.under.findIndex(b=>b[0]>=first[0]))
@@ -548,10 +561,11 @@ const openOptions=(()=>{
   if(+slider.value>=+slider.max)slider.value=0
   put('Play','Pause')
   playTimer=setInterval(()=>{
-   if(!desk.open||!el('Replay').open||+slider.value>=+slider.max){stopPlay();return}
+   if(!desk.open||el('Player').hidden||+slider.value>=+slider.max){stopPlay();return}
    slider.value=+slider.value+1;frame()
-  },250)
+  },+value('Speed')||250)
  }
+ el('Speed').onchange=()=>{if(playTimer){stopPlay();el('Play').onclick()}}
  el('Next').onclick=()=>{
   stopPlay()
   const d=selectedSession(),t=d.under[+value('Minute')][0]
@@ -567,6 +581,12 @@ const openOptions=(()=>{
   const table=(head,lines)=>resultTable(head,lines,target)
   const trades=sessions.flatMap(d=>d.trades).sort((a,b)=>a.t-b.t)
   const textLine=v=>{const p=document.createElement('p');p.textContent=v;target.append(p)}
+  const stats=m.gammaStats(trades)
+  el('Summary').hidden=false
+  put('Count',String(stats.count));put('Net',stats.count?'₹'+f(stats.pnl):'—')
+  el('Net').className=stats.pnl<0?'red':stats.pnl>0?'green':''
+  put('Win',stats.count?f(stats.win)+'%':'—')
+  put('DD',stats.count?'₹'+f(stats.dd):'—')
   const unresolved=sessions.filter(d=>d.unresolved).length
   textLine(source+' · '+sessions.length+' loaded · '+unresolved+' unresolved · '+sessions.reduce((v,d)=>v+d.skipped,0)+' budget skips · ₹'+cfg.fee+' cost/trade · '+cfg.slip+'% slip/side')
   const groups=['All','CE','PE','09:35–11','11–13','13–15']
@@ -627,7 +647,9 @@ const openOptions=(()=>{
   }
   stopPlay();running=true;cancelled=false;sessions=[]
   source=demo?'Synthetic demo':'FYERS 1m approximation'
-  el('Player').hidden=true;el('Report').replaceChildren()
+  el('Summary').hidden=el('Report').hidden=el('Player').hidden=true
+  el('Report').replaceChildren()
+  put('Duration',demo?'Simulated data':'Stop anytime. Run again to resume.')
   el('History').disabled=el('Demo').disabled=true;el('Cancel').hidden=false
   render()
   let status='',stage='',timer,started=Date.now(),timedOut=false
@@ -688,16 +710,22 @@ const openOptions=(()=>{
    clearTimeout(timer);meter.hidden=true
    running=false;el('History').disabled=el('Demo').disabled=false;el('Cancel').hidden=true
    put('Progress',status+' · '+sessions.length+'/'+count+' sessions · '+source+(skips.length?' · '+skips.length+' skipped · '+skips.slice(0,2).join(' · '):''))
+   el('Report').hidden=false
    if(sessions.length)report(cfg)
    else put('Report',cancelled?'Run again to resume.':'No usable sessions. Check FYERS history access or try demo.')
    render()
   }
  }
- el('Replay').ontoggle=()=>{if(!el('Replay').open)stopPlay();else if(!el('Player').hidden)frame()}
+ function durationHint(){
+  const count=+value('Sessions')
+  const hint=count>1?'Allow several minutes · up to '+count*6+' contract requests':'Try demo for an instant example'
+  if(el('Duration').textContent!==hint)put('Duration',hint)
+ }
+ el('Sessions').onchange=durationHint
  el('History').onclick=()=>runHistory(false)
  el('Demo').onclick=()=>runHistory(true)
  function open(a){
-  desk.showModal();journal()
+  desk.showModal();journal();if(!el('Player').hidden)frame()
   if(!position){stopGamma();if(chain)list()}
   const target=position||a
   if(target){

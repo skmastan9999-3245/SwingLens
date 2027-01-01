@@ -8,6 +8,10 @@ function element(){
 assert.match(fs.readFileSync('runner/web/style.css','utf8'),/#optDesk canvas\{[^}]*position:static/)
 const elems=Object.fromEntries([...html.matchAll(/id="(op\w+)"/g)].map(a=>[a[1],element()]))
 const $=k=>elems[k]
+for(const id of ['opReplay','opJournal']){
+ assert.match(html,new RegExp('<section id="'+id+'">'))
+}
+assert.match(html,/<option value="5">Last 5<\/option><option value="10">Last 10<\/option>/)
 for(const [id,v] of Object.entries({Rule:2,Market:'NIFTY',Side:'CE',Capital:100000,Limit:2000,RiskPct:1,Stop:15,Slip:.25,Fee:60,Days:5}))$('op'+id).value=v
 let hold,releaseBars,loop,delay=0,push=false,writer
 const data={devicePixelRatio:1,AbortController,TextDecoderStream,setTimeout,clearTimeout,$,text:(k,v)=>$(k).textContent=v,local:{getItem(){},setItem(){}},displayDate:String,time:String,drawTile(){},receiveAlert:()=>false,
@@ -109,6 +113,11 @@ const flush=()=>new Promise(r=>setImmediate(r))
  $('opEarlyLot').value=75;$('opLateLot').value=65
  await $('opDemo').onclick()
  assert.match($('opProgress').textContent,/Complete.*Synthetic demo/)
+ assert.equal($('opSummary').hidden,false)
+ assert.equal($('opCount').textContent,'2')
+ assert.equal($('opWin').textContent,'50%')
+ assert.match($('opNet').textContent,/₹/)
+ assert.match($('opDD').textContent,/₹/)
  assert.equal($('opReport').children[2].children[1].children[1].textContent,2)
  $('opNext').onclick()
  assert.match($('opEvent').textContent,/BUY/)
@@ -125,7 +134,7 @@ const flush=()=>new Promise(r=>setImmediate(r))
   if(q.op==='gamma-session')return {under:bars,legs:Array.from({length:6},(_,i)=>({s:'N'+i,side:i<3?'CE':'PE',strike:100}))}
   assert.equal(q.op,'gamma-leg');legs++;return {bars}
  }
- for(const count of [1,30,60]){
+ for(const count of [1,5,10,30,60]){
   $('opSessions').value=count;await $('opHistory').onclick()
   assert.match($('opProgress').textContent,/Complete/)
   assert.equal($('opSession').children.length,count)
