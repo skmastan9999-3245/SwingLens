@@ -1,6 +1,7 @@
 """One optional, notification-only Simple Webhook after a completed daily scan."""
 import asyncio
 import http.client
+import hashlib
 import os
 import sys
 import tempfile
@@ -24,6 +25,10 @@ def target(url):
             or p.path.startswith('//') or '..' in p.path.split('/')):
         raise ValueError()
     return p.path + ('?' + p.query if p.query else '')
+
+
+def hook_key(url):
+    return hashlib.sha256(target(url).encode('ascii')).hexdigest()
 
 
 def send(url):
@@ -93,6 +98,14 @@ class Notifications:
         return dict(enabled=bool(self.url), configured=self.path.exists(), saved=self.saved, available=self.available,
                     busy=self.busy, day=self.day, result=self.result)
 
+    def reserve_alert(self, url):
+        folder = self.path.parent / 'automate-buy'
+        folder.mkdir(exist_ok=True)
+        key = hook_key(url)
+        if (folder / key).exists():
+            raise ValueError('Trading workflow cannot be used for notifications.')
+        (folder / ('alert-' + key)).touch()
+
     def configure(self, body):
         if self.busy:
             raise ValueError('Delivery in progress. Try again shortly.')
@@ -112,6 +125,7 @@ class Notifications:
             target(url)
         except (TypeError, ValueError):
             raise ValueError('Copy the Simple Webhook URL from Configure in FYERS Automate.') from None
+        self.reserve_alert(url)
         save = body.get('remember') is True
         if save:
             if not self.available:
@@ -141,6 +155,7 @@ class Notifications:
         target(url)
         if self.url == url:
             return 'Use a separate test workflow. This URL is already enabled for daily alerts.'
+        self.reserve_alert(url)
         self.busy = True
         self.next_test = time.monotonic() + 60
         try:

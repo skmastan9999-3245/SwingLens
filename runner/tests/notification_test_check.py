@@ -20,7 +20,7 @@ async def run(folder):
         assert 'Wait' in await n.test_once(q,send)
         conn.request.assert_called_once_with('POST','/test?key=example',body=b'')
         conn.close.assert_called_once()
-        assert n.view()==before and not n.url and not list(folder.iterdir())
+        assert n.view()==before and not n.url and not n.path.exists() and len(list((folder/'automate-buy').glob('alert-*')))==1
         n.next_test=0
         n.url=url
         assert 'separate' in await n.test_once(q,send)

@@ -4,7 +4,32 @@
 <body><header><b>SwingLens</b><strong>LIVE · REAL MONEY</strong></header>
 <main>
 <nav><span id="session">Checking FYERS connection…</span> <a href="/broker" target="_blank" rel="noopener">Connect FYERS ↗</a></nav>
-<section id="setup"><h2>Enable manual trading</h2>
+<section id="automation" hidden>
+<small>FYERS AUTOMATE &nbsp; / &nbsp; MANUAL TRIGGER</small>
+<h1 id="selected"></h1>
+<p class="notice"><b>FYERS controls the order.</b> A Simple Webhook only starts the workflow. SwingLens cannot read or change its contract, size, price or other actions. A wrong URL could place a different order.</p>
+<details><summary>Set up a dedicated BUY workflow</summary>
+<ol><li>Open <a target="_blank" rel="noreferrer" href="https://fyers.in/web/automate">FYERS Automate ↗</a>. Create a separate one-time workflow with Start → Simple Webhook → Place order.</li>
+<li>Choose the exact option above, BUY, intraday, fixed lots and a fixed limit. Avoid relative strikes, auto-roll, repeats, other actions and alert URLs. If any setting cannot be matched, stop.</li>
+<li>Check the account and open orders in FYERS. Start the workflow only when ready for a live trade. Keep the URL private. Anyone with it can trigger the workflow.</li></ol></details>
+<label>Private Simple Webhook URL<input id="autoUrl" type="password" autocomplete="off" maxlength="4096" placeholder="https://api-t2.fyers.in/…"></label>
+<div class="grid">
+<label>Full FYERS contract<input id="autoSymbol" autocomplete="off" placeholder="Match selected symbol"></label>
+<label>Workflow lots<input id="autoLots" type="number" min="1" step="1"></label>
+<label>Workflow limit ₹<input id="autoPrice" inputmode="decimal" autocomplete="off"></label>
+</div>
+<label class="verify"><input type="checkbox" id="verified">I checked this exact FYERS workflow and account. It contains one intraday limit BUY and no other actions.</label>
+<button id="autoReview" disabled>Review BUY trigger</button>
+<p>Requires fresh option ticks. One attempt per URL on this PC. Manage exits and stops in FYERS.</p>
+</section>
+<section id="autoCheck" hidden><small>REAL MONEY &nbsp; / &nbsp; USER-ENTERED EXPECTATIONS</small>
+<h2 id="expected"></h2><p id="cost"></p><p class="notice">Only the trigger is sent. These values are not transmitted or verified by SwingLens. No stop-loss or target is attached by SwingLens.</p>
+<label id="phraseLabel" for="phrase"></label><input id="phrase" autocomplete="off">
+<button id="fire" disabled>Confirm live trigger</button> <button id="abort">Discard</button> <span id="seconds"></span></section>
+<section id="outcome" hidden><h2 id="outcomeTitle"></h2><p id="outcomeNote"></p>
+<a href="https://fyers.in/web/automate/dashboard" target="_blank" rel="noreferrer">Check Activity ↗</a> &nbsp; <a href="https://fyers.in/web/orders" target="_blank" rel="noreferrer">Check Orders ↗</a></section>
+<p role="status" id="status"></p>
+<section id="setup"><h2>Direct API orders · Separate setup</h2>
 Activate the Algo Trading App on the <a href="https://fyers.in/web/api-dashboard/user-apps" target="_blank" rel="noreferrer">FYERS dashboard</a> with your registered static public IP. Connect the new trading ID ending in -200 on this PC and complete daily authentication.
 <p>Redirect URL <code>https://trade.fyers.in/api-login/redirect-uri/index.html</code></p></section>
 <section id="ticket" hidden><small>INTRADAY &nbsp; / &nbsp; DAY</small><h1 id="symbol"></h1>
@@ -19,7 +44,6 @@ Activate the Algo Trading App on the <a href="https://fyers.in/web/api-dashboard
 <section hidden id="preview"><small>CONFIRM WITHIN 30 SECONDS</small><h2 id="details"></h2>
 <p id="terms"></p><label id="instruction" for="word"></label><input autocomplete="off" id="word">
 <button id="confirm" disabled>Confirm live request</button> <button id="discard">Discard</button></section>
-<p role="status" id="status"></p>
 <section hidden id="account"><button id="refresh">Refresh FYERS book</button>
 <div hidden id="warning"><p id="unknown"></p><button id="resolve">Check order tag</button></div>
 <h2>Option positions</h2><div id="positions"></div><h2>Option orders</h2><div id="orders"></div></section>

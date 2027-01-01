@@ -1,5 +1,6 @@
 import breakout
 from options_desk import Desk
+from automate_buy import BuyTrigger
 from manual_orders import Tickets,Blocked,live_app
 options_desk=Desk()
 import geetha
@@ -27,6 +28,7 @@ channel=open_channel()
 from stream_bridge import Link
 stream_link=Link() if channel is not None else None
 notifications=Notifications(DATA)
+automate_buy=BuyTrigger(DATA,notifications)
 BUILD=int((ROOT/'build-utc.txt').read_text()) if (ROOT/'build-utc.txt').exists() else None
 vault=Vault(DATA/'fyers-connection.dpapi')
 CFG_PATH=(DATA/'settings.json') if os.environ.get('SWING_DATA_DIR') else ROOT/'settings.json'
@@ -223,6 +225,7 @@ async def start_services():
     tasks.extend([asyncio.create_task(guard('Feed',recover_service('Feed',feed_loop))),asyncio.create_task(guard('Database',persist()))])
 async def stop_services():
     tickets.pending=None
+    automate_buy.pending=None
     await options_desk.close()
     task=getattr(hub.lens,'research_task',None)
     if task:task.cancel();await asyncio.gather(task,return_exceptions=True)
@@ -524,6 +527,14 @@ async def manual_orders(req:Request):
             identity=os.getenv('FYERS_ACCESS_TOKEN','').partition(':')[0]
             if q.get('op')=='status':
                 return dict(trading=live_app(identity),connected=bool(identity and MODE in MODES and hub.lens and hub.lens.api and time.time()<hub.expires))
+            if str(q.get('op','')).startswith('automate-'):
+                if not identity or MODE not in MODES or not hub.lens or not hub.lens.api or time.time()>=hub.expires:
+                    return {'error':'Connect FYERS market data first.'}
+                if tickets.marker.exists() or tickets.pending and tickets.pending[2]>time.time():
+                    return {'error':'Resolve the outstanding direct order first.'}
+                return await automate_buy.handle(hub.lens.api,q,options_desk)
+            if q.get('op')=='review':
+                automate_buy.pending=None
             if not live_app(identity) or MODE not in MODES or not hub.lens or not hub.lens.api or time.time()>=hub.expires:
                 return {'error':'Sign in with your active FYERS Trading app ending in -200.'}
             return await tickets.handle(hub.lens.api,q,options_desk)
