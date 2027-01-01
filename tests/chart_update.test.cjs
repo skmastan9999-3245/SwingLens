@@ -222,3 +222,22 @@ const run=s=>vm.runInContext(s,data)
  console.log('Drag at left boundary added earlier candles in one request, preserving zoom')
  console.log('Single-click update, version binding, cancellation, busy/reconnect, drawing hit, edit, delete and undo passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+// Inbox receipts are independent of desktop notification permission.
+{
+ const storage=new Map()
+ data.testStorage={setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)}
+ run("local=testStorage;earlierAlert('exit:GICRE:2026-12-20');refreshInbox()")
+ assert.equal(run("inboxView('all').length"),1)
+ assert.equal(run("inboxView('unread').length"),0)
+ const add="receiveAlert('id','SUDEEPHRM','breakout','Entry','Entry ₹1,600',1800000000)"
+ assert.equal(run(add),true)
+ assert.equal(run(add),false)
+ run("refreshInbox();$('readAll').onclick()")
+ assert.equal(run("inboxView('read').length"),1)
+ run("inbox.clear();restoreAlert(inboxPrefix+'id',local.getItem(inboxPrefix+'id'))")
+ assert.equal(run("inboxView('read')[0].s"),'SUDEEPHRM')
+ run("setRead(inbox.get('id'),false);refreshInbox()")
+ assert.equal(elements.alertCount.textContent,1)
+ run('inbox.clear();local=window.localStorage;refreshInbox()')
+}

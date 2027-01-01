@@ -235,3 +235,20 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 #strengthDetail{white-space:pre-line;font-variant-numeric:tabular-nums}
 #strengthCard[data-pass="true"] summary{color:#00775c}
 @media(max-width:740px){aside:has(#strengthControls:not([hidden])){min-height:530px}}
+
+#inboxTab{white-space:nowrap}
+#alertCount{background:#ffce68;color:#132844;border-radius:12px;padding:1px 6px;margin-left:4px;font-weight:700}
+#inbox{width:min(660px,95vw);padding:18px}
+.alertFilters,.alertRow{display:flex;align-items:center;gap:6px}
+.alertFilters{margin:14px 0;flex-wrap:wrap}
+.alertFilters [aria-pressed=true]{background:#174ca4;color:white;border-color:#174ca4}
+#readAll{margin-left:auto}
+#alertList{max-height:55vh;overflow:auto;overscroll-behavior:contain;border-block:1px solid var(--line);padding-block:6px}
+.alertRow{padding-right:8px;border-left:3px solid transparent}
+.alertRow+.alertRow{border-top:1px solid var(--line)}
+.alertRow.unread{background:#eff6ff;border-left-color:#246ade}
+.alertRow button:first-child{display:grid;gap:5px;flex:1;min-width:0;text-align:left;white-space:normal;border:0;background:transparent;padding:12px;overflow-wrap:anywhere;color:#263954}
+.alertRow button:first-child:hover{background:#e5f0ff}
+.alertRow small,#inboxNote{color:#546680;font-size:12px}
+#inboxNote{display:block;margin-top:12px}
+#inbox button{font-size:13px}

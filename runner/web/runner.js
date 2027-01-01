@@ -329,10 +329,10 @@ function stamp(r){
  const old=r.source==='Daily bar'&&r.history&&today&&r.history<today
  return displayDate((old?'Prior bar':r.source)+' '+(r.tick?(date!==today?date+' ':'')+time(r.tick):r.history||''))
 }
-function choose(s,exit=null){
+function choose(s,exit=null,approved=false){
  if(reviewG)resetView()
  selectG=false
- if(book?.failed&&!confirm('This chart has unsaved drawings. Leave it anyway?'))return
+ if(!approved&&book?.failed&&!confirm('This chart has unsaved drawings. Leave it anyway?'))return
  focusDay='';selectedExit=exit;try{local?.setItem('desk-symbol',s)}catch{}
  if(chosen!==s){
   chosen=s;resetView()
@@ -747,6 +747,114 @@ function renderExits(events){
   return tr
  }))
 }
+// Delivery suppression and a user's read receipt are independent.
+const inboxPrefix='swinglens:inbox:v1:',inbox=new Map()
+let inboxFilter='all',inboxPage=0,inboxVolatile=!local
+function restoreAlert(key,value){
+ if(!key?.startsWith(inboxPrefix))return
+ const id=key.slice(inboxPrefix.length)
+ if(value===null){inbox.delete(id);return}
+ try{
+  const a=JSON.parse(value)
+  if(a.id===id&&typeof a.s==='string'&&typeof a.body==='string'&&Number.isFinite(a.at)&&['ema','geetha','breakout'].includes(a.strategy))inbox.set(id,a)
+ }catch{}
+}
+function earlierAlert(id){
+ const parts=id.split(':'),[tag]=parts
+ const plan=/^(ema20|breakout|geetha)$/.test(tag)
+ const preview=tag==='preview'
+ if(plan?parts.length!==5||!['open','close'].includes(parts[4]):parts.length!==3||!preview&&!/^(exit|(geetha|breakout)-(exit|half))$/.test(tag))return
+ const s=parts[plan||preview?2:1],date=parts[plan?3:preview?1:2]
+ if(!/^[A-Z0-9&_.-]{1,35}$/.test(s)||!/^\d{4}-\d{2}-\d{2}$/.test(date))return
+ const at=Date.parse(date+'T00:00:00+05:30')/1000
+ if(!Number.isFinite(at))return
+ const kind=plan?(parts[4]==='open'?'Entry':'Confirmed'):preview?'Preview':tag.endsWith('half')?'Partial exit':'Exit'
+ const strategy=tag.startsWith('breakout')?'breakout':tag.startsWith('geetha')?'geetha':'ema'
+ if(!inbox.has(id))inbox.set(id,{id,s,strategy,kind,body:(preview?'Preview date ':'Signal date ')+date,at,earlier:true,read:null})
+}
+try{
+ for(let i=0;i<(local?.length||0);i++){
+  const key=local.key(i)
+  if(key?.startsWith(inboxPrefix))restoreAlert(key,local.getItem(key))
+  else if(key&&/^(preview|ema20|exit|geetha|breakout)[:-]/.test(key)&&local.getItem(key)==='1')earlierAlert(key)
+ }
+}catch{inboxVolatile=true}
+function saveAlert(a){
+ inbox.set(a.id,a)
+ try{local?.setItem(inboxPrefix+a.id,JSON.stringify(a))}catch{inboxVolatile=true}
+}
+function receiveAlert(id,s,strategy,kind,body,at){
+ if(inbox.has(id))return false
+ try{restoreAlert(inboxPrefix+id,local?.getItem(inboxPrefix+id))}catch{inboxVolatile=true}
+ if(inbox.has(id))return false
+ saveAlert({id,s,strategy,kind,body,at,read:false})
+ return true
+}
+function setRead(a,read){
+ if(read!==a.read)saveAlert({...a,read})
+}
+function inboxView(filter){
+ return [...inbox.values()].filter(a=>filter==='all'||a.read===(filter==='read')).sort((a,b)=>b.at-a.at||a.s.localeCompare(b.s))
+}
+function refreshInbox(){
+ const unread=[...inbox.values()].filter(a=>a.read===false).length
+ text('alertCount',unread)
+ $('alertCount').hidden=!unread
+ if(!$('inbox').open)return
+ text('inboxNote',inboxVolatile?'Storage unavailable · New changes may be lost on refresh':'Received on this browser · Times in IST')
+ for(const [key,count] of [['all',inbox.size],['unread',unread],['read',[...inbox.values()].filter(a=>a.read===true).length]]){
+  const id='filter'+key
+  $(id).setAttribute('aria-pressed',String(inboxFilter===key))
+  text(id,key[0].toUpperCase()+key.slice(1)+' '+count)
+ }
+ $('readAll').disabled=!unread
+ const data=inboxView(inboxFilter),size=30
+ inboxPage=Math.max(0,Math.min(inboxPage,Math.ceil(data.length/size)-1))
+ const start=inboxPage*size
+ $('alertPages').hidden=data.length<=size
+ $('olderAlerts').disabled=start+size>=data.length
+ $('newerAlerts').disabled=!start
+ text('pageInfo',(start+1)+'–'+Math.min(start+size,data.length)+' of '+data.length)
+ const list=$('alertList')
+ list.replaceChildren()
+ if(!data.length)text('alertList',inboxFilter==='unread'?'You’re all caught up.':inboxFilter==='read'?'No alerts marked as read yet.':'New strategy alerts will appear here.')
+ for(const a of data.slice(start,start+size)){
+  const row=document.createElement('div'),open=document.createElement('button'),toggle=document.createElement('button')
+  row.className='alertRow'+(a.read===false?' unread':'')
+  const title=document.createElement('strong'),detail=document.createElement('span'),stamp=document.createElement('small')
+  title.textContent=a.s+' · '+a.kind
+  detail.textContent=displayDate(a.body)
+  stamp.textContent=({ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks'})[a.strategy]+' · '+(a.earlier?'Earlier · receipt time unavailable':displayDate(new Date((a.at+19800)*1000).toISOString().slice(0,10))+' '+time(a.at))
+  open.append(title,detail,stamp)
+  open.title='Open '+a.s+' chart'
+  open.onclick=()=>{
+   if(book?.failed&&!confirm('This chart has unsaved drawings. Leave it anyway?'))return
+   setRead(a,true);$('inbox').close();refreshInbox()
+   if($('strategy').value!==a.strategy){$('strategy').value=a.strategy;$('strategy').onchange()}
+   choose(a.s,null,true)
+  }
+  toggle.textContent=a.read?'Mark unread':'Mark read'
+  toggle.onclick=()=>{setRead(a,!a.read);refreshInbox()}
+  row.append(open,toggle);list.append(row)
+ }
+}
+function showAlerts(filter,page=0){
+ inboxFilter=filter;inboxPage=page;refreshInbox();$('alertList').scrollTop=0
+}
+$('inboxTab').onclick=()=>{$('inbox').showModal();showAlerts('all')}
+$('closeInbox').onclick=()=>$('inbox').close()
+for(const f of ['all','unread','read'])$('filter'+f).onclick=()=>showAlerts(f)
+$('readAll').onclick=()=>{for(const a of inbox.values())if(a.read===false)setRead(a,true);refreshInbox()}
+$('newerAlerts').onclick=()=>showAlerts(inboxFilter,inboxPage-1)
+$('olderAlerts').onclick=()=>showAlerts(inboxFilter,inboxPage+1)
+window.addEventListener('storage',e=>{
+ if(e.key===null)inbox.clear()
+ else if(e.key.startsWith(inboxPrefix))restoreAlert(e.key,e.newValue)
+ else return
+ refreshInbox()
+})
+refreshInbox()
+
 const seen=new Set()
 try{desktop=local?.getItem('ema-desktop')==='on'&&window.Notification?.permission==='granted'}catch{}
 function labelAlerts(){text('alerts',desktop?'Mute desktop alerts':'Enable desktop alerts')}
@@ -847,15 +955,24 @@ function track(l,now){
  renderCoverage()
  const today=new Date((now+19800)*1000).toISOString().slice(0,10)
  const alerts=[]
- for(const e of l.liveEvents||[]){
-  if(!universe.some(q=>q.s===e.s&&q.preview&&q.live)||now-e.tick>90||now<e.tick)continue
+ let changed=false
+ function deliver(key,s,strategy,kind,body){
+  if(receiveAlert(key,s,strategy,kind,body,now)){
+   changed=true
+   alerts.push(body)
+  }
+ }
+ const ema=rawDesk?.lens||l
+ for(const e of ema.liveEvents||[]){
+  if(!ema.coverage.some(q=>q.s===e.s&&q.preview&&q.live)||now-e.tick>90||now<e.tick)continue
   const key='preview:'+today+':'+e.s
   if(seen.has(key))continue
   seen.add(key)
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
-  alerts.push(e.s+' · Preview at '+time(e.tick)+' IST · ₹'+fmt(e.price)+' below EMA20 ₹'+fmt(e.ema)+' · Unconfirmed')
+  deliver(key,e.s,'ema','Preview',e.s+' · Preview at '+time(e.tick)+' IST · ₹'+fmt(e.price)+' below EMA20 ₹'+fmt(e.ema)+' · Unconfirmed')
  }
  function collect(l,isG){
+ const strategy=isG?(breakout?'breakout':'geetha'):'ema'
  const prefix=isG?(breakout?'Breakout Stocks · ':'Geetha · '):'EMA20 · '
  for(const r of l.rows){
   if(r.entry?r.opened!==today:r.signal!==l.sessions[r.cap])continue
@@ -863,7 +980,7 @@ function track(l,now){
   if(seen.has(key))continue
   seen.add(key)
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
-  alerts.push(prefix+r.s+' · '+(r.entry?r.opened+' open ₹'+fmt(r.entry)+' · SL ₹'+fmt(r.stop)+' · Target ₹'+fmt(r.target):r.signal+' confirmed · Awaiting open'))
+  deliver(key,r.s,strategy,r.entry?'Entry':'Confirmed',prefix+r.s+' · '+(r.entry?r.opened+' open ₹'+fmt(r.entry)+' · SL ₹'+fmt(r.stop)+' · Target ₹'+fmt(r.target):r.signal+' confirmed · Awaiting open'))
  }
  for(const e of l.exits){
   if(e.day!==today)continue
@@ -871,7 +988,7 @@ function track(l,now){
   if(seen.has(key))continue
   seen.add(key)
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
-  alerts.push(prefix+e.s+' · '+e.reason+' · Model exit ₹'+fmt(e.price))
+  deliver(key,e.s,strategy,'Exit',prefix+e.s+' · '+e.reason+' · Model exit ₹'+fmt(e.price))
  }
  if(isG)for(const r of l.rows){
   if(r.partial!==today)continue
@@ -879,13 +996,14 @@ function track(l,now){
   if(seen.has(key))continue
   seen.add(key)
   try{if(local?.getItem(key))continue;local?.setItem(key,'1')}catch{}
-  alerts.push(prefix+r.s+' · 2R ₹'+fmt(r.target)+' · Model half exit')
+  deliver(key,r.s,strategy,'Partial exit',prefix+r.s+' · 2R ₹'+fmt(r.target)+' · Model half exit')
  }
  }
  collect(l,geetha)
  const raw=rawDesk?.lens
  if(geetha&&raw)collect(raw,false)
  else if(!geetha&&scanG?.asof&&scanG.asof===raw?.asof&&scanG.rows)collect({...scanG,sessions:raw.sessions},true)
+ if(changed)refreshInbox()
  if(!alerts.length){
   if(now>=noticeUntil&&$('notice').textContent)text('notice','')
   return

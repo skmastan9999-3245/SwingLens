@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk20"></head>
+<title>SwingLens · Small &amp; mid-cap strategies</title><link rel="stylesheet" href="/ui/style.css?v=desk21"></head>
 <body>
 <header><strong><svg viewBox="0 0 36 36" width="34" height="34"><rect width="36" height="36" rx="10" fill="#29dfba"/><path d="M6 23l7-8 6 5 11-12m-23 21 6-7 6 5 11-12" stroke="#082443" stroke-width="2.5" fill="none"/></svg>SwingLens</strong>
-<div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
+<div class="right"><button id="breakoutTab" aria-pressed="false" hidden>Breakout Stocks</button><button id="agentBtn">✧ Assistant</button><button id="inboxTab" aria-haspopup="dialog" aria-controls="inbox">Alerts <span id="alertCount" hidden></span></button><button id="showReports">Exits</button><button id="alerts">Desktop alerts</button><button id="mobile" hidden>FYERS alerts</button><details id="menu"><summary id="runner">Runner ▾</summary><div><span id="releaseStatus">Checking version…</span><button id="checkRelease" disabled>Update</button><button id="automatic" disabled aria-pressed="false">Auto-updates · Off</button><button id="stop">Stop runner</button><button id="forget">Forget this browser</button></div></details><button id="connect" hidden>Connect FYERS</button></div></header>
 
 <main>
 <div id="upgrade" hidden role="status"><span id="offer"></span><a id="marketInstaller" hidden target="_blank" rel="noopener noreferrer">Windows release</a><button id="approve" class="primary">Update</button><button id="later">Later</button></div>
@@ -113,6 +113,13 @@
 </dialog>
 <dialog id="jumpDialog" class="chartPanel"><div class="intro"><h2>Go to date</h2><form method="dialog"><button>Close ×</button></form></div>
 <form id="jumpForm"><input type="date" id="jumpDate" required><button class="primary">Go</button></form><p id="jumpHint"></p></dialog>
+<dialog id="inbox" aria-labelledby="inboxHeading">
+ <div class="intro"><h2 id="inboxHeading">Alerts</h2><button id="closeInbox" aria-label="Close alerts">Close ×</button></div>
+ <div class="alertFilters"><button id="filterall">All</button><button id="filterunread">Unread</button><button id="filterread">Read</button><button id="readAll">Mark all as read</button></div>
+ <div id="alertList"></div>
+ <div class="intro" id="alertPages" hidden><button id="newerAlerts">Newer</button><span id="pageInfo"></span><button id="olderAlerts">Older</button></div>
+ <small id="inboxNote"></small>
+</dialog>
 <dialog id="liveLog"><div class="intro"><h2>Alerts &amp; trade plans</h2><button id="hideLog">Close ×</button></div>
 <p>Preview can reverse. Confirmed plans wait for the next open. Estimated levels use the reference price. Model only, no orders.</p>
 <div class="intro"><select id="logFilter" aria-label="Alert type"><option value="">All alerts</option><option value="plan">Confirmed &amp; open</option><option value="preview">Today's previews</option><option value="exit">Recent exits</option></select><span id="logCount"></span></div><p id="logEmpty">No matching alerts yet.</p>
@@ -146,4 +153,4 @@
 <div id="answer" role="status"></div>
 <form id="ask"><input id="command" maxlength="140" autocomplete="off" placeholder="e.g. ABC 5m chart or daily summary" aria-label="Assistant command"><button>Run</button></form></dialog>
 <dialog id="setup"><div class="intro"><a id="local" target="_blank" rel="noopener noreferrer">Open full page</a><button id="close">Close ×</button></div><iframe title="Private FYERS login" id="broker"></iframe></dialog>
-<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk20"></script></body></html>
+<script src="/ui/pairing.js"></script><script src="/ui/runner.js?v=desk21"></script></body></html>
