@@ -155,6 +155,15 @@ const run=s=>vm.runInContext(s,data)
  assert.deepEqual(Array.from(data.chartBounds([100,110],[30,100,110,300],false,true)),[30,300])
  const [lo,hi]=data.chartBounds([100,110],[0,100,110,300],true,false)
  assert(lo>90&&lo<=100&&hi>=110&&hi<120)
+ // Desktop stock pane grows from ~399 to 576 CSS px at 125% display scaling.
+ const spacing=[]
+ for(const w of [1137,960]){
+  graph.clientWidth=w
+  run("resetView();current={s:'TEST',bars:fixture};draw()")
+  spacing.push((w-88)/run('geometry.slots'))
+  assert.equal(run('geometry.a.at(-1)[0]'),data.fixture.at(-1)[0])
+ }
+ assert(Math.abs(spacing[0]-spacing[1])<0.5)
  graph.clientWidth=1000;elements.future.value='20'
  run('resetView()')
  assert.equal(run('width'),46)

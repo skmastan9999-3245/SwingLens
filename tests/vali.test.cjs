@@ -21,7 +21,7 @@ const env={$,text:(id,t)=>$(id).textContent=t,displayDate:String,fmt:String,Opti
  epoch:1,connected:true,expandStocks(){},desktop:false,refreshInbox(){},
  receiveAlert(id,...args){if(alerts.has(id))return false;alerts.set(id,args);return true},
  ctx:new Proxy({},{get:()=>()=>{}}),slChartInk:{},choose(s){env.chosen=s},draw(){},resetView(){},paint(){},
- breakout:false,chosen:'',current:null,api:async()=>feed,rawDesk:{lens:{ready:true}}}
+ breakout:false,openingWidth:()=>44,chosen:'',current:null,api:async()=>feed,rawDesk:{lens:{ready:true}}}
 vm.runInNewContext(src.slice(src.indexOf('function valiBases'),src.indexOf('function dyGuideText'))+'\nvar desk=installDhanayoga()',env)
 const sweep=env.valiBases(b).get(46)
 add(123,125,122,124)
@@ -39,6 +39,7 @@ setImmediate(()=>{
   $('valiStages').children[i].onclick()
   assert.equal($('dyList').children.length,1)
   assert.equal(env.chosen,s)
+  assert.equal(env.width,44)
  }
  const tags=[]
  env.desk.overlay(new Map(b.map((r,i)=>[r[0],i])),x=>x*5,y=>y,500,400,tags,b)

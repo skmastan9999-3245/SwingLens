@@ -3620,7 +3620,7 @@ function installDhanayoga(){
   if(book?.failed||book?.writing){set('dyStatus','Finish saving your drawing before switching.');return}
   $('tf').value=tf();$('marks').checked=true
   review=record;resetView();choose(s)
-  width=mode==='W'?60:100
+  width=mode==='V'?openingWidth():mode==='W'?60:100
   offset=0;focusDay=p.ended?p.day:''
   draw();info()
   for(const el of $('dyList').children)el.setAttribute('aria-current',String(el.dataset.symbol===chosen&&el.dataset.signal===p.day))
