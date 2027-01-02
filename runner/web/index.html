@@ -9,6 +9,7 @@
 <div id="upgrade" hidden role="status"><span id="offer"></span><a id="marketInstaller" hidden target="_blank" rel="noopener noreferrer">Windows release</a><button id="approve" class="primary">Update</button><button id="later">Later</button></div>
 <section id="tracking" hidden>
 <aside>
+<div class="stockFilters">
 <div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search NSE symbol or company  /" autocomplete="off"><select id="group" aria-label="Market cap group"><option value="">All groups</option><option value="Small">Small + micro</option><option value="Mid">Mid cap</option></select></div>
 <div class="strategyRow"><label for="strategy">Strategy</label><select id="strategy"><option value="ema">EMA20</option><option value="geetha">VWAP - Geetha</option><option value="breakout">Breakout Stocks</option></select>
 <select id="stagePicker" aria-label="Breakout list" hidden>
@@ -17,6 +18,7 @@
 <option value="liveBreak">Live Breakout</option><option value="priceBreak">Price Break</option>
 <option value="strengthTab">Strength</option><option value="watchTab">Watchlist</option>
 </select></div>
+</div>
 <div id="scanG" role="status" hidden></div>
 <progress id="historyProgress" aria-label="Daily history and scan progress" hidden></progress>
 <nav id="stageTabs"><button id="market">Tracked</button><button id="saved">Watchlist</button><button id="preview">Preview</button><button id="matches">Plans</button><button id="liveBreak" hidden>Live Breakout</button><button id="priceBreak" hidden>Price Break</button><button id="strengthTab" hidden>Strength</button><button id="watchTab" hidden>Watchlist</button></nav>

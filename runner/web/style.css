@@ -386,7 +386,7 @@ aside .search :is(input,select),aside #strategy{padding:4px 7px;font-size:13px}
 }
 #expandList{font-size:12px;font-weight:600;padding:5px 7px;color:#16569b;border-color:#c8d8eb;white-space:nowrap}
 #expandList[aria-pressed=true]{background:#e2efff}
-#tracking.listExpanded aside>:is(.search,.strategyRow:has(#stagePicker[hidden]),#scanG,#historyProgress,#stageTabs,#strengthControls,#watchInfo,#liveNotice,#totals,#switchPlan){display:none}
+#tracking.listExpanded .stockFilters>.search,#tracking.listExpanded .stockFilters:has(#stagePicker[hidden]),#tracking.listExpanded aside>:is(#scanG,#historyProgress,#stageTabs,#strengthControls,#watchInfo,#liveNotice,#totals,#switchPlan){display:none}
 @media(min-width:741px){
  .quote .pin{padding-block:0}
  .quote .pick{padding-block:2px}
@@ -406,4 +406,18 @@ aside .search :is(input,select),aside #strategy{padding:4px 7px;font-size:13px}
 #tracking.listExpanded .strategyRow{padding-top:6px}
 @container (max-width:355px){
  .strategyRow:has(#stagePicker:not([hidden])){flex-direction:column;align-items:stretch}
+}
+
+.stockFilters{display:contents}
+@container (min-width:480px){
+ #stageTabs.geetha:not([hidden]){grid-template-columns:1fr 1.55fr 1fr 1.15fr 1.15fr}
+ #stageTabs.geetha #watchTab{grid-column:auto;border-top:0}
+}
+@container (min-width:540px){
+ #tracking:not(.listExpanded) .stockFilters:has(#stagePicker[hidden]){
+  display:grid;grid-template-columns:minmax(0,1fr) 165px;align-items:center;background:#f6f9fd
+ }
+ .stockFilters:has(#stagePicker[hidden]) .strategyRow{padding:6px 9px 6px 0}
+ .stockFilters:has(#stagePicker[hidden]) label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .stockFilters #strategy{min-width:0}
 }
