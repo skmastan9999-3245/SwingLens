@@ -351,7 +351,7 @@ async function api(path,method='GET',payload,streamSignal,requestSignal){
   headers['Content-Type']='application/json'
   if(!hosted)headers['X-SwingLens']='1'
  }
- const r=await fetch(base+path,{method,headers,keepalive:!requestSignal&&!streamSignal&&!!payload&&JSON.stringify(payload).length<16000,body:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:requestSignal||streamSignal||AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
+ const r=await fetch(base+path,{method,headers,keepalive:!requestSignal&&!streamSignal&&!!payload&&JSON.stringify(payload).length<16000,body:method==='GET'||method==='HEAD'?undefined:JSON.stringify(payload),cache:'no-store',credentials:'omit',redirect:'error',signal:requestSignal||streamSignal||AbortSignal.timeout(path==='/api/options'?45000:path==='/api/control/update'?180000:(path.startsWith('/api/chart')||path.startsWith('/api/geetha?')||path.startsWith('/api/breakout?'))?20000:4000)})
  if(!r.ok)throw Object.assign(Error('Waiting for a valid pairing from this PC.'),{status:r.status})
  return streamSignal?r.body:r.json()
 }
@@ -3720,7 +3720,7 @@ function installDhanayoga(){
   const outcome=p=>p.reason==='30 bars'?'Time exit':p.reason||'Exit'
   const outcomes=mode==='V'?['Target hit','SL hit','Time exit']:mode==='dip'?['Time exit']:['Target hit','SL hit','Pivot lost','Time exit']
   const groups=new Map([['All',list],['Active entries',entries],['Pending',pending],['Exit',past],...outcomes.map(k=>[k,past.filter(r=>outcome(r.p)===k)]),...stages.map(k=>[k,list.filter(r=>r.p.stage===k)])])
-  if(daily()){
+  if(mode==='V'){
    groups.set('Verified',list.filter(r=>!r.p.watchOnly))
    groups.set('Watch only',list.filter(r=>r.p.watchOnly))
   }
@@ -3744,7 +3744,7 @@ function installDhanayoga(){
    }
    row.onclick=()=>pickStock({s,p,close});host.append(row)
   }
-  if(!visible.length)host.textContent=daily()?(!feed?.technical&&feed?.missing?'Update runner for technical previews · Missing financials':'No matches for these filters · Check All bases or search'):mode==='V'?'No verified matches in this list. Check filing coverage above.':filter.value==='Active entries'?'No open entries in this scan. Check Pending or Exit.':'No matches in this list.'
+  if(!visible.length)host.textContent=daily()?(!feed?.technical&&feed?.missing?'Update runner for technical previews · Missing financials':'No matches for these filters · Check All bases or search'):mode==='V'?'No matches for this filter. Check Current or the selected range.':filter.value==='Active entries'?'No open entries in this scan. Check Pending or Exit.':'No matches in this list.'
   if(auto&&visible.length)pickStock(visible[0])
   else if(auto){review=null;draw()}
   info()
@@ -3764,7 +3764,7 @@ function installDhanayoga(){
    }
   }
   items.sort((a,b)=>b.p.day.localeCompare(a.p.day))
-  const approved=new Map()
+  const approved=new Map(),checks=new Map()
   const pendingByStock=new Map()
   for(const {r} of items)pendingByStock.set(r.s,(pendingByStock.get(r.s)||0)+1)
   let done=0,missing=0,errors=0,upgrade=false
@@ -3780,29 +3780,41 @@ function installDhanayoga(){
     for(const p of result.log)history.push({s:r.s,p,close:p.fill})
    }
    history.sort((a,b)=>b.p.ended.localeCompare(a.p.ended))
-   const msg=upgrade?'Update Windows runner for Vali':errors>=3?'NSE unavailable · partial scan':left?'Checking filings…':'Quality filter · research only'
+   // Publish every current technical match before the first network request.
+   // Open/exit history and pending trade plans still require dated financials.
+   const verified=found.length
+   const shown=new Set(found.map(r=>r.s))
+   for(const {r,p} of items){
+    if(p.day!==asof||shown.has(r.s))continue
+    const watchOnly=checks.get(p)||(upgrade||errors>=3?'Awaiting filing retry':'Checking filings')
+    found.push({s:r.s,p:{...p,watchOnly},close:r.b.at(-1)[4]})
+   }
+   const msg=upgrade?'Update Windows runner for Vali':errors>=3?'Filings paused · partial scan':left?'Checking filings…':'Research only'
    const closed=history.length,wins=history.filter(x=>x.p.fill>x.p.entry).length
-   set('dyStatus',[asof,$('dySearch').value.trim().toUpperCase(),cache.length+' histories',style==='sequence'?cache.filter(r=>r.valiBars.length<40).length+' under 40 bars':cache.filter(r=>r.valiBars.length<807).length+' shorter than full rally history',msg,done+'/'+items.length+' reviews',missing+' missing',closed?closed+' exits · '+wins+' positive gross':'',diagnostic].filter(Boolean).join(' · '))
-   render(!review&&!left&&!$('dySearch').value)
+   set('dyStatus',[asof,cache.length+' histories',verified+' verified',found.length-verified+' watch only',msg,done+'/'+items.length+' reviews',missing+' missing',closed?closed+' exits · '+wins+' positive gross':'',diagnostic].filter(Boolean).join(' · '))
+   if(review)review=found.concat(history).find(r=>r.s===review.s&&r.p.day===review.p.day)||null
+   render(!review&&!$('dySearch').value)
+   if(review)draw()
   }
   show()
   for(const {r,p} of items){
    if(!valid())return
    try{
-    const data=await api('/api/vali?symbol='+encodeURIComponent(r.s)+'&day='+p.day,'GET',null,null,AbortSignal.timeout(90000))
+    const data=await api('/api/vali?symbol='+encodeURIComponent(r.s)+'&day='+p.day,'GET',undefined,undefined,AbortSignal.timeout(90000))
     if(!valid())return
     if(data.symbol!==r.s||data.day!==p.day){upgrade=true;break}
     const f=data.financial
     errors=0
-    if(!f?.quarter||!f.filed||f.filed>=p.day||f.quarter>f.filed||![f.salesYoY,f.profitYoY,f.eps].every(Number.isFinite))missing++
+    if(!f?.quarter||!f.filed||f.filed>=p.day||f.quarter>f.filed||![f.salesYoY,f.profitYoY,f.eps].every(Number.isFinite)){missing++;checks.set(p,'Financial data unavailable')}
     else if(f.salesYoY>=10&&f.profitYoY>=15&&f.eps>0){
      if(!approved.has(r.s))approved.set(r.s,new Map())
      approved.get(r.s).set(p.day,f)
-    }
+     checks.set(p,'Checking trade history')
+    }else checks.set(p,'Quality filter failed')
    }catch(e){
     if(!valid())return
     if([403,404,405].includes(e.status)){upgrade=true;break}
-    missing++;errors++
+    missing++;errors++;checks.set(p,'Filing request failed')
    }
    pendingByStock.set(r.s,pendingByStock.get(r.s)-1)
    done++

@@ -90,3 +90,34 @@ setImmediate(()=>{
  assert.equal(saved,'');assert.equal(pane.offsetWidth,576);assert.equal(ui.width,44)
  console.log('Stock pane drag, chart density, resize limits, cancellation and reset passed')
 }
+
+// Exercise all three non-numbered tabs with the real request builder.
+setImmediate(async()=>{
+ const rows=Array.from({length:81},(_,i)=>[new Date(Date.UTC(2026,8,i+1)).toISOString().slice(0,10),100,101,99,100,1e6])
+ rows[12][3]=10;rows[62][2]=130
+ const bounce=structuredClone(rows)
+ rows[80].splice(1,4,99,101,97,100)
+ bounce[79].splice(1,4,99,101,97,98);bounce[80].splice(1,4,98,101,98,100)
+ const day=rows[80][0],calls=[]
+ Object.assign(env,{base:'https://example.org',hosted:false,AbortSignal,candleCache:new Map(),
+  rawDesk:{lens:{ready:true,asof:day,coverage:['A','B'].map(s=>({s,cap:'Small',history:true}))}},
+  fetch:async(url,opts)=>{
+   const req=new Request(url,opts),params=new URL(url).searchParams,s=params.get('symbol')
+   if(url.includes('/api/chart'))return {ok:true,json:()=>({bars:s==='A'?rows:bounce})}
+   if(params.has('feed'))return {ok:true,json:()=>({waiting:true})}
+   calls.push(s)
+   return {ok:true,json:()=>({symbol:s,day,financial:{}})}
+  }})
+ vm.runInNewContext(src.slice(src.indexOf('async function api('),src.indexOf("\n$('forget').onclick"))+src.slice(src.indexOf('function dyBars('),src.indexOf('function valiBases')),env)
+ $('valiBtn').onclick()
+ for(const [i,s] of [[2,'A'],[3,'A'],[4,'B']]){
+  $('valiPatterns').children[i].onclick()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(env.chosen,s)
+  assert.equal($('dyList').children.length,1)
+  assert.match($('levels').textContent,/Financial data unavailable/)
+  assert.equal(calls.at(-1),s)
+ }
+ assert.deepEqual(calls,['A','A','B'])
+ console.log('10-bar, 5-bar and low reversal GET requests and missing filing previews passed')
+})
