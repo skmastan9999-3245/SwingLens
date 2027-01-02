@@ -3514,7 +3514,7 @@ function installDhanayoga(){
  document.querySelector('#tracking aside').prepend(pane)
  pane.innerHTML=`<div class="dyHead"><strong id="dyTitle">Dhanayoga</strong><button id="dyRefresh">Rescan</button><button id="dyClose" aria-label="Leave Dhanayoga">×</button></div>
  <div class="dyModes" id="dyModes"><button data-dy="dip">EMA20 dip</button><button data-dy="D">Daily patterns</button><button data-dy="W">Weekly</button></div>
- <div id="valiTools" hidden><select id="valiType" aria-label="Vali pattern"><option value="sequence">Rally bases</option><option value="base">10-bar base + sweep</option><option value="short">5-bar base + sweep</option><option value="bounce">Low reversal</option></select><select id="valiRange" aria-label="Vali scan range"><option value="1">Runner · Daily</option><option value="21">Last 21 sessions</option><option value="205">History · 205 sessions</option></select><div id="valiFilters" hidden>
+ <div id="valiTools" hidden><div class="dyModes" id="valiPatterns" role="group" aria-label="Vali pattern"></div><select id="valiRange" aria-label="Vali scan range"><option value="1">Runner · Daily</option><option value="21">Last 21 sessions</option><option value="205">History · 205 sessions</option></select><div id="valiFilters" hidden>
  <div class="dyModes" id="valiBases"></div><div class="dyModes" id="valiStages"></div></div>
  </div>
  <div id="dyStatus" role="status"></div><progress id="dyProgress" hidden></progress>
@@ -3531,7 +3531,11 @@ function installDhanayoga(){
  #dyPane .dyHead,#dyPane .dyModes{display:flex;align-items:center;gap:6px;padding:8px}
  .dyHead strong{flex:1;font-size:17px}
  #dyPane button,#dyPane input,#dyPane select{font:600 13px "Segoe UI",sans-serif;min-width:0;border:1px solid #ccd9e8;background:white;color:#193454;padding:7px;border-radius:6px;cursor:pointer}
- #dyPane #valiTools select{width:49%;font-size:12px} #valiTools{padding:4px 8px;color:#145f56;font-size:13px}
+ #dyPane #valiTools select{width:100%;font-size:12px;margin-block:4px}
+ #dyPane #valiPatterns{display:grid;grid-template-columns:.65fr 1fr 1.5fr 1.5fr 1fr;gap:3px;padding:2px 0;overflow-x:auto}
+ #dyPane #valiPatterns button{font-size:12px;padding:6px 2px;line-height:1.25;min-width:55px}
+ @container (max-width:440px){#dyPane #valiPatterns{grid-template-columns:57px 78px 101px 101px 79px}}
+  #valiTools{padding:4px 8px;color:#145f56;font-size:13px}
  #dyPane .dyModes{padding-top:0;flex-wrap:wrap}
  #dyPane [hidden]{display:none!important}
  #dyPane #valiFilters .dyModes{padding:5px 0 0;gap:4px}
@@ -3567,13 +3571,16 @@ function installDhanayoga(){
  document.head.append(css)
  let diagnostic='',blocked='',mode='dip',version=0,cache=[],found=[],history=[],review=null,asof='',busy=false,fail=0,token=null,waiting=false,complete=false
  const active=()=>!pane.hidden
- const numberedMode=()=>mode==='V'&&$('valiType').value==='sequence'
- const daily=()=>numberedMode()&&$('valiRange').value==='1'
+ let valiType='sequence'
+ const patterns=[['rally','Rally'],['sequence','Rally bases'],['base','10-bar base + sweep'],['short','5-bar base + sweep'],['bounce','Low reversal']]
+ const rallyMode=()=>mode==='V'&&valiType==='rally'
+ const numberedMode=()=>mode==='V'&&valiType==='sequence'
+ const daily=()=>rallyMode()||numberedMode()&&$('valiRange').value==='1'
  let feed=null,nextPoll=0,polling=false,stamp='',baseFilter=0,autoPick=false
  function buttons(id,options,value,select){
   $(id).replaceChildren(...options.map(([key,label,count])=>{
    const el=document.createElement('button')
-   el.textContent=label+' · '+count
+   el.textContent=count==null?label:label+' · '+count
    el.setAttribute('aria-pressed',String(value===key))
    el.onclick=()=>select(key)
    return el
@@ -3600,8 +3607,9 @@ function installDhanayoga(){
   const data=feed?.asof===rawDesk?.lens?.asof?feed:null
   waiting=!data;busy=false;blocked=''
   if(!data){set('dyStatus','Waiting for Vali daily scan…');render();info();draw();return}
-  found=data.rows.filter(r=>!r.p.ended)
-  history=data.rows.filter(r=>r.p.ended)
+  found=data.rows.filter(r=>!r.p.ended&&(r.p.stage==='Rally')===rallyMode())
+  if(rallyMode())found.sort((a,b)=>b.p.rise-a.p.rise)
+  history=rallyMode()?[]:data.rows.filter(r=>r.p.ended)
   set('dyStatus',[data.asof+' close',data.checked+'/'+data.total+' checked',data.done+'/'+data.reviews+' filings',data.missing+' unavailable',data.error||'Paper only'].join(' · '))
   if(review&&!review.archived)review=data.rows.find(r=>r.s===review.s&&r.p.day===review.p.day)||null
   render(autoPick&&!review)
@@ -3639,7 +3647,7 @@ function installDhanayoga(){
   const f=p?.financial
   const quality=f?'Q ended '+f.quarter+' · Filed '+f.filed+' · Sales +'+f.salesYoY+'% · Profit +'+f.profitYoY+'% YoY · EPS ₹'+fmt(f.eps):''
   const detail=p?[p.stage,p.kind,p.day,quality,p.vali?'Peak ₹'+fmt(p.peak)+' · '+p.peakDay+' · Pullback −'+Math.round(p.depth*100)+'%':'',p.rv!=null?fmt(p.rv)+'× vol':'',p.rs?'RS '+Math.round(p.rs)+' · Breadth '+Math.round(p.breadth)+'%':p.rise?'Prior leg '+Math.round(100*p.rise)+'%':'',p.reversalDay?'Reversal '+p.reversalDay:'',p.retest?'Retest '+p.retest:''].filter(Boolean).join(' · '):'Select a result to see the annotated chart.'
-  const fields=p?.vali?[p.baseNo?p.kind:'','Support ₹'+fmt(p.trigger),!p.sweepDay?'':'Sweep low ₹'+fmt(p.floor),p.bars?'Base high ₹'+fmt(p.pivot):'',p.skipped?'No entry · next open outside rules':p.baseNo?(!['Sweep','Breakout'].includes(p.route)?p.route+' · No entry':!p.entry?p.route+' · Next open ₹'+fmt(p.entryMin)+'–'+fmt(p.entryMax):''):p.stage==='Reversal'?'Next open ₹'+fmt(p.trigger)+'–'+fmt(p.floor*1.086):'',p.entry?'Entry ₹'+fmt(p.entry)+' · '+p.opened+' · Target ₹'+fmt(p.target)+' · SL ₹'+fmt(p.stop):'',p.ended?p.reason+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join(' · '):p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Pending · Next open ₹'+fmt(p.pivot)+'–'+fmt(Math.min(p.pivot*1.03,p.stop/.88)):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
+  const fields=p?.stage==='Rally'&&p.vali?'Rally +'+fmt(p.rise*100)+'% · Peak ₹'+fmt(p.peak)+' · '+p.bars+'/5 sessions after peak · Watch only':p?.vali?[p.baseNo?p.kind:'','Support ₹'+fmt(p.trigger),!p.sweepDay?'':'Sweep low ₹'+fmt(p.floor),p.bars?'Base high ₹'+fmt(p.pivot):'',p.skipped?'No entry · next open outside rules':p.baseNo?(!['Sweep','Breakout'].includes(p.route)?p.route+' · No entry':!p.entry?p.route+' · Next open ₹'+fmt(p.entryMin)+'–'+fmt(p.entryMax):''):p.stage==='Reversal'?'Next open ₹'+fmt(p.trigger)+'–'+fmt(p.floor*1.086):'',p.entry?'Entry ₹'+fmt(p.entry)+' · '+p.opened+' · Target ₹'+fmt(p.target)+' · SL ₹'+fmt(p.stop):'',p.ended?p.reason+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join(' · '):p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Pending · Next open ₹'+fmt(p.pivot)+'–'+fmt(Math.min(p.pivot*1.03,p.stop/.88)):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
   const pending=valiChartPlan(p)
   const summary=fields+(pending?.est?' · Est. SL ₹'+fmt(pending.stop)+' · Est. target ₹'+fmt(pending.target)+' at minimum entry':'')
   set('dyDetail',detail+(summary?'\n'+summary:''))
@@ -3717,11 +3725,11 @@ function installDhanayoga(){
    groups.set('Retest',list.filter(r=>r.p.retest))
   }
   if(mode==='V')for(const n of [100,200,300,400,500,600,700])groups.set('Rally ≥'+n+'%',list.filter(r=>r.p.rise>=n/100))
-  const names={All:'Current',Pending:mode==='V'?($('valiType').value==='sequence'?'Pending':'Reversal · Pending'):mode==='dip'?'Dip · Pending':'Breakout · Pending'}
+  const names={All:'Current',Pending:mode==='V'?(valiType==='sequence'?'Pending':'Reversal · Pending'):mode==='dip'?'Dip · Pending':'Breakout · Pending'}
   filter.replaceChildren(...Array.from(groups,([k,v])=>new Option((names[k]||k)+' · '+v.length,k)))
   filter.value=groups.has(old)?old:'All'
   if(numbered)buttons('valiStages',['All','Sweep','Sweep → Reversal'].map(k=>[k,k==='All'?'Current':k,groups.get(k).length]),filter.value,k=>{filter.value=k;render(true)})
-  const visible=groups.get(filter.value)
+  const visible=rallyMode()?list:groups.get(filter.value)
   const host=$('dyList');host.replaceChildren()
   for(const {s,p,close} of visible){
    const row=document.createElement('button')
@@ -3738,7 +3746,7 @@ function installDhanayoga(){
  }
  let valiRun=0
  async function scanVali(){
-  const id=++valiRun,items=[],style=$('valiType').value||'base'
+  const id=++valiRun,items=[],style=valiType||'base'
   const valid=()=>id===valiRun&&active()&&mode==='V'&&!busy
   found=[];history=[];review=null
   for(const r of cache){
@@ -3821,6 +3829,12 @@ function installDhanayoga(){
  function switchMode(next,preserve=false){
   valiRun++;mode=next
   $('valiTools').hidden=mode!=='V'
+  $('valiRange').hidden=rallyMode()
+  $('dyStage').hidden=rallyMode()
+  if(mode==='V')buttons('valiPatterns',patterns,valiType,next=>{
+   if(next===valiType)return
+   valiType=next;switchMode('V',true)
+  })
   baseFilter=0;review=null;autoPick=true
   $('valiFilters').hidden=!numberedMode()
   $('dyModes').hidden=mode==='V'
@@ -3830,7 +3844,8 @@ function installDhanayoga(){
   if(mode!=='V'||!preserve)$('dySearch').value=''
   $('dyStage').value='All'
   for(const m of pane.querySelectorAll('[data-dy]'))m.setAttribute('aria-pressed',String(m.dataset.dy===mode))
-  set('dyRules',rules[mode==='V'&&$('valiType').value==='sequence'?'sequence':mode]+(mode==='V'||mode==='dip'?'':'Rally ≥20% or consolidating after a prior rise or recovery. Breakout requires a green close above the base high at ≥1.5× base volume. Next open within 0–3% above pivot. Risk ≤12% to prior five-bar low. Retest holds pivot within −3% / +2%. Exit at SL, 2R, close 2% below pivot or '+(mode==='W'?'8 weeks':'30 sessions')+'. Stop first on ambiguous bars. Exits from loaded history only.')+' Independent interpretation of shared charts. No orders.')
+  set('dyRules',rules[mode==='V'&&valiType==='sequence'?'sequence':mode]+(mode==='V'||mode==='dip'?'':'Rally ≥20% or consolidating after a prior rise or recovery. Breakout requires a green close above the base high at ≥1.5× base volume. Next open within 0–3% above pivot. Risk ≤12% to prior five-bar low. Retest holds pivot within −3% / +2%. Exit at SL, 2R, close 2% below pivot or '+(mode==='W'?'8 weeks':'30 sessions')+'. Stop first on ambiguous bars. Exits from loaded history only.')+' Independent interpretation of shared charts. No orders.')
+  if(rallyMode())set('dyRules','At least 20% from a low within 32 sessions. A higher peak restarts the five-session count. Watch only until a base forms.')
   set('dyRefresh',daily()?'Refresh':'Rescan')
   if(daily()){cancel();found=[];history=[];showFeed();nextPoll=0;poll();return}
   if(complete&&asof===rawDesk?.lens?.asof){waiting=false;compute()}else if(!busy)scan();else render()
@@ -3913,7 +3928,7 @@ function installDhanayoga(){
  $('dyClose').onclick=()=>toggle(false)
  $('breakoutTab').addEventListener('click',()=>toggle(false),true)
  $('dyStage').onchange=()=>render(true);$('dySearch').oninput=()=>render(false)
- $('valiType').onchange=()=>{if(mode==='V')switchMode('V',true)}
+
  $('valiRange').onchange=()=>{if(mode==='V')switchMode('V',true)}
  $('dySearch').onkeydown=e=>{if(e.key==='Enter')render(true)}
  $('dyRefresh').onclick=()=>{if(daily()){nextPoll=0;stamp='';poll()}else scan()}
@@ -3946,7 +3961,7 @@ function installDhanayoga(){
     tags.push([label,mx,y1+(mx-x1)*(y2-y1)/(x2-x1),color])
    }
   }
-  segment(p.run,slChartInk.rally,'Rally')
+  segment(p.run,slChartInk.rally,p.vali&&p.stage==='Rally'?'Rally +'+fmt(p.rise*100)+'%':'Rally')
   segment(p.support,slChartInk.support,p.baseNo?'Base '+p.baseNo+' · Support '+fmt(p.trigger):p.vali&&!p.bounce?'Base support':'Support',true)
   if(p.kind==='Symmetrical triangle'||p.kind==='Falling resistance')segment(p.resistance,slChartInk.resistance,'Resistance',true)
   const plan=valiChartPlan(p),prefix=plan?.est?'Est. ':''
@@ -3985,7 +4000,7 @@ function installDhanayoga(){
   if(!active())return {title:$('modelName').textContent,plan:[$('levels').textContent,geetha?'Confirmed signal తర్వాతి open pivot నుంచి 3% లోపు ఉంటే model entry. 2R వద్ద సగం exit, మిగతా భాగానికి trailing SL.':'తర్వాతి open వద్ద model entry. Target +14%, SL −7%, గరిష్ఠంగా 30 sessions.'].filter(Boolean).join('\n')}
   return {title:mode==='V'?'Vali Strategy':mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns',plan:busy||waiting||blocked?blocked||'Scan జరుగుతోంది…':dyGuideText(selected()?.p,mode)}
  },openAlert(a){
-  $('valiType').value='sequence';$('valiRange').value='1'
+  valiType='sequence';$('valiRange').value='1'
   openMode('V');autoPick=false
   if(a.record?.s===a.s&&a.record.p?.vali)pickStock({...a.record,archived:true})
  },refresh(){
@@ -4002,6 +4017,7 @@ function dyGuideText(p,mode){
  const weekly=mode==='W',dip=mode==='dip'
  const money=v=>'₹'+fmt(v),lines=[]
  if(!p)return 'ఈ స్టాక్‌కి scan result ఎంచుకోండి. Entry, SL, target వివరాలు ఇక్కడ కనిపిస్తాయి.'
+ if(p.vali&&p.stage==='Rally')return 'Rally +'+fmt(p.rise*100)+'% · '+p.bars+'/5 sessions after peak · Watch only'
  if(p.vali){
   lines.push('Rally +'+Math.round(p.rise*100)+'% · Pullback −'+Math.round(p.depth*100)+'% · '+(p.baseNo?p.kind+' · '+p.route+' · '+p.bars+' base sessions':p.bounce?'Low reversal':('Sweep '+displayDate(p.sweepDay)+' · '+p.bars+' base sessions'))+' · Support '+money(p.trigger))
   if(p.entry)lines.push('Entry '+displayDate(p.opened)+' · '+money(p.entry)+' · SL '+money(p.stop)+' · Target '+money(p.target))

@@ -33,7 +33,7 @@ feed.rows=[{s:'SWP',p:{...sweep,day:feed.asof,sweepDay:feed.asof},close:124},{s:
 env.desk.refresh()
 setImmediate(()=>{
  assert.equal(alerts.size,2)
- $('valiType').value='sequence';$('valiRange').value='1'
+ $('valiRange').value='1'
  $('valiBtn').onclick()
  for(const [i,s] of [[1,'SWP'],[2,'REV']]){
   $('valiStages').children[i].onclick()
@@ -46,6 +46,13 @@ setImmediate(()=>{
  for(const name of ['Sweep','Reversal','Entry','Target','SL'])assert(tags.some(([t])=>t.startsWith(name)),name)
  $('valiBases').children[1].onclick()
  assert.equal($('dyList').children.length,0)
+ assert.equal($('valiPatterns').children.length,5)
+ feed.rows.push({s:'RISE',close:129,p:{vali:true,stage:'Rally',rise:.30,depth:0,peak:130,bars:1,day:feed.asof}})
+ $('valiPatterns').children[0].onclick()
+ assert.equal(env.chosen,'RISE')
+ assert.equal($('dyList').children.length,1)
+ assert.match($('levels').textContent,/Watch only/)
+ assert.equal(alerts.size,2)
  $('dyClose').onclick()
  assert(!env.desk.active())
  console.log('Vali background alerts, base filters, sweep and reversal tabs and drawings passed')

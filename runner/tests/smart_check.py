@@ -15,7 +15,11 @@ class SmartTests(unittest.TestCase):
             rows.append([(date(2026,1,1)+timedelta(days=len(rows))).isoformat(),o,h,l,c,v])
         for _ in range(40):add(100,101,99,100)
         add(101,130,100,129)
+        rally=vali.candidates(dict(A=rows),rows[-1][0])[1][0]['p']
+        self.assertEqual(rally['stage'],'Rally')
+        self.assertNotIn('entry',rally)
         for _ in range(5):add(127,129,122,128)
+        self.assertEqual(vali.candidates(dict(A=rows),rows[-1][0])[1][0]['p']['baseNo'],1)
         add(121,126,120,124)
         day=rows[-1][0]
         add(123,125,122,124)

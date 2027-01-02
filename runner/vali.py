@@ -62,6 +62,16 @@ def bases(b):
                       support=[[origin, floor], [day, floor]], sweepDay=day if sweep else None,
                       bars=age-int(stage in ('Sweep', 'Breakout')))
 
+    # A qualifying first leg is a watch item until five bars lock the base.
+    if k is not None and number == 1 and len(b)-1-k < 5 and len(b) >= 40:
+        i = len(b)-1
+        if sum(r[4]*r[5] for r in b[-20:])/20 >= 2e7:
+            peak = b[k][2]
+            yield i, dict(vali=True, day=b[i][0], stage='Rally', route='Rally',
+                          kind='Rally', peak=peak, peakDay=b[k][0], rise=peak/b[a][3]-1,
+                          depth=1-b[i][4]/peak, bars=i-k,
+                          run=[[b[a][0], b[a][3]], [b[k][0], peak]])
+
 
 def replay(b, i, signal):
     p = signal.copy()
@@ -130,7 +140,7 @@ def candidates(hist, day):
                 items.append(dict(s=s, p=p, close=b[-1][4]))
     def priority(row):
         p = row['p']
-        return (p['route'] == 'Sweep', p['route'] == 'Breakout', p['stage'] == 'Near support', p['day'])
+        return (p['route'] == 'Sweep', p['route'] == 'Breakout', p['stage'] == 'Near support', p['stage'] == 'Rally', p['day'])
     groups = {}
     for row in items:
         groups.setdefault(row['s'], []).append(row)
