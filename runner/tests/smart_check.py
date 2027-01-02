@@ -73,6 +73,29 @@ class SmartTests(unittest.TestCase):
         lens.geetha_generation+=1
         self.assertFalse(f.snapshot(lens,quotes,'30',True))
 
+    def test_vali_cycle(self):
+        import vali
+        rows=[]
+        def bar(h,l,c):
+            rows.append([f'{len(rows):04}',c,h,l,c,1000000])
+        for _ in range(210):bar(101,99,100)
+        for high in (130,140,150,160):
+            bar(high,high-6,high-1)
+            for _ in range(5):bar(high-1,high-8,high-3)
+        for _ in range(70):bar(125,116,120)
+        bar(162,153,159)
+        for _ in range(4):bar(159,154,156)
+        self.assertFalse(list(vali.bases(rows,1)))
+        bar(159,154,156)
+        p=list(vali.bases(rows,1))[0][1]
+        self.assertEqual((p['baseNo'],p['stage'],p['trigger']),(5,'Watching',154))
+        phases=vali.structure(rows,p['day'],p['peakDay'],p['run'][0][0])
+        self.assertEqual([z['number'] for z in phases[0]['bases']],[1,2,3,4,5])
+        for _ in range(2):bar(108,100,104)
+        bar(130,107,126)
+        for _ in range(5):bar(128,121,125)
+        self.assertEqual(list(vali.bases(rows,1))[0][1]['baseNo'],1)
+
     def test_vali_phase_history(self):
         import vali
         rows=[]

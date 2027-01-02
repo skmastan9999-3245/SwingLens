@@ -3386,7 +3386,14 @@ function valiBases(b){
  let number=1,start=0,k=-1,a=0,high=0,support=Infinity,locked=false
  for(let i=1;i<b.length;i++){
   const [day,o,h,l,c,v]=b[i]
-  if(k>=0&&(l<=high*.70||i-k>60)){
+  const swing=i-k>5?support:b[a][3],pair=Math.max(c,b[i-1][4])
+  let weak=false
+  if(k>=0&&pair<swing&&i>=199){
+   let fast=0,slow=0
+   for(let j=i;j>i-200;j--){slow+=b[j][4];if(j>i-50)fast+=b[j][4]}
+   weak=Math.max(pair*200,fast*4)<slow
+  }
+  if(k>=0&&pair<swing&&(pair<=high*.70||(weak&&pair<=high*.85))){
    locked=false;start=i;k=-1;number=1
    continue
   }
@@ -3397,8 +3404,16 @@ function valiBases(b){
    k=i;high=h;support=Infinity
    continue
   }
-  const age=i-k,peak=b[k][2]
+  let age=i-k,peak=b[k][2]
   high=Math.max(high,h)
+  if(locked&&age>10&&b[i-5][2]>peak){
+   const candidate=b[i-5][2],hold=b.slice(i-4,i+1)
+   const trough=Math.min(...b.slice(Math.max(k+1,i-37),i-5).map(r=>r[3]))
+   if(candidate>=trough*1.20&&hold.every(r=>r[2]<=candidate&&r[3]>support)){
+    number++;k=i-5;age=5;peak=candidate;locked=false
+    support=Math.min(...hold.map(r=>r[3]))
+   }
+  }
   if(age<=5&&h>peak){k=i;support=Infinity;continue}
   const index=k,baseNo=number,level=support
   let stage='Watching',rv
@@ -3437,6 +3452,33 @@ function valiBases(b){
  }
  return signals
 }
+// Mirror vali.structure on the signal prefix. The latest high still
+// determines pullback depth, even when it belongs to a recovery.
+function valiLeg(b,k){
+ let a=Math.max(0,k-252)
+ for(let j=a+1;j<k;j++)if(b[j][3]<b[a][3])a=j
+ let top=a+1
+ for(let j=top+1;j<=k;j++)if(b[j][2]>b[top][2])top=j
+ if(top<k){
+  if(k-top<2)return null
+  let low=k-1
+  for(let j=low-1;j>top;j--)if(b[j][3]<b[low][3])low=j
+  const correction=1-b[low][3]/b[top][2]
+  if(k-top<5||correction<.12||correction>.40||b[k][2]<b[low][3]*1.08){
+   a=low;top=k
+  }
+ }
+ let prior=a
+ for(let j=a+1;j<top;j++){
+  if(b[j][2]>b[prior][2])prior=j
+  else if(b[j][3]<=b[prior][2]*.75){
+   a=j
+   for(let n=j+1;n<top;n++)if(b[n][3]<b[a][3])a=n
+   prior=a;j=a
+  }
+ }
+ return {rise:b[top][2]/b[a][3]-1,run:[[b[a][0],b[a][3]],[b[top][0],b[top][2]]]}
+}
 function valiBounce(b,i){
  if(i<39)return null
  const [day,o,,l,c]=b[i]
@@ -3447,15 +3489,17 @@ function valiBounce(b,i){
   if(j>i-20)turn+=b[j][4]*b[j][5]
  }
  if(i-k<3||k<5||turn/20<2e7)return null
- let a=k-1,d=k+1
- for(let j=a;j>=Math.max(0,k-252);j--)if(b[j][3]<b[a][3])a=j
+ let d=k+1
  for(let j=k+1;j<=i;j++)if(b[j][3]<b[d][3])d=j
- const peak=b[k][2],floor=b[d][3],rise=peak/b[a][3]-1,depth=1-floor/peak
- if(d===i||i-d>5||l<floor||c>floor*1.06||rise<.30||depth<.10||depth>.35)return null
+ const peak=b[k][2],floor=b[d][3],depth=1-floor/peak
+ if(d===i||i-d>5||l<floor||c>floor*1.06||depth<.10||depth>.35)return null
+ const leg=valiLeg(b,k)
+ if(!leg||leg.rise<.30-1e-10)return null
+ const {rise,run}=leg
  // First higher green close after this low, not every rising candle.
  for(let j=d+1;j<i;j++)if(b[j][4]>b[j][1]&&b[j][4]>b[j-1][4])return null
  return {vali:true,bounce:true,day,kind:'Low reversal',rise,depth,stage:'Reversal',peak,peakDay:b[k][0],
-  floor,pivot:floor,trigger:floor,origin:b[d][0],run:[[b[a][0],b[a][3]],[b[k][0],peak]],
+  floor,pivot:floor,trigger:floor,origin:b[d][0],run,
   support:[[b[d][0],floor],[day,floor]],bars:0}
 }
 // Read only the signal candle and earlier candles. Freeze base before the sweep.
@@ -3484,12 +3528,13 @@ function valiSetup(b,i,style='base'){
  let k=start-1
  for(let j=k-1;j>=Math.max(0,d-50);j--)if(b[j][2]>b[k][2])k=j
  if(k<5||b[k][2]<=top)return null
- let a=k-1
- for(let j=a-1;j>=Math.max(0,k-252);j--)if(b[j][3]<b[a][3])a=j
- const peak=b[k][2],rise=peak/b[a][3]-1,depth=1-floor/peak
- if(rise<.30||depth<.10||depth>.35)return null
+ const peak=b[k][2],depth=1-floor/peak
+ if(depth<.10||depth>.35)return null
+ const leg=valiLeg(b,k)
+ if(!leg||leg.rise<.30-1e-10)return null
+ const {rise,run}=leg
  return {vali:true,day,kind:'Base sweep',rise,depth,stage:'Reversal',peak,peakDay:b[k][0],floor,
-  pivot:top,trigger:support,origin:b[start][0],bottom:support,run:[[b[a][0],b[a][3]],[b[k][0],peak]],
+  pivot:top,trigger:support,origin:b[start][0],bottom:support,run,
   support:[[b[start][0],support],[b[d][0],support]],sweepDay:b[d][0],bars:length}
 }
 function valiOpen(p,bar){
@@ -3759,8 +3804,8 @@ function installDhanayoga(){
   }
  }
  const rules={
- sequence:'Sweep → Reversal = a later green daily close above the sweep high after the sweep. A skipped open gives no entry. No second entry. Rally ≥20% from a low within 32 sessions, no upper cap. First five bars after peak set support. Watch through bar 60. Near support = close within 2% above support after formation. Sweep up to 4% below support and close back above, or green breakout close above peak with ≥1.5× prior 20-day volume. Breakout takes precedence. Next open 0–3% above the respective level. One signal per base. A close above the peak starts the next leg. Reset at 30% drawdown or after expiry. Average turnover ≥₹2 cr over 20 days. Previous quarter ≤150 days old, filed before signal · sales YoY ≥10%, profit YoY ≥15%, EPS positive. SL 8%, target 35%, time exit 126 sessions. Gaps at open, SL first on ambiguous bars. Gross model results within chosen window.',
- V:'Experimental daily model. Range gain ≥30% from the low of up to 252 sessions before the recent peak. This screen is separate from runner swing labels. Pullback 10–35%. Base sweep · 5 or 10 bars within 12%, with two lows near support at least two bars apart. Sweep ≤4% below support and close back above. Low reversal · no base required. First green higher close within 5 bars after a pullback low and within 6% of it. 20-day average turnover ≥₹2 cr. Previous filing only · quarter no older than 150 days · sales YoY ≥10%, profit YoY ≥15%, EPS positive. Next open from support to 8.6% above sweep low. No flat bars. One position at a time per symbol in the chosen window. One entry per peak for sweeps or per new low for reversals. Exit at −8%, +35% or session 126. Gaps at open, SL first on ambiguous bars. Choose history for entries and exits. Type a symbol and press Enter to limit filing requests. Only loaded sessions count. Figures gross. No orders.',
+ sequence:'Sweep → Reversal = a later green daily close above the sweep high after the sweep. A skipped open gives no entry. No second entry. Rally ≥20% from a low within 32 sessions, no upper cap. First five bars after peak set support. Near support = close within 2% above support after formation. Sweep up to 4% below support and close back above, or green breakout close above peak with ≥1.5× prior 20-day volume. Breakout takes precedence. Next open 0–3% above the respective level. One signal per base. A close above the peak starts the next leg. After support fails, a 20% recovery to a higher high with five bars holding above old support can also form a base. Reset on two closes below support with either a 30% closing drawdown on both or a 15% drawdown with both closes and SMA50 below SMA200. No time expiry. Average turnover ≥₹2 cr over 20 days. Previous quarter ≤150 days old, filed before signal · sales YoY ≥10%, profit YoY ≥15%, EPS positive. SL 8%, target 35%, time exit 126 sessions. Gaps at open, SL first on ambiguous bars. Gross model results within chosen window.',
+ V:'Experimental daily model. Rally ≥30% within 252 sessions. A higher peak followed by a 12–40% correction and ≥8% rebound over a combined ≥5 sessions separates rally from recovery. Pullback measured from the recent peak. Pullback 10–35%. Base sweep · 5 or 10 bars within 12%, with two lows near support at least two bars apart. Sweep ≤4% below support and close back above. Low reversal · no base required. First green higher close within 5 bars after a pullback low and within 6% of it. 20-day average turnover ≥₹2 cr. Previous filing only · quarter no older than 150 days · sales YoY ≥10%, profit YoY ≥15%, EPS positive. Next open from support to 8.6% above sweep low. No flat bars. One position at a time per symbol in the chosen window. One entry per peak for sweeps or per new low for reversals. Exit at −8%, +35% or session 126. Gaps at open, SL first on ambiguous bars. Choose history for entries and exits. Type a symbol and press Enter to limit filing requests. Only loaded sessions count. Figures gross. No orders.',
  dip:'First close below EMA20 in a rising trend. Prior 60-bar relative strength ≥75th percentile and positive. At least half of tracked small caps above SMA50. Two of three checks required — shallow dip above EMA50, quiet volume, up-volume ≥55%. Runner peers replace historical index members. Sector check unavailable. Model at next open, exit on close of day 30, no fixed stop. Exit list covers the last 100 bars.',
  D:'Daily bases over 8, 20 or 45 bars. ',
  W:'Weekly bases over 6, 14 or 26 bars. The current week waits for Friday or the next week. Dates label the first trading day. '}

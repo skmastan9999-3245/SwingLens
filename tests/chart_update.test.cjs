@@ -446,6 +446,17 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(setup.floor,97)
  assert.equal(setup.bars,10)
  assert(setup.rise>=7)
+ const legs=bars.map(r=>r.slice())
+ legs[22][2]=160
+ legs[50][3]=98
+ legs[62][2]=135
+ const recovered=data.valiSetup(legs,79)
+ assert.equal(recovered.run[1][0],legs[22][0])
+ assert.equal(recovered.peakDay,legs[62][0])
+ assert.equal(recovered.rise,15)
+ legs[22][2]=200
+ legs[62][2]=120
+ assert.equal(data.valiSetup(legs,79),null)
  assert.equal(data.valiSetup(bars,79,'short').bars,5)
  assert(!data.valiOpen(setup,['',106,108,101]))
  const both=bars.concat([['2026-11-21',100,136,90,100,1e6]])
@@ -499,7 +510,20 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(t.entry,123)
  assert.equal(t.baseNo,1)
  assert.equal(t.route,'Sweep')
+ // A long correction must preserve the consumed base until a new one forms.
+ const saved=bars.length
+ for(let j=0;j<68;j++)add(102,107,100,105)
+ add(126,132,125,129)
+ for(let j=0;j<4;j++)add(128,129,124,127)
+ assert(!data.valiBases(bars).has(bars.length-1))
+ add(128,129,124,127)
+ const recovered=data.valiBases(bars).get(bars.length-1)
+ assert.equal(recovered.baseNo,2)
+ assert.equal(recovered.stage,'Watching')
+ assert(!data.valiOpen(recovered,['',125,130,124]))
+ bars.splice(saved)
  add(120,123,85,90)
+ add(90,91,85,89)
  add(90,115,90,114)
  for(let j=0;j<5;j++)add(110,114,108,111)
  assert.equal(data.valiBases(bars).get(bars.length-1).baseNo,1)

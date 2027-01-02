@@ -66,18 +66,21 @@ def structure(rows, day, peak_day, anchor=None):
     # from a new high. The most recent peak remains the pullback reference.
     top = max(range(start+1, k+1), key=high)
     trough = min(range(k-1, top, -1), key=low, default=k)
-    if k-top < 5 or low(trough) > high(top)*.88 or high(k) < low(trough)*1.08:
+    if top < k and (k-top < 5 or not high(top)*.60 <= low(trough) <= high(top)*.88 or high(k) < low(trough)*1.08):
+        if trough < k:
+            start = trough
         top = k
 
-    if top == k:
-        # A new high after a deep correction starts a distinct upswing.
+    if not anchor:
+        # A deep decline inside the initial advance starts another leg.
         prior = start
-        for i in range(start+1, k):
+        for i in range(start+1, top):
+            if i <= start:
+                continue
             if high(i) > high(prior):
                 prior = i
             elif low(i) <= high(prior)*.75:
-                start = min(range(i, k), key=low)
-                break
+                start = prior = min(range(i, top), key=low)
     legs = []
     def leg(name, left, right, up):
         if right <= left:
@@ -167,9 +170,18 @@ def structure(rows, day, peak_day, anchor=None):
 def bases(b, lookback=127, zones=None):
     start = number = 0
     k = None
+    sums = [0.]
+    for row in b:
+        sums.append(sums[-1]+row[4])
     for i in range(1, len(b)):
         day, o, h, low, close, vol = b[i][:6]
-        if k is not None and (low <= high * .70 or i-k > 60):
+        # Confirm loss of a locked swing floor on two closes. A wick or
+        # elapsed time alone cannot terminate the cycle.
+        if k is not None:
+            swing = support if i-k > 5 else b[a][3]
+            pair = max(close, b[i-1][4])
+            weak = i >= 199 and max(pair*200, 4*(sums[i+1]-sums[i-49])) < sums[i+1]-sums[i-199]
+        if k is not None and pair < swing and (pair <= high*.70 or (weak and pair <= high*.85)):
             k, start = None, i
             continue
         if k is None:
@@ -181,6 +193,17 @@ def bases(b, lookback=127, zones=None):
             continue
         age, peak = i-k, b[k][2]
         high = max(high, h)
+        # A recovered, consumed base can form a higher high without a
+        # breakout close. Count it only after five completed holding bars.
+        if locked and age > 10 and b[i-5][2] > peak:
+            candidate = b[i-5][2]
+            hold = b[i-4:i+1]
+            trough = min(r[3] for r in b[max(k+1,i-37):i-5])
+            if (candidate >= trough*1.20 and max(r[2] for r in hold) <= candidate
+                    and min(r[3] for r in hold) > support):
+                number += 1
+                k, age, peak, locked = i-5, 5, candidate, False
+                support = min(r[3] for r in hold)
         index, n, floor = k, number, support
         stage, rv = 'Watching', None
         if zones and age > 5 and not locked and close <= peak and low >= support:
@@ -392,10 +415,14 @@ def corrections(hist, day):
             continue
         idx,j,level = min(levels,key=lambda x:x[0])
         stage = 'Swing high retest' if idx else 'Support sweep'
+        phases = structure(b, day, b[k][0])
+        if not phases or phases[0]['change'] < .30-1e-10:
+            continue
+        rise = phases[0]['change']
         p = dict(vali=True, correction=True, day=day, peakDay=b[k][0], peak=peak,
                  stage=stage, kind=stage, rise=rise, depth=depth, trigger=level,
                  support=[[b[j][0],level],[day,level]], watchOnly='Checking filings',
-                 structure=structure(b,day,b[k][0]), bars=0)
+                 structure=phases, bars=0)
         p['retest' if idx else 'sweepDay'] = day
         matches.append(dict(s=s,p=p,close=close))
     return matches
