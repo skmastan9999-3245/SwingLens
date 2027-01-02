@@ -38,6 +38,54 @@ class SmartTests(unittest.TestCase):
         lens.geetha_generation+=1
         self.assertFalse(f.snapshot(lens,quotes,'30',True))
 
+    def test_vali_phase_history(self):
+        import vali
+        rows=[]
+        def add(o,h,l,c,v=1000000):
+            rows.append([str(len(rows)).zfill(3),o,h,l,c,v])
+        for i in range(40):add(100,101,99,100)
+        add(101,130,100,129,2000000)
+        for i in range(5):add(127,129,122,128)
+        add(123,126,120,125)
+        add(123,125,121,124)
+        add(125,140,124,138,3000000)
+        for i in range(5):add(138,139,133,137)
+        add(133,136,132,134)
+        add(134,138,133,137)
+        add(138,167,137,165,3000000)
+        add(165,166,159,161)
+        legs=vali.structure(rows,'054','048','039')
+        self.assertEqual(legs,vali.structure(rows[:55],'054','048','039'))
+        zones=legs[0]['bases']
+        self.assertEqual([(z['number'],z['low'],z['high']) for z in zones],[(1,122,130),(2,133,140)])
+        self.assertEqual(zones[0]['end'],'045')
+        self.assertEqual(zones[0]['sweep'],'046')
+        self.assertEqual(legs[0]['early']['level'],101)
+        self.assertFalse(vali.early_break(rows,41))
+        self.assertEqual(vali.candidates({'A':rows},'057')[1][0]['_prior'],[('046','056')])
+        for i in range(7):add(130,132,120,128)
+        add(128,155,125,151,3e6)
+        add(152,153,138,140)
+        phases=vali.structure(rows,'066','065')
+        self.assertEqual([x['name'] for x in phases],['Rally','Correction','Recovery','Pullback'])
+        self.assertTrue(phases[1]['zone'])
+        for leg in phases:
+            for d,v in leg['points']:
+                self.assertIn(v,rows[int(d)][2:4])
+
+    def test_vali_late_quote_does_not_exit(self):
+        import server
+        with patch.object(server,'LIVE',True),patch.object(server,'MODE','fyers'):
+            h=server.Hub()
+            h.feed_state(['TEST'],'FYERS receiving ticks')
+            h.lens.rows=[dict(s='TEST',signal='2025-01-01',opened='2025-01-02',entry=100,stop=92,target=135)]
+            with patch.object(h.lens,'record_exit') as exit:
+                now=int(time.time())
+                h.apply(f'Q,TEST,{now-90},89,10,100')
+                exit.assert_not_called()
+                h.apply(f'Q,TEST,{now},89,10,100')
+                exit.assert_called_once()
+
     def test_vali_monitor(self):
         import vali
         from types import SimpleNamespace

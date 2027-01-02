@@ -5,7 +5,137 @@ import math
 import time
 
 
-def bases(b):
+def early_break(b, i):
+    """A close above the prior 20 highs, even before a 20% rally exists."""
+    if i < 20:
+        return
+    day, o, _, low, c, v = b[i][:6]
+    if c <= o:
+        return
+    window = b[i-20:i]
+    pivot = max(window, key=lambda r:r[2])
+    avg = sum(r[5] for r in window)/20
+    if c > pivot[2] and avg > 0 and v >= 1.5*avg:
+        return dict(day=day, level=pivot[2], origin=pivot[0], close=c, rv=v/avg)
+
+
+def structure(rows, day, peak_day, anchor=None):
+    """Daily candle pivots known on the signal day. Never infer a future path."""
+    b = [r for r in rows if r[0] <= day][-1020:]
+    k = next((i for i, r in enumerate(b) if r[0] == peak_day), None)
+    if not k or b[-1][0] != day:
+        return []
+    low = lambda i: b[i][3]
+    high = lambda i: b[i][2]
+    start = min(range(max(0, k-252), k), key=low)
+    if anchor:
+        # Preserve the numbered setup's own rally, extending to an earlier
+        # swing low if the initial breakout was just outside the scan window.
+        at = next((i for i in range(k) if b[i][0] == anchor), None)
+        if at is not None:
+            start = min(range(max(0, at-20), at+1), key=low)
+    # A prior higher high followed by a material decline separates a recovery
+    # from a new high. The most recent peak remains the pullback reference.
+    top = max(range(start+1, k+1), key=high)
+    trough = min(range(k-1, top, -1), key=low, default=k)
+    if k-top < 5 or low(trough) > high(top)*.88 or high(k) < low(trough)*1.08:
+        top = k
+
+    if top == k:
+        # A new high after a deep correction starts a distinct upswing.
+        prior = start
+        for i in range(start+1, k):
+            if high(i) > high(prior):
+                prior = i
+            elif low(i) <= high(prior)*.75:
+                start = min(range(i, k), key=low)
+                break
+    legs = []
+    def leg(name, left, right, up):
+        if right <= left:
+            return
+        # Preserve intermediate turns. A high and low in the same daily bar
+        # have unknown order, so never use both as consecutive pivots.
+        points = [[b[left][0], low(left) if up else high(left)]]
+        rising, extreme = up, left+1
+        for i in range(left+2, right):
+            if rising and high(i) >= high(extreme) or not rising and low(i) <= low(extreme):
+                extreme = i
+            elif (low(i) <= high(extreme)*.90 if rising else high(i) >= low(extreme)*1.10):
+                points.append([b[extreme][0], high(extreme) if rising else low(extreme)])
+                rising, extreme = not rising, i
+        if rising != up:
+            points.append([b[extreme][0], high(extreme) if rising else low(extreme)])
+        points.append([b[right][0], high(right) if up else low(right)])
+        legs.append(dict(name=name, points=points, change=points[-1][1]/points[0][1]-1))
+
+    def decline(left, right, name):
+        if right <= left:
+            return
+        leg(name, left, right, False)
+        # Only mark an actual five-day range, never call a falling line a base.
+        ranges = []
+        for j in range(left+5, right+1):
+            bars = b[j-4:j+1]
+            floor, ceiling = min(r[3] for r in bars), max(r[2] for r in bars)
+            if ceiling <= floor*1.12 and abs(bars[-1][4]/bars[0][4]-1) <= .04:
+                ranges.append((ceiling/floor, bars[0][0], bars[-1][0], floor, ceiling))
+        if ranges:
+            legs[-1]['zone'] = min(ranges)[1:]
+
+    leg('Rally', start, top, True)
+    if top != k:
+        decline(top, trough, 'Correction')
+        leg('Recovery', trough, k, True)
+    if k+1 < len(b):
+        decline(k, min(range(k+1, len(b)), key=low), 'Pullback')
+    for phase in legs:
+        if phase['name'] in ('Rally','Recovery'):
+            left, right = phase['points'][0][0], phase['points'][-1][0]
+            for i in range(start+1, k+1):
+                if left < b[i][0] <= right:
+                    event = early_break(b, i)
+                    if event:
+                        phase['early'] = event
+                        break
+    if anchor:
+        # Re-run only the state transitions on the same prefix. Include bases
+        # formed during indicator warm-up, without making them tradable.
+        zones = []
+        for _ in bases(b, 0, zones):
+            pass
+        if zones and zones[-1]['peak'] == peak_day:
+            first = next(i for i, r in enumerate(b) if r[0] == zones[0]['peak'])
+            if len(zones) > 1:
+                start = next((i for i,r in enumerate(b) if r[0] == anchor), start)
+                legs.clear()
+                for idx, zone in enumerate(zones):
+                    end = zone.pop('index')
+                    if idx:
+                        prior = zones[idx-1]
+                        begin = prior.pop('endIndex')
+                        left = min(range(begin, end), key=low, default=begin)
+                    else:
+                        left = min(start, first-1)
+                    leg('Rally', left, end, True)
+                    for j in range(left+1, end+1):
+                        event = early_break(b, j)
+                        if event:
+                            legs[-1]['early'] = event
+                            break
+                    # If support failed, trace the correction out of the
+                    # previous base to the actual low of the following leg.
+                    if idx and left > begin:
+                        legs[-1]['dip'] = [[b[begin][0], b[begin][4]], [b[left][0], low(left)]]
+            for z in zones:
+                z.pop('index',None)
+                z.pop('endIndex',None)
+            legs[0]['bases'] = zones
+    legs[0]['sessions'] = len(b)-start
+    return legs
+
+
+def bases(b, lookback=127, zones=None):
     start = number = 0
     k = None
     for i in range(1, len(b)):
@@ -17,12 +147,15 @@ def bases(b):
             a = min(range(i-1, max(start, i-32)-1, -1), key=lambda j: b[j][3])
             if h < b[a][3]*1.20:
                 continue
+            if zones is not None:zones.clear()
             number, k, high, support, locked = 1, i, h, math.inf, False
             continue
         age, peak = i-k, b[k][2]
         high = max(high, h)
         index, n, floor = k, number, support
         stage, rv = 'Watching', None
+        if zones and age > 5 and not locked and close <= peak and low >= support:
+            zones[-1].update(end=day,endIndex=i)
         if age <= 5:
             if h > peak:
                 k, support = i, math.inf
@@ -30,25 +163,32 @@ def bases(b):
             floor = support = min(support, low)
             if age < 5:
                 continue
+            if zones is not None:
+                zones.append(dict(number=n,peak=b[k][0],start=b[k+1][0],end=day,
+                                  high=peak,low=floor,index=k,endIndex=i))
         elif close > peak:
             consumed, locked = locked, False
             number, k, support = number+1, i, math.inf
+            if zones and not consumed:
+                zones[-1]['breakDay']=day
             if consumed or i < 20 or close <= o:
                 continue
             mean = sum(r[5] for r in b[i-20:i])/20
             if not mean or vol < 1.5*mean:
                 continue
             stage, rv = 'Breakout', vol/mean
+            if zones:zones[-1]['breakout']=day
         elif low < support:
             consumed, locked = locked, True
             if consumed or low < support*.96 or close <= support:
                 continue
             stage = 'Sweep'
+            if zones:zones[-1]['sweep']=day
         elif locked:
             continue
         elif close <= support*1.02:
             stage = 'Near support'
-        if i < 39 or i < len(b)-127:
+        if i < 39 or i < len(b)-lookback:
             continue
         if sum(r[4]*r[5] for r in b[i-19:i+1])/20 < 2e7:
             continue
@@ -134,10 +274,27 @@ def candidates(hist, day):
         if len(b) < 40 or b[-1][0] != day:
             continue
         checked += 1
-        for i, signal in bases(b):
+        # Include preceding trades which can have blocked an otherwise
+        # current entry. They are only used for occupancy, never published.
+        timeline = []
+        for i, signal in bases(b, 253):
             p = replay(b, i, signal)
-            if p and (not p.get('ended') or p['ended'] == day):
-                items.append(dict(s=s, p=p, close=b[-1][4]))
+            if not p:
+                continue
+            if not p.get('ended') or p['ended'] == day:
+                p['structure'] = structure(b, p['day'], p['peakDay'], p['run'][0][0])
+                item = dict(s=s, p=p, close=b[-1][4])
+                cutoff = p['day']
+                blockers = []
+                for prior in reversed(timeline):
+                    if prior['ended'] >= cutoff:
+                        blockers.append((prior['day'], prior['ended']))
+                        cutoff = prior['day']
+                if blockers:
+                    item['_prior'] = blockers[::-1]
+                items.append(item)
+            elif p.get('opened'):
+                timeline.append(p)
     def priority(row):
         p = row['p']
         return (p['route'] == 'Sweep', p['route'] == 'Breakout', p['stage'] == 'Near support', p['stage'] == 'Rally', p['day'])
@@ -155,7 +312,21 @@ def watch(row, status):
     for key in ('opened', 'entry', 'stop', 'target', 'ended', 'fill', 'reason', 'entryMin', 'entryMax'):
         p.pop(key, None)
     p.update(stage=p['route'], watchOnly=status)
-    return dict(row, p=p)
+    return dict(s=row['s'], close=row['close'], p=p)
+
+
+def early_watches(hist, day):
+    matches = []
+    for s, rows in hist.items():
+        b = [bar for bar in rows[-22:] if bar[0] <= day]
+        if len(b) < 21 or b[-1][0] != day or sum(r[4]*r[5] for r in b[-20:])/20 < 2e7:
+            continue
+        e = early_break(b, len(b)-1)
+        if e:
+            p = dict(vali=True, stage='Early breakout', kind='20-session high', day=day,
+                     watchOnly='Technical breakout', early=e, rv=e['rv'], bars=0)
+            matches.append(dict(s=s, p=p, close=e['close']))
+    return matches
 
 
 async def monitor(lens, lookup):
@@ -170,7 +341,7 @@ async def monitor(lens, lookup):
             checked, items = await asyncio.to_thread(candidates, hist, day)
             if generation != lens.geetha_generation or day != lens.last:
                 continue
-            feed = dict(asof=day, generation=generation, checked=checked, total=len(hist), rows=[], missing=0,
+            feed = dict(early=early_watches(hist, day), asof=day, generation=generation, checked=checked, total=len(hist), rows=[], missing=0,
                         done=0, reviews=len(items), revision=str(time.time_ns()))
             previews = {}
             for row in items:
@@ -187,6 +358,29 @@ async def monitor(lens, lookup):
                 if s in chosen:
                     feed['done'] += 1
                     continue
+                occupied = ''
+                uncertain = False
+                for signal_day, ended in row.pop('_prior', ()):
+                    if signal_day <= occupied:
+                        continue
+                    earlier = await lookup(s, signal_day)
+                    f = earlier.get('financial') if isinstance(earlier, dict) else None
+                    if not f or any(f.get(key) is None for key in ('salesYoY','profitYoY','eps')):
+                        uncertain = True
+                        break
+                    if eligible(f, signal_day):
+                        occupied = ended
+                if uncertain or p['day'] <= occupied:
+                    feed['done'] += 1
+                    if uncertain:
+                        feed['missing'] += 1
+                    if s in previews and previews[s]['p']['day'] == p['day']:
+                        if uncertain:
+                            previews[s]['p']['watchOnly'] = 'Earlier filing unavailable'
+                        else:
+                            previews.pop(s)
+                            feed['technical'] = list(previews.values())
+                    continue
                 data = await lookup(s, p['day'])
                 if generation != lens.geetha_generation or day != lens.last:
                     break
@@ -195,7 +389,7 @@ async def monitor(lens, lookup):
                 feed['done'] += 1
                 if not f or any(f.get(k) is None for k in ('salesYoY','profitYoY','eps')):
                     feed['missing'] += 1
-                    status = 'Financial data unavailable'
+                    status = (data.get('issue') if isinstance(data, dict) else 'Filing request failed') or 'Financial data unavailable'
                 elif eligible(f, p['day']):
                     p['financial'] = f
                     # One position per symbol. An existing open trade takes precedence.

@@ -23,6 +23,10 @@ const env={$,text:(id,t)=>$(id).textContent=t,displayDate:String,fmt:String,Opti
  ctx:new Proxy({},{get:(t,k)=>t[k]||(()=>{})}),slChartInk:{},choose(s){env.chosen=s},draw(){},resetView(){},paint(){},
  breakout:false,openingWidth:()=>44,chosen:'',current:null,api:async()=>feed,rawDesk:{lens:{ready:true}}}
 vm.runInNewContext(src.slice(src.indexOf('function valiBases'),src.indexOf('function dyGuideText'))+'\nvar desk=installDhanayoga()',env)
+function pattern(i){
+ $('valiPatterns').value=['rally','sequence','base','short','bounce','early'][i]
+ $('valiPatterns').onchange()
+}
 const sweep=env.valiBases(b).get(46)
 add(123,125,122,124)
 add(124,129,123,128)
@@ -37,7 +41,7 @@ setImmediate(()=>{
  $('valiBtn').onclick()
  assert.equal($('valiBtn').textContent,'Vali');assert.equal($('dyTitle').textContent,'Vali')
  for(const [i,s] of [[1,'SWP'],[2,'REV']]){
-  $('valiStages').children[i].onclick()
+  $('dyStage').value=i===1?'Sweep':'Sweep → Reversal';$('dyStage').onchange()
   assert.equal($('dyList').children.length,1)
   assert.equal(env.chosen,s)
   assert.equal(env.width,44)
@@ -47,11 +51,25 @@ setImmediate(()=>{
  for(const name of ['Sweep','Reversal','Entry','Target','SL'])assert(tags.some(([t])=>t.startsWith(name)),name)
  $('valiBases').children[1].onclick()
  assert.equal($('dyList').children.length,0)
- assert.equal($('valiPatterns').children.length,5)
+ assert.equal($('valiPatterns').children.length,6)
+ assert.equal($('valiBases').children.length,4)
+ assert($('valiMore').hidden)
+ const zones=[1,2,3,4,5,6,7,8,9].map((number,i)=>({number,start:b[i*4][0],end:b[i*4+3][0],low:99,high:101}))
+ feed.technical=[4,9].map(baseNo=>({s:'BASE'+baseNo,close:124,p:{...sweep,baseNo,kind:'Base '+baseNo,watchOnly:'Checking filings',structure:[{name:'Rally',points:[[b[0][0],99],[b[2][0],101]],change:.02,bases:zones}]}}))
+ pattern(0);pattern(1)
+ assert.equal($('valiMore').hidden,false)
+ assert.equal($('valiMore').children.length,3)
+ $('valiMore').value='9';$('valiMore').onchange()
+ assert.equal($('dyList').children.length,1)
+ assert.equal(env.chosen,'BASE9')
+ const zoneTags=[]
+ env.desk.overlay(new Map(b.map((r,i)=>[r[0],i])),x=>x*10,y=>y,500,400,zoneTags,b)
+ for(let i=1;i<=9;i++)assert(zoneTags.some(([label])=>label.startsWith('Base '+i)))
+ assert(!zoneTags.some(([label])=>/^(Entry|SL|Target)/.test(label)))
  feed.technical=[{s:'WATCH',close:129,p:{...sweep,watchOnly:'Financial data unavailable'}}]
  assert.equal(env.valiChartPlan(feed.technical[0].p),null)
- $("valiPatterns").children[0].onclick()
- $('valiPatterns').children[1].onclick()
+ pattern(0)
+ pattern(1)
  $('valiBases').children[0].onclick()
  $('dyStage').value='Watch only';$('dyStage').onchange()
  assert.equal(env.chosen,'WATCH')
@@ -74,8 +92,17 @@ setImmediate(()=>{
  env.desk.card(700,320,[])
  assert.equal(painted.length,0)
  console.log('Compact watch rows, clear chart area, crowded chart and symbol changes passed')
+ feed.early=[{s:'EARLY',p:{day:feed.asof,stage:'Early breakout',kind:'20-session high',vali:true,watchOnly:'Technical breakout',rv:2,early:{level:101,day:feed.asof,origin:b[38][0],close:128,rv:2}},close:128}]
+ pattern(5)
+ assert.equal(env.chosen,'EARLY')
+ assert.match($('levels').textContent,/Early breakout/)
+ assert.equal(env.valiChartPlan(feed.early[0].p),null)
+ env.current=null
+ const earlyTags=[]
+ env.desk.overlay(new Map(b.map((r,i)=>[r[0],i])),x=>x*5,y=>y,500,400,earlyTags,b)
+ assert(earlyTags.some(([name])=>name==='Early breakout 101'))
  feed.rows.push({s:'RISE',close:129,p:{vali:true,stage:'Rally',rise:.30,depth:0,peak:130,bars:1,day:feed.asof}})
- $('valiPatterns').children[0].onclick()
+ pattern(0)
  assert.equal(env.chosen,'RISE')
  assert.equal($('dyList').children.length,1)
  assert.match($('levels').textContent,/Watch only/)
@@ -129,7 +156,7 @@ setImmediate(async()=>{
  vm.runInNewContext(src.slice(src.indexOf('async function api('),src.indexOf("\n$('forget').onclick"))+src.slice(src.indexOf('function dyBars('),src.indexOf('function valiBases')),env)
  $('valiBtn').onclick()
  for(const [i,s] of [[2,'A'],[3,'A'],[4,'B']]){
-  $('valiPatterns').children[i].onclick()
+  pattern(i)
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(env.chosen,s)
   assert.equal($('dyList').children.length,1)

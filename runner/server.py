@@ -91,11 +91,12 @@ class Hub:
             self.status=f[1];return
         if f[0]=='Q':
             _,s,t,p,v,op=f
+            if LIVE and time.time()-60<=int(t)<self.quotes.get(s,{}).get('t',0):return
             self.quotes[s]={'s':s,'t':int(t),'price':float(p),'volume':int(v),'change':100*(float(p)/float(op)-1)}
             self.last=time.time();self.count+=1
-            if self.lens and s in self.active:
+            if self.lens and s in self.active and (not LIVE or self.quote_view(s,self.quotes[s],self.last).get('fresh')):
                 self.lens.tick(s,int(t),float(p))
-                if LIVE and s in self.lens.caps and self.quote_view(s,self.quotes[s],self.last).get('fresh'):
+                if LIVE and s in self.lens.caps:
                     self.lens.breakout_tick(s,int(t),float(p),int(v),self.last)
             if s in self.active:
                 for changed,dirty in self.listeners.items():
@@ -740,7 +741,7 @@ def _vali_report(symbol,day):
     return {key:report.get(key) for key in ('quarter','filed','basis','salesYoY','profitYoY','eps')}
 
 @app.get('/api/vali')
-async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str=''):
+async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str='',peak:str='',anchor:str=''):
     lens=hub.lens
     if feed:
         result=getattr(lens,'vali_feed',None)
@@ -749,7 +750,12 @@ async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str=''):
         return result
     if not lens or symbol not in lens.caps or not any(row[0]==day for row in lens.hist.get(symbol,())):
         return JSONResponse({'error':'Unknown symbol or session'},400)
+    if peak:
+        return dict(symbol=symbol,day=day,peak=peak,
+                    structure=vali.structure(lens.hist[symbol],day,peak,anchor))
     key=(symbol,day)
+    cached=_vali_cache.get(key)
+    if cached and cached[0]>time.monotonic():return cached[1]
     async with _vali_lock:
         cached=_vali_cache.get(key)
         if cached and cached[0]>time.monotonic():return cached[1]
@@ -769,6 +775,9 @@ async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str=''):
         finally:
             await asyncio.sleep(.6)
         result=dict(symbol=symbol,day=day,financial=info)
+        if not info:result['issue']='No eligible quarterly filing within 150 days'
+        elif any(info.get(k) is None for k in ('eps','profitYoY','salesYoY')):
+            result['issue']='Missing '+', '.join(k for k in ('eps','profitYoY','salesYoY') if info.get(k) is None)
         _vali_cache[key]=(time.monotonic()+(21600 if info else 600),result)
         if len(_vali_cache)>1000:_vali_cache.popitem(last=False)
         return result
