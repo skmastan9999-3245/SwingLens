@@ -6,6 +6,27 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_vali_corrections(self):
+        import vali
+        b=[[str(i+100),105,110,100,106,500000] for i in range(40)]
+        b[18]=['118',110,120,105,116,500000]
+        b[25]=['125',125,150,123,148,500000]
+        for i in range(26,39):
+            b[i]=[str(100+i),132,138,128,135,500000]
+        b[-1]=['139',125,128,121,123,500000]
+        def scan():
+            return vali.corrections({'X':b+[['140',70,90,55,75,500000]]},'139')
+        p=scan()[0]['p']
+        self.assertEqual((p['stage'],p['trigger']),('Swing high retest',120))
+        self.assertNotIn('entry',p)
+        b[-1]=['139',104,108,98,103,500000]
+        self.assertEqual(scan()[0]['p']['stage'],'Support sweep')
+        b[-1][4]=99
+        self.assertFalse(scan())
+        b[-1][4]=103
+        b[-1][3]=80
+        self.assertFalse(scan())
+
     def test_vali_closed_ema(self):
         import vali
         b=[[str(i),100,101,99,100,10] for i in range(205)]

@@ -358,6 +358,49 @@ def early_watches(hist, day):
     return matches
 
 
+def corrections(hist, day):
+    """Known pivots only, confirmed before the current closed session."""
+    matches = []
+    for s, rows in hist.items():
+        b = [r for r in rows[-1021:] if r[0] <= day][-1020:]
+        if len(b)<21 or b[-1][0]!=day or sum(r[4]*r[5] for r in b[-20:])<4e8:
+            continue
+        n = len(b)-1
+        k = max(range(max(0,n-126),n),key=lambda j:b[j][2])
+        if not k:
+            continue
+        peak = b[k][2]
+        a = min(range(max(0,k-252),k),key=lambda j:b[j][3])
+        low, close = b[n][3:5]
+        rise, depth = peak/b[a][3]-1, 1-low/peak
+        if rise<.30-1e-10 or not .15-1e-10<=depth<=.40+1e-10 or close>=peak or min(r[3] for r in b[k+1:])<peak*.60:
+            continue
+        # Prefer a reclaimed support to a simultaneous retest.
+        levels = []
+        support = min(range(n-20,n), key=lambda j:b[j][3])
+        if low<b[support][3]<close:
+            levels.append((0,support,b[support][3]))
+        for j in range(n-3,max(1,n-127),-1):
+            others = b[j-2:j]+b[j+1:j+3]
+            floor, high = b[j][3], b[j][2]
+            if low<floor<close and floor<min(r[3] for r in others) and min(r[4] for r in b[j+1:n])>=floor:
+                levels.append((0,j,floor))
+            if j+2<k and high>max(r[2] for r in others) and .98*high<=low<=1.02*high and close>=high:
+                if max(r[4] for r in b[j+3:k+1])>high and min(r[4] for r in b[k:n])>=high*.98:
+                    levels.append((1,j,high))
+        if not levels:
+            continue
+        idx,j,level = min(levels,key=lambda x:x[0])
+        stage = 'Swing high retest' if idx else 'Support sweep'
+        p = dict(vali=True, correction=True, day=day, peakDay=b[k][0], peak=peak,
+                 stage=stage, kind=stage, rise=rise, depth=depth, trigger=level,
+                 support=[[b[j][0],level],[day,level]], watchOnly='Checking filings',
+                 structure=structure(b,day,b[k][0]), bars=0)
+        p['retest' if idx else 'sweepDay'] = day
+        matches.append(dict(s=s,p=p,close=close))
+    return matches
+
+
 async def monitor(lens, lookup):
     # Reuse the runner's closed-history generation. Never poll FYERS per stock.
     while True:
@@ -367,10 +410,11 @@ async def monitor(lens, lookup):
                 continue
             generation, day = lens.geetha_generation, lens.last
             hist = {s: lens.hist.get(s, ()) for s in lens.caps}
+            dips = await asyncio.to_thread(corrections, hist, day)
             checked, items = await asyncio.to_thread(candidates, hist, day)
             if generation != lens.geetha_generation or day != lens.last:
                 continue
-            feed = dict(early=early_watches(hist, day), asof=day, generation=generation, checked=checked, total=len(hist), rows=[], missing=0,
+            feed = dict(corrections=dips, early=early_watches(hist, day), asof=day, generation=generation, checked=checked, total=len(hist), rows=[], missing=0,
                         done=0, reviews=len(items), revision=str(time.time_ns()))
             previews = {}
             for row in items:
@@ -437,6 +481,20 @@ async def monitor(lens, lookup):
                         if item['p']['watchOnly'] == 'Checking filings':
                             item['p']['watchOnly'] = 'Awaiting filing retry'
                     break
+            for row in dips:
+                if generation != lens.geetha_generation or day != lens.last:
+                    break
+                p = row['p']
+                f = None
+                if errors < 3:
+                    result = await lookup(row['s'], day)
+                    f = result.get('financial') if isinstance(result,dict) else None
+                    errors = 0 if f else errors+1
+                p['quality'] = bool(f and eligible(f,day))
+                p['watchOnly'] = ('Quality passed' if p['quality'] else 'Quality filter failed'
+                                  if f and all(f.get(x) is not None for x in ('salesYoY','profitYoY','eps'))
+                                  else 'Financial data unavailable')
+                feed['revision'] = str(time.time_ns())
             retry = time.monotonic() + (600 if feed['missing'] else 21600)
             while generation == lens.geetha_generation and day == lens.last and time.monotonic() < retry:
                 await asyncio.sleep(3)

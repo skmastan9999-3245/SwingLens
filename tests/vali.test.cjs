@@ -24,7 +24,7 @@ const env={$,text:(id,t)=>$(id).textContent=t,displayDate:String,fmt:String,Opti
  breakout:false,openingWidth:()=>44,chosen:'',current:null,api:async()=>feed,rawDesk:{lens:{ready:true}}}
 vm.runInNewContext(src.slice(src.indexOf('function valiBases'),src.indexOf('function dyGuideText'))+'\nvar desk=installDhanayoga()',env)
 function pattern(i){
- $('valiPatterns').value=['rally','sequence','base','short','bounce','early'][i]
+ $('valiPatterns').value=['rally','sequence','base','short','bounce','early','correction'][i]
  $('valiPatterns').onchange()
 }
 const sweep=env.valiBases(b).get(46)
@@ -51,7 +51,7 @@ setImmediate(()=>{
  for(const name of ['Sweep','Reversal','Entry','Target','SL'])assert(tags.some(([t])=>t.startsWith(name)),name)
  $('valiBases').children[1].onclick()
  assert.equal($('dyList').children.length,0)
- assert.equal($('valiPatterns').children.length,6)
+ assert.equal($('valiPatterns').children.length,7)
  assert.equal($('valiBases').children.length,4)
  assert($('valiMore').hidden)
  const zones=[1,2,3,4,5,6,7,8,9].map((number,i)=>({number,start:b[i*4][0],end:b[i*4+3][0],low:99,high:101}))
@@ -92,6 +92,12 @@ setImmediate(()=>{
  env.desk.card(700,320,[])
  assert.equal(painted.length,0)
  console.log('Compact watch rows, clear chart area, crowded chart and symbol changes passed')
+ feed.corrections=['Support sweep','Swing high retest'].map((stage,i)=>({s:'DIP'+i,close:124,p:{day:feed.asof,stage,kind:stage,trigger:120,correction:true,vali:true,watchOnly:'Checking filings',rise:.50,depth:.20}}))
+ pattern(6)
+ assert.equal($('dyList').children.length,2)
+ $('dyStage').value='Swing high retest';$('dyStage').onchange()
+ assert.equal(env.chosen,'DIP1')
+ assert.equal(env.valiChartPlan(feed.corrections[1].p),null)
  feed.early=[{s:'EARLY',p:{day:feed.asof,stage:'Early breakout',kind:'20-session high',vali:true,watchOnly:'Technical breakout',rv:2,early:{level:101,day:feed.asof,origin:b[38][0],close:128,rv:2}},close:128}]
  pattern(5)
  assert.equal(env.chosen,'EARLY')
