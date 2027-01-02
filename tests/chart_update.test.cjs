@@ -481,3 +481,32 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(data.valiBases(bars).get(bars.length-1).baseNo,1)
  console.log('Vali numbered bases, proximity, sweep, gap, filing gate and reset passed')
 }
+
+// A sweep can lead to a separate breakout and retest without a second fill.
+{
+ const t={vali:true,stage:'Sweep',day:'2026-05-21',trigger:100,bars:5,pivot:110}
+ assert.equal(data.valiChartPlan({...t,stage:'Near support'}),null)
+ assert.equal(data.valiChartPlan(t).est,true)
+ const bars=Array.from({length:21},(_,i)=>['2026-05-'+String(i+1).padStart(2,'0'),100,102,98,101,1e6])
+ Object.assign(t,{entry:102,opened:'2026-05-22',stage:'Open',stop:93.84,target:137.7})
+ const levels=data.valiChartPlan(t)
+ assert.equal(levels.day,t.opened)
+ assert.equal(levels.est,false)
+ assert.equal(levels.target,137.7)
+ assert.equal(levels.stop,93.84)
+ function step(day,o,h,l,c,v){
+  bars.push([day,o,h,l,c,v])
+  data.valiMilestones(t,bars,bars.length-1)
+ }
+ step('2026-05-22',102,113,101,111,1e6)
+ assert(!t.breakoutDay)
+ step('2026-05-25',109,115,108,114,2e6)
+ assert.equal(t.breakoutDay,'2026-05-25')
+ assert(!t.retest)
+ step('2026-05-26',111,113,108,109,1e6)
+ assert(!t.retest)
+ step('2026-05-27',110,114,109,112,1e6)
+ step('2026-05-28',110,115,110,113,1e6)
+ assert.equal(t.retest,'2026-05-27')
+ assert.equal(t.entry,102)
+}
