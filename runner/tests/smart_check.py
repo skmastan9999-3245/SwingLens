@@ -39,14 +39,20 @@ class SmartTests(unittest.TestCase):
         self.assertFalse(vali.eligible(dict(f,filed=day),day))
         async def run():
             lens=SimpleNamespace(ready=True,last=rows[-1][0],geetha_generation=1,
-                                 caps=['A','B'],hist=dict(A=rows,B=rows))
-            lookup=AsyncMock(side_effect=[dict(financial=f),dict(financial=dict(f,eps=0))])
+                                 caps=['A','B','C'],hist=dict(A=rows,B=rows,C=rows))
+            lookup=AsyncMock(side_effect=[dict(financial=f),dict(financial=dict(f,eps=0)),dict(financial={})])
             task=asyncio.create_task(vali.monitor(lens,lookup))
             try:
                 for _ in range(100):
-                    if getattr(lens,'vali_feed',{}).get('done')==2:break
+                    if getattr(lens,'vali_feed',{}).get('done')==3:break
                     await asyncio.sleep(.01)
-                self.assertEqual(lens.vali_feed['checked'],2)
+                self.assertEqual(lens.vali_feed['checked'],3)
+                previews=lens.vali_feed['technical']
+                self.assertEqual([r['p']['watchOnly'] for r in previews],['Quality filter failed','Financial data unavailable'])
+                for row in previews:
+                    self.assertNotIn('entry',row['p'])
+                    self.assertNotIn('target',row['p'])
+                    self.assertEqual(row['p']['trigger'],122)
                 self.assertEqual([r['s'] for r in lens.vali_feed['rows']],['A'])
             finally:
                 task.cancel()
@@ -275,6 +281,10 @@ class SmartTests(unittest.TestCase):
         self.assertFalse(f.eligible([row],'TEST','2026-11-15'))
         self.assertFalse(f.eligible([dict(row,revised_Date='18-Nov-2026')],'TEST','2026-11-17'))
         self.assertTrue(f.eligible([row],'TEST','2026-11-16'))
+        variant=dict(symbol='TEST',qeDate='30-Sep-2026',broadcastDate='15-Nov-2026',
+                     xbrl_file=row['xbrl'],consolidated='CONSOLIDATED ')
+        self.assertTrue(f.eligible([variant],'TEST','2026-11-16'))
+        self.assertFalse(f.eligible([dict(variant,revisedDate='18-Nov-2026')],'TEST','2026-11-17'))
         self.assertFalse(f.eligible([dict(row,xbrl='https://example.com/bad')],'TEST','2026-11-16'))
         xml=b"""<xbrl><unit id="r"><measure>iso4217:INR</measure></unit>
           <context id="q"><period><startDate>2026-07-01</startDate><endDate>2026-09-30</endDate></period></context>

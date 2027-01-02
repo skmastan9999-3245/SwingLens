@@ -19,18 +19,24 @@ def iso(value):
 def eligible(rows,symbol,day):
     found={}
     for r in rows:
-        if r.get('symbol')!=symbol:continue
+        if not isinstance(r,dict):continue
+        # NSE field casing and underscore placement vary between filing responses.
+        normalized={k.replace('_','').lower():v for k,v in r.items() if isinstance(k,str)}
+        r={k:normalized.get(k.replace('_','').lower()) for k in
+           ('symbol','qe_Date','toDate','broadcast_Date','filingDate','revised_Date','consolidated','xbrl','xbrlFile')}
+        if str(r.get('symbol') or '').strip().upper()!=symbol:continue
         quarter=iso(r.get('qe_Date') or r.get('toDate'))
-        filed=iso(r.get('broadcast_Date') or r.get('filingDate') or r.get('broadcastDate'))
+        filed=iso(r.get('broadcast_Date') or r.get('filingDate'))
         if not filed:continue
         if r.get('revised_Date') not in (None,'','-','NA') and not iso(r['revised_Date']):continue
         filed=max(filed,iso(r.get('revised_Date')))
         # Date-only disclosures on the signal day might have arrived after close.
         if not quarter or not quarter<=filed<day:continue
-        kind=r.get('consolidated')
+        kind=str(r.get('consolidated') or '').strip().capitalize()
         if kind not in ('Consolidated','Standalone'):continue
         url=r.get('xbrl') or r.get('xbrlFile') or ''
         if not isinstance(url,str):continue
+        url=url.strip()
         u=urlsplit(url)
         if u.scheme!='https' or u.netloc not in ('nsearchives.nseindia.com','archives.nseindia.com'):continue
         key=(quarter,kind)

@@ -3457,7 +3457,7 @@ function valiExit(t,b,i,limit){
 }
 // A pending signal can only show a reference plan. Fills use the next open.
 function valiChartPlan(p){
- if(!p?.vali)return null
+ if(!p?.vali||p.watchOnly)return null
  if(p.entry)return {entry:p.entry,stop:p.stop,target:p.target,day:p.opened,est:false}
  if(!['Sweep','Breakout','Reversal'].includes(p.stage))return null
  const entry=p.entryMin??p.trigger
@@ -3607,11 +3607,12 @@ function installDhanayoga(){
   const data=feed?.asof===rawDesk?.lens?.asof?feed:null
   waiting=!data;busy=false;blocked=''
   if(!data){set('dyStatus','Waiting for Vali daily scan…');render();info();draw();return}
-  found=data.rows.filter(r=>!r.p.ended&&(r.p.stage==='Rally')===rallyMode())
+  const records=data.rows.concat(data.technical||[])
+  found=records.filter(r=>!r.p.ended&&(r.p.stage==='Rally')===rallyMode())
   if(rallyMode())found.sort((a,b)=>b.p.rise-a.p.rise)
   history=rallyMode()?[]:data.rows.filter(r=>r.p.ended)
-  set('dyStatus',[data.asof+' close',data.checked+'/'+data.total+' checked',data.done+'/'+data.reviews+' filings',data.missing+' unavailable',data.error||'Paper only'].join(' · '))
-  if(review&&!review.archived)review=data.rows.find(r=>r.s===review.s&&r.p.day===review.p.day)||null
+  set('dyStatus',[data.asof+' close',data.checked+'/'+data.total+' stocks',data.rows.length+' verified',(data.technical?.length??0)+' watch only',data.done+'/'+data.reviews+' reviews',data.missing+' unavailable',data.error||'Paper only'].join(' · '))
+  if(review&&!review.archived)review=records.find(r=>r.s===review.s&&r.p.day===review.p.day)||null
   render(autoPick&&!review)
   if(review)autoPick=false
   draw()
@@ -3645,9 +3646,9 @@ function installDhanayoga(){
   const p=selected()?.p
   const label=mode==='V'?'Vali':mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns'
   const f=p?.financial
-  const quality=f?'Q ended '+f.quarter+' · Filed '+f.filed+' · Sales +'+f.salesYoY+'% · Profit +'+f.profitYoY+'% YoY · EPS ₹'+fmt(f.eps):''
+  const quality=p?.watchOnly?'Watch only · '+p.watchOnly:f?'Q ended '+f.quarter+' · Filed '+f.filed+' · Sales +'+f.salesYoY+'% · Profit +'+f.profitYoY+'% YoY · EPS ₹'+fmt(f.eps):''
   const detail=p?[p.stage,p.kind,p.day,quality,p.vali?'Peak ₹'+fmt(p.peak)+' · '+p.peakDay+' · Pullback −'+Math.round(p.depth*100)+'%':'',p.rv!=null?fmt(p.rv)+'× vol':'',p.rs?'RS '+Math.round(p.rs)+' · Breadth '+Math.round(p.breadth)+'%':p.rise?'Prior leg '+Math.round(100*p.rise)+'%':'',p.reversalDay?'Reversal '+p.reversalDay:'',p.retest?'Retest '+p.retest:''].filter(Boolean).join(' · '):'Select a result to see the annotated chart.'
-  const fields=p?.stage==='Rally'&&p.vali?'Rally +'+fmt(p.rise*100)+'% · Peak ₹'+fmt(p.peak)+' · '+p.bars+'/5 sessions after peak · Watch only':p?.vali?[p.baseNo?p.kind:'','Support ₹'+fmt(p.trigger),!p.sweepDay?'':'Sweep low ₹'+fmt(p.floor),p.bars?'Base high ₹'+fmt(p.pivot):'',p.skipped?'No entry · next open outside rules':p.baseNo?(!['Sweep','Breakout'].includes(p.route)?p.route+' · No entry':!p.entry?p.route+' · Next open ₹'+fmt(p.entryMin)+'–'+fmt(p.entryMax):''):p.stage==='Reversal'?'Next open ₹'+fmt(p.trigger)+'–'+fmt(p.floor*1.086):'',p.entry?'Entry ₹'+fmt(p.entry)+' · '+p.opened+' · Target ₹'+fmt(p.target)+' · SL ₹'+fmt(p.stop):'',p.ended?p.reason+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join(' · '):p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Pending · Next open ₹'+fmt(p.pivot)+'–'+fmt(Math.min(p.pivot*1.03,p.stop/.88)):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
+  const fields=p?.watchOnly?[p.kind,p.trigger?'Support ₹'+fmt(p.trigger):'Rally +'+fmt(p.rise*100)+'%',p.watchOnly,'Watch only · No entry'].join(' · '):p?.stage==='Rally'&&p.vali?'Rally +'+fmt(p.rise*100)+'% · Peak ₹'+fmt(p.peak)+' · '+p.bars+'/5 sessions after peak · Watch only':p?.vali?[p.baseNo?p.kind:'','Support ₹'+fmt(p.trigger),!p.sweepDay?'':'Sweep low ₹'+fmt(p.floor),p.bars?'Base high ₹'+fmt(p.pivot):'',p.skipped?'No entry · next open outside rules':p.baseNo?(!['Sweep','Breakout'].includes(p.route)?p.route+' · No entry':!p.entry?p.route+' · Next open ₹'+fmt(p.entryMin)+'–'+fmt(p.entryMax):''):p.stage==='Reversal'?'Next open ₹'+fmt(p.trigger)+'–'+fmt(p.floor*1.086):'',p.entry?'Entry ₹'+fmt(p.entry)+' · '+p.opened+' · Target ₹'+fmt(p.target)+' · SL ₹'+fmt(p.stop):'',p.ended?p.reason+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join(' · '):p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Pending · Next open ₹'+fmt(p.pivot)+'–'+fmt(Math.min(p.pivot*1.03,p.stop/.88)):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
   const pending=valiChartPlan(p)
   const summary=fields+(pending?.est?' · Est. SL ₹'+fmt(pending.stop)+' · Est. target ₹'+fmt(pending.target)+' at minimum entry':'')
   set('dyDetail',detail+(summary?'\n'+summary:''))
@@ -3715,10 +3716,14 @@ function installDhanayoga(){
   const stages=mode==='V'?(numbered?['Watching','Near support','Breakout']:[]):mode==='dip'?[]:['Rally','Consolidation','Near pivot','Price break','Retest']
   const filter=$('dyStage'),old=filter.value
   const entries=list.filter(r=>r.p.entry>0&&r.p.opened&&!r.p.ended).sort((a,b)=>b.p.opened.localeCompare(a.p.opened))
-  const pending=list.filter(r=>!r.p.entry&&['Breakout','Dip','Reversal','Sweep'].includes(r.p.stage))
+  const pending=list.filter(r=>!r.p.watchOnly&&!r.p.entry&&['Breakout','Dip','Reversal','Sweep'].includes(r.p.stage))
   const outcome=p=>p.reason==='30 bars'?'Time exit':p.reason||'Exit'
   const outcomes=mode==='V'?['Target hit','SL hit','Time exit']:mode==='dip'?['Time exit']:['Target hit','SL hit','Pivot lost','Time exit']
   const groups=new Map([['All',list],['Active entries',entries],['Pending',pending],['Exit',past],...outcomes.map(k=>[k,past.filter(r=>outcome(r.p)===k)]),...stages.map(k=>[k,list.filter(r=>r.p.stage===k)])])
+  if(daily()){
+   groups.set('Verified',list.filter(r=>!r.p.watchOnly))
+   groups.set('Watch only',list.filter(r=>r.p.watchOnly))
+  }
   if(numbered){
    groups.set('Sweep',list.filter(r=>r.p.sweepDay&&!r.p.reversalDay))
    groups.set('Sweep → Reversal',list.filter(r=>r.p.reversalDay))
@@ -3734,12 +3739,12 @@ function installDhanayoga(){
   for(const {s,p,close} of visible){
    const row=document.createElement('button')
    row.dataset.signal=p.day;row.dataset.symbol=s;row.dataset.stage=p.stage;row.dataset.outcome=p.ended?outcome(p):'';row.setAttribute('aria-current',String(s===chosen&&p.day===review?.p.day))
-   for(const [tag,v] of [['span',s],['b',p.ended?outcome(p):p.reversalDay?'Sweep → Reversal':p.stage],['small',(p.baseNo?p.kind+' · '+(p.entry?p.route+' · ':''):'')+(p.ended?'₹'+fmt(p.entry)+' → ₹'+fmt(p.fill):filter.value==='Active entries'?'Entry '+displayDate(p.opened):p.stage==='Near support'?'₹'+fmt(p.trigger)+' · +'+((close/p.trigger-1)*100).toFixed(1)+'%':p.vali?'Rally +'+Math.round(p.rise*100)+(p.bounce?'% · Bounce':'% · '+p.bars+' bars'):p.reason||p.kind)],['small',p.ended?displayDate(p.ended):'₹'+fmt(filter.value==='Active entries'?p.entry:close)]]){
+   for(const [tag,v] of [['span',s],['b',p.ended?outcome(p):p.reversalDay?'Sweep → Reversal':p.stage],['small',(p.watchOnly?'Watch only · '+p.watchOnly+' · ':'')+(p.baseNo?p.kind+' · '+(p.entry?p.route+' · ':''):'')+(p.ended?'₹'+fmt(p.entry)+' → ₹'+fmt(p.fill):filter.value==='Active entries'?'Entry '+displayDate(p.opened):p.stage==='Near support'?'₹'+fmt(p.trigger)+' · +'+((close/p.trigger-1)*100).toFixed(1)+'%':p.vali?'Rally +'+Math.round(p.rise*100)+(p.bounce?'% · Bounce':'% · '+p.bars+' bars'):p.reason||p.kind)],['small',p.ended?displayDate(p.ended):'₹'+fmt(filter.value==='Active entries'?p.entry:close)]]){
     const el=document.createElement(tag);el.textContent=v;row.append(el)
    }
    row.onclick=()=>pickStock({s,p,close});host.append(row)
   }
-  if(!visible.length)host.textContent=mode==='V'?'No verified matches in this list. Check filing coverage above.':filter.value==='Active entries'?'No open entries in this scan. Check Pending or Exit.':'No matches in this list.'
+  if(!visible.length)host.textContent=daily()?(!feed?.technical&&feed?.missing?'Update runner for technical previews · Missing financials':'No matches for these filters · Check All bases or search'):mode==='V'?'No verified matches in this list. Check filing coverage above.':filter.value==='Active entries'?'No open entries in this scan. Check Pending or Exit.':'No matches in this list.'
   if(auto&&visible.length)pickStock(visible[0])
   else if(auto){review=null;draw()}
   info()
@@ -4017,10 +4022,12 @@ function dyGuideText(p,mode){
  const weekly=mode==='W',dip=mode==='dip'
  const money=v=>'₹'+fmt(v),lines=[]
  if(!p)return 'ఈ స్టాక్‌కి scan result ఎంచుకోండి. Entry, SL, target వివరాలు ఇక్కడ కనిపిస్తాయి.'
+ if(p.watchOnly)return p.kind+' · '+p.watchOnly+' · Watch only. No verified entry, SL or target.'
  if(p.vali&&p.stage==='Rally')return 'Rally +'+fmt(p.rise*100)+'% · '+p.bars+'/5 sessions after peak · Watch only'
  if(p.vali){
   lines.push('Rally +'+Math.round(p.rise*100)+'% · Pullback −'+Math.round(p.depth*100)+'% · '+(p.baseNo?p.kind+' · '+p.route+' · '+p.bars+' base sessions':p.bounce?'Low reversal':('Sweep '+displayDate(p.sweepDay)+' · '+p.bars+' base sessions'))+' · Support '+money(p.trigger))
-  if(p.entry)lines.push('Entry '+displayDate(p.opened)+' · '+money(p.entry)+' · SL '+money(p.stop)+' · Target '+money(p.target))
+  if(p.skipped)lines.push('No entry · next open outside rules')
+  else if(p.entry)lines.push('Entry '+displayDate(p.opened)+' · '+money(p.entry)+' · SL '+money(p.stop)+' · Target '+money(p.target))
   else if(p.baseNo)lines.push(!['Sweep','Breakout'].includes(p.route)?p.route+' · Sweep / Breakout కోసం వేచి చూస్తున్నాం': 'Next open '+money(p.entryMin)+' – '+money(p.entryMax))
   else lines.push(p.stage==='Reversal'?'Next open '+money(p.trigger)+' – '+money(p.floor*1.086):'Base breakout కోసం వేచి చూస్తున్నాం. Entry ఇంకా లేదు.')
   if(p.ended)lines.push(displayDate(p.ended)+' · '+p.reason+' · '+money(p.fill))

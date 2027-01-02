@@ -149,6 +149,15 @@ def candidates(hist, day):
     return checked, [row for group in ordered for row in group]
 
 
+def watch(row, status):
+    # Never send unverified model fills to the chart, alert inbox or exit log.
+    p = row['p'].copy()
+    for key in ('opened', 'entry', 'stop', 'target', 'ended', 'fill', 'reason', 'entryMin', 'entryMax'):
+        p.pop(key, None)
+    p.update(stage=p['route'], watchOnly=status)
+    return dict(row, p=p)
+
+
 async def monitor(lens, lookup):
     # Reuse the runner's closed-history generation. Never poll FYERS per stock.
     while True:
@@ -163,6 +172,11 @@ async def monitor(lens, lookup):
                 continue
             feed = dict(asof=day, generation=generation, checked=checked, total=len(hist), rows=[], missing=0,
                         done=0, reviews=len(items), revision=str(time.time_ns()))
+            previews = {}
+            for row in items:
+                if not row['p'].get('ended'):
+                    previews[row['s']] = watch(row, 'Checking filings')
+            feed['technical'] = list(previews.values())
             lens.vali_feed = feed
             errors = 0
             chosen = set()
@@ -179,15 +193,26 @@ async def monitor(lens, lookup):
                 f = data.get('financial') if isinstance(data, dict) else None
                 errors = 0 if f is not None else errors+1
                 feed['done'] += 1
-                if not f:
+                if not f or any(f.get(k) is None for k in ('salesYoY','profitYoY','eps')):
                     feed['missing'] += 1
+                    status = 'Financial data unavailable'
                 elif eligible(f, p['day']):
                     p['financial'] = f
                     # One position per symbol. An existing open trade takes precedence.
                     chosen.add(s)
                     feed['rows'].append(row)
+                    previews.pop(s, None)
+                    feed['technical'] = list(previews.values())
+                    continue
+                else:
+                    status = 'Quality filter failed'
+                if s in previews and previews[s]['p']['day'] == p['day']:
+                    previews[s]['p']['watchOnly'] = status
                 if errors >= 3:
                     feed['error'] = 'NSE filings unavailable'
+                    for item in previews.values():
+                        if item['p']['watchOnly'] == 'Checking filings':
+                            item['p']['watchOnly'] = 'Awaiting filing retry'
                     break
             retry = time.monotonic() + (600 if feed['missing'] else 21600)
             while generation == lens.geetha_generation and day == lens.last and time.monotonic() < retry:
