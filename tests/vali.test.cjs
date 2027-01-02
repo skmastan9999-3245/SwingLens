@@ -20,7 +20,7 @@ const env={$,text:(id,t)=>$(id).textContent=t,displayDate:String,fmt:String,Opti
  document:{head:element(),createElement:element,querySelector:element,body:element()},
  epoch:1,connected:true,expandStocks(){},desktop:false,refreshInbox(){},
  receiveAlert(id,...args){if(alerts.has(id))return false;alerts.set(id,args);return true},
- ctx:new Proxy({},{get:()=>()=>{}}),slChartInk:{},choose(s){env.chosen=s},draw(){},resetView(){},paint(){},
+ ctx:new Proxy({},{get:(t,k)=>t[k]||(()=>{})}),slChartInk:{},choose(s){env.chosen=s},draw(){},resetView(){},paint(){},
  breakout:false,openingWidth:()=>44,chosen:'',current:null,api:async()=>feed,rawDesk:{lens:{ready:true}}}
 vm.runInNewContext(src.slice(src.indexOf('function valiBases'),src.indexOf('function dyGuideText'))+'\nvar desk=installDhanayoga()',env)
 const sweep=env.valiBases(b).get(46)
@@ -56,6 +56,24 @@ setImmediate(()=>{
  $('dyStage').value='Watch only';$('dyStage').onchange()
  assert.equal(env.chosen,'WATCH')
  assert.match($('levels').textContent,/No entry/)
+ const row=$('dyList').children[0]
+ assert.equal(row.children.length,4)
+ assert(!row.children.some(c=>c.textContent.includes('Financial data unavailable')))
+ assert.match(row.title,/Financial data unavailable/)
+ assert.match($('dyDetail').textContent,/Financial data unavailable/)
+ const painted=[]
+ env.current={s:'WATCH'}
+ env.ctx.measureText=t=>({width:t.length*6})
+ env.ctx.fillText=(...args)=>painted.push(args)
+ env.desk.card(700,320,[{l:0,r:350,t:0,b:320}])
+ assert(painted.some(([t,x])=>t.includes('Financial data unavailable')&&x>350))
+ painted.length=0
+ env.desk.card(700,320,[{l:0,r:700,t:0,b:320}])
+ assert.equal(painted.length,0)
+ env.current={s:'OTHER'}
+ env.desk.card(700,320,[])
+ assert.equal(painted.length,0)
+ console.log('Compact watch rows, clear chart area, crowded chart and symbol changes passed')
  feed.rows.push({s:'RISE',close:129,p:{vali:true,stage:'Rally',rise:.30,depth:0,peak:130,bars:1,day:feed.asof}})
  $('valiPatterns').children[0].onclick()
  assert.equal(env.chosen,'RISE')
