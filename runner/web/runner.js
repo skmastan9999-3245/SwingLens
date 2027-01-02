@@ -3666,7 +3666,11 @@ function installDhanayoga(){
  const daily=()=>earlyMode()||rallyMode()||numberedMode()&&$('valiRange').value==='1'
  let feed=null,nextPoll=0,polling=false,stamp='',baseFilter=0,autoPick=false
  const picker=$('valiPatterns')
- picker.replaceChildren(...patterns.map(([key,label])=>new Option(label,key)))
+ picker.replaceChildren(...patterns.map(([key,label])=>{
+  const option=document.createElement('option')
+  option.value=key;option.textContent=label
+  return option
+ }))
  picker.onchange=()=>{
   if(picker.value===valiType)return
   valiType=picker.value;switchMode('V',true)
