@@ -8,7 +8,7 @@
 <main>
 <div id="upgrade" hidden role="status"><span id="offer"></span><a id="marketInstaller" hidden target="_blank" rel="noopener noreferrer">Windows release</a><button id="approve" class="primary">Update</button><button id="later">Later</button></div>
 <section id="tracking" hidden>
-<aside>
+<aside id="stockPane">
 <div class="stockFilters">
 <div class="search"><input type="search" id="find" aria-label="Search stocks" placeholder="Search NSE symbol or company  /" autocomplete="off"><select id="group" aria-label="Market cap group"><option value="">All groups</option><option value="Small">Small + micro</option><option value="Mid">Mid cap</option></select></div>
 <div class="strategyRow"><label for="strategy">Strategy</label><select id="strategy"><option value="ema">EMA20</option><option value="geetha">VWAP - Geetha</option><option value="breakout">Breakout Stocks</option></select>
@@ -33,6 +33,7 @@
 <div id="searchHint" hidden></div><div class="list"><div id="all"></div><p id="noStocks" hidden></p></div>
 <button id="totals" aria-label="Open stream diagnostics"></button><button hidden id="switchPlan">Already on Prime? Connect Prime</button>
 </aside>
+<div id="stockDivider" role="separator" tabindex="0" aria-label="Resize stock list" aria-orientation="vertical" aria-controls="stockPane" title="Drag to resize · Double-click to reset · Arrow keys to adjust"></div>
 <section id="workspace">
 <div class="intro heading"><div><h2 id="symbol"><span id="tickerName">Market watch</span><span id="tickerQuote"></span></h2><span id="info"></span></div>
 <div class="controls"><button id="entries">Entry history</button><button id="openChartTab" title="Open chart in a new tab" aria-label="Open chart in a new tab">↗</button><button id="star" title="Toggle watchlist">☆</button><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="latest">Latest</button><button id="expand" aria-label="Toggle market watch" title="Show or hide market watch">◧</button><button id="maximize" title="Full screen (F)" aria-label="Full screen">⛶</button></div></div>

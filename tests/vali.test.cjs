@@ -50,3 +50,27 @@ setImmediate(()=>{
  assert(!env.desk.active())
  console.log('Vali background alerts, base filters, sweep and reversal tabs and drawings passed')
 })
+
+{
+ const split={setPointerCapture(){}},pane={offsetWidth:576},canvas={clientWidth:960}
+ let css='',saved=''
+ const host={clientWidth:1536,style:{
+  setProperty(k,v){css=v;pane.offsetWidth=parseFloat(v);canvas.clientWidth=1536-pane.offsetWidth},
+  removeProperty(){css='';pane.offsetWidth=576;canvas.clientWidth=960},
+  getPropertyValue(){return css}
+ }}
+ const ui={canvas,width:44,current:{bars:Array(500)},ResizeObserver:class{observe(){}},
+  $:id=>({stockDivider:split,tracking:host,stockPane:pane})[id],
+  local:{getItem:()=>saved,setItem:(k,v)=>saved=v,removeItem:()=>saved=''}}
+ vm.runInNewContext(src.slice(src.indexOf('function stockDivider()'),src.indexOf('\nstockDivider()')+15),ui)
+ const pointer=clientX=>({clientX,button:0,pointerId:3})
+ split.onpointerdown(pointer(576));split.onpointermove(pointer(400));split.onpointerup(pointer(400))
+ assert.equal(saved,'400');assert.equal(ui.width,53)
+ split.onpointerdown(pointer(400));split.onpointermove(pointer(1500))
+ assert.equal(pane.offsetWidth,916)
+ split.onpointercancel(pointer(1500))
+ assert.equal(pane.offsetWidth,400)
+ split.ondblclick()
+ assert.equal(saved,'');assert.equal(pane.offsetWidth,576);assert.equal(ui.width,44)
+ console.log('Stock pane drag, chart density, resize limits, cancellation and reset passed')
+}

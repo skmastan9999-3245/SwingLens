@@ -2911,6 +2911,60 @@ window.addEventListener('beforeunload',e=>{
  if(book?.failed||book?.writing||selection?.copy){e.preventDefault();e.returnValue=''}
 })
 new ResizeObserver(draw).observe($('plot'))
+// Keep the visible right edge and the user's candle spacing while resizing.
+function stockDivider(){
+ const split=$('stockDivider'),host=$('tracking'),pane=$('stockPane')
+ if(!split||!host.style?.setProperty)return
+ const key='swinglens:stock-width'
+ const bounds=()=>Math.max(310,Math.floor(host.clientWidth-620))
+ const clamp=n=>Math.min(bounds(),Math.max(310,Math.round(n)))
+ const apply=n=>n==null?host.style.removeProperty('--stock-width'):host.style.setProperty('--stock-width',n+'px')
+ try{const saved=Number(local?.getItem(key));if(Number.isFinite(saved)&&saved>=310)apply(saved)}catch{}
+ function report(){
+  split.setAttribute('aria-valuemin','310')
+  split.setAttribute('aria-valuemax',String(bounds()))
+  split.setAttribute('aria-valuenow',String(clamp(pane.offsetWidth)))
+ }
+ new ResizeObserver(report).observe(host)
+ new ResizeObserver(report).observe(pane)
+ let grab=null
+ function start(){return {bars:width,pixels:Math.max(1,canvas.clientWidth-88),left:pane.offsetWidth}}
+ function resize(n,initial,save){
+  const value=n==null?null:clamp(n)
+  apply(value)
+  if(current?.bars?.length&&initial.bars<current.bars.length){
+   width=Math.min(current.bars.length,Math.max(8,Math.round(initial.bars*Math.max(1,canvas.clientWidth-88)/initial.pixels)))
+  }
+  hover=-1
+  if(save)try{if(value==null)local?.removeItem(key);else local?.setItem(key,String(value))}catch{}
+ }
+ split.onpointerdown=e=>{
+  if(e.button!==0||grab)return
+  split.setPointerCapture(e.pointerId)
+  grab={...start(),x:e.clientX,id:e.pointerId,prior:host.style.getPropertyValue('--stock-width')}
+ }
+ split.onpointermove=e=>{
+  if(grab?.id===e.pointerId)resize(grab.left+e.clientX-grab.x,grab,false)
+ }
+ split.onpointerup=e=>{
+  if(grab?.id!==e.pointerId)return
+  if(grab.x!==e.clientX)resize(grab.left+e.clientX-grab.x,grab,true)
+  else resize(grab.prior?parseFloat(grab.prior):null,grab,false)
+  grab=null
+ }
+ split.onlostpointercapture=split.onpointercancel=e=>{
+  if(grab?.id!==e.pointerId)return
+  resize(grab.prior?parseFloat(grab.prior):null,grab,false);grab=null
+ }
+ split.ondblclick=()=>resize(null,start(),true)
+ split.onkeydown=e=>{
+  const step=e.shiftKey?64:16
+  const values={ArrowLeft:pane.offsetWidth-step,ArrowRight:pane.offsetWidth+step,Home:310,End:bounds(),Enter:null}
+  if(!Object.hasOwn(values,e.key))return
+  e.preventDefault();e.stopPropagation();resize(values[e.key],start(),true)
+ }
+}
+stockDivider()
 poll()
 
 // Daily comparison is a view of private history, independent of strategy evaluation.
