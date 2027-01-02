@@ -198,7 +198,11 @@ body.chartMax #workspace .heading,body.chartMax #workspace .plan{padding:6px 14p
 #strategy{flex:1;font-weight:600;color:#153e76}
 #scanG{padding:6px 12px;background:#e6f6f1;color:#006a59;font-size:12px}
 
-#stageTabs.geetha{display:grid;grid-template-columns:1fr 1fr}
+/* Keep stages on one line even at the divider's minimum width. */
+#stageTabs{flex-flow:row nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;flex-shrink:0}
+#stageTabs button{flex:1 0 auto;white-space:nowrap}
+#dyPane #valiFilters .dyModes{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+#dyPane #valiFilters .dyModes button{flex:1 0 auto;white-space:nowrap}
 #stageTabs.geetha button{padding:7px 3px}
 @media(max-width:740px){aside:has(#stageTabs.geetha){min-height:380px}}
 #scanG[data-state="waiting"]{background:#fff4dc;color:#804600}
@@ -215,7 +219,6 @@ header .right #breakoutTab{font-weight:600;padding:6px 11px;color:#b9f2e6;border
 header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;border-color:#60d4bd}
 @media(max-width:1080px){header .right #breakoutTab{display:none}}
 
-#watchTab{grid-column:1/-1;border-top:1px solid var(--line)}
 #watchInfo:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 9px;padding:8px 12px;font-size:12px;color:#415774;background:#eff9f6}
 #watchCount{color:#006c5f}
 #marketInstaller{font-weight:600;text-decoration:underline}
@@ -225,7 +228,6 @@ header .right #breakoutTab[aria-pressed=true]{background:#cff6ed;color:#075c52;b
 .pick .price[data-feed="Live"]::after{content:"● Live";color:#007a63}
 .pick .price[data-feed="Snapshot"]::after{color:#92600b}
 
-#stageTabs:has(#strengthTab:not([hidden])) #watchTab{grid-column:auto}
 #strengthTab{border-top:1px solid var(--line)}
 #strengthControls,#strengthCard{font-size:12px;line-height:1.6;background:#f5f9fd;border-bottom:1px solid var(--line);padding:6px 12px;color:#354c68}
 #strengthControls>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
@@ -405,10 +407,6 @@ aside .search :is(input,select),aside #strategy{padding:4px 7px;font-size:13px}
 }
 
 .stockFilters{display:contents}
-@container (min-width:480px){
- #stageTabs.geetha:not([hidden]){grid-template-columns:1fr 1.55fr 1fr 1.15fr 1.15fr}
- #stageTabs.geetha #watchTab{grid-column:auto;border-top:0}
-}
 @container (min-width:540px){
  #tracking:not(.listExpanded) .stockFilters:has(#stagePicker[hidden]){
   display:grid;grid-template-columns:minmax(0,1fr) 165px;align-items:center;background:#f6f9fd
