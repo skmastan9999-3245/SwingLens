@@ -401,7 +401,7 @@ app=FastAPI(lifespan=life,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
 HOSTED_ORIGIN="https://swinglens-two.vercel.app"
 def bridge_path(path):
-    return path in ('/api/options','/api/breakout','/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
+    return path in ('/api/vali','/api/options','/api/breakout','/api/geetha','/api/runner','/api/control/stop','/api/control/update','/api/control/automatic','/api/control/check','/api/watch','/api/live','/api/chart','/api/drawings','/api/analysis','/api/catalog')
 def bridge_key():
     # Only the installed desktop launcher creates the key in the private state folder.
     try:
@@ -718,6 +718,42 @@ async def analyze_stock(symbol:str):
     lens=hub.lens
     if not lens or symbol not in lens.caps:return {'error':'Select a current member.'}
     return analysis(lens,symbol)
+
+# Only return quarterly growth available before the signal session.
+_vali_lock=asyncio.Lock()
+_vali_cache=collections.OrderedDict()
+
+def _vali_report(symbol,day):
+    import strength as research
+    with research.requests.Session() as client:
+        client.headers.update({'User-Agent':'Mozilla/5.0','Accept':'*/*'})
+        try:
+            research.get(client,'https://www.nseindia.in/companies-listing/corporate-integrated-filing')
+        except (OSError,ValueError):pass
+        report=research.fetch(client,symbol,day,None)
+    if not report or not report['quarter']<=report['filed']<day:return {}
+    if (datetime.fromisoformat(day)-datetime.fromisoformat(report['quarter'])).days>150:return {}
+    return {key:report.get(key) for key in ('quarter','filed','basis','salesYoY','profitYoY','eps')}
+
+@app.get('/api/vali')
+async def vali_results(symbol:str,day:str):
+    lens=hub.lens
+    if not lens or symbol not in lens.caps or not any(row[0]==day for row in lens.hist.get(symbol,())):
+        return JSONResponse({'error':'Unknown symbol or session'},400)
+    key=(symbol,day)
+    async with _vali_lock:
+        cached=_vali_cache.get(key)
+        if cached and cached[0]>time.monotonic():return cached[1]
+        try:
+            info=await asyncio.to_thread(_vali_report,symbol,day)
+        except Exception:
+            return JSONResponse({'error':'NSE filing unavailable'},503)
+        finally:
+            await asyncio.sleep(.6)
+        result=dict(symbol=symbol,day=day,financial=info)
+        _vali_cache[key]=(time.monotonic()+(21600 if info else 600),result)
+        if len(_vali_cache)>1000:_vali_cache.popitem(last=False)
+        return result
 
 @app.get('/api/catalog')
 async def catalog():
