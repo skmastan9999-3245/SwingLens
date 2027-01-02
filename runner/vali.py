@@ -19,6 +19,34 @@ def early_break(b, i):
         return dict(day=day, level=pivot[2], origin=pivot[0], close=c, rv=v/avg)
 
 
+def ema_context(b):
+    """Descriptive only. Caller supplies closed candles through the setup day."""
+    if len(b) < 20:
+        return None
+    fast = mid = slow = prev = b[0][4]
+    event = None
+    for i, row in enumerate(b[1:], 1):
+        close = row[4]
+        f, m = fast, mid
+        fast += (close-fast)*2/21
+        mid += (close-mid)*2/51
+        slow += (close-slow)*2/201
+        if i >= len(b)-10:
+            name = None
+            if i >= 50 and f >= m and fast < mid:
+                name = 'EMA20 crossed below 50'
+            elif i >= 50 and f <= m and fast > mid:
+                name = 'EMA20 crossed above 50'
+            elif i >= 20 and prev <= f and close > fast:
+                name = 'EMA20 reclaim'
+            if name:
+                event = dict(name=name, day=row[0], close=close)
+        prev = close
+    trend = ('20 > 50 > 200' if fast > mid > slow else
+             '20 < 50 < 200' if fast < mid < slow else 'Mixed') if len(b)>=200 else '200 unavailable'
+    return dict(day=b[-1][0], trend=trend, below=close<fast, event=event)
+
+
 def structure(rows, day, peak_day, anchor=None):
     """Daily candle pivots known on the signal day. Never infer a future path."""
     b = [r for r in rows if r[0] <= day][-1020:]
@@ -131,6 +159,7 @@ def structure(rows, day, peak_day, anchor=None):
                 z.pop('index',None)
                 z.pop('endIndex',None)
             legs[0]['bases'] = zones
+    legs[0]['ema'] = ema_context(b)
     legs[0]['sessions'] = len(b)-start
     return legs
 
@@ -324,7 +353,7 @@ def early_watches(hist, day):
         e = early_break(b, len(b)-1)
         if e:
             p = dict(vali=True, stage='Early breakout', kind='20-session high', day=day,
-                     watchOnly='Technical breakout', early=e, rv=e['rv'], bars=0)
+                     watchOnly='Technical breakout', ema=ema_context([r for r in rows if r[0]<=day][-1020:]), early=e, rv=e['rv'], bars=0)
             matches.append(dict(s=s, p=p, close=e['close']))
     return matches
 

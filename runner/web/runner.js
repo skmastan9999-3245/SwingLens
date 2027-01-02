@@ -3775,12 +3775,12 @@ function installDhanayoga(){
   const fields=p?.early?event+' · Watch only · No entry':p?.watchOnly?[p.kind,p.trigger?'Support ₹'+fmt(p.trigger):'Rally +'+fmt(p.rise*100)+'%',p.watchOnly,'Watch only · No entry'].join(' · '):p?.stage==='Rally'&&p.vali?'Rally +'+fmt(p.rise*100)+'% · Peak ₹'+fmt(p.peak)+' · '+p.bars+'/5 sessions after peak · Watch only':p?.vali?[p.baseNo?p.kind:'','Support ₹'+fmt(p.trigger),!p.sweepDay?'':'Sweep low ₹'+fmt(p.floor),p.bars?'Base high ₹'+fmt(p.pivot):'',p.skipped?'No entry · next open outside rules':p.baseNo?(!['Sweep','Breakout'].includes(p.route)?p.route+' · No entry':!p.entry?p.route+' · Next open ₹'+fmt(p.entryMin)+'–'+fmt(p.entryMax):''):p.stage==='Reversal'?'Next open ₹'+fmt(p.trigger)+'–'+fmt(p.floor*1.086):'',p.entry?'Entry ₹'+fmt(p.entry)+' · '+p.opened+' · Target ₹'+fmt(p.target)+' · SL ₹'+fmt(p.stop):'',p.ended?p.reason+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join(' · '):p?[p.pivot?(p.rs?'EMA20 ':'Pivot ')+fmt(p.pivot):'',p.entry?'Entry '+fmt(p.entry)+' · '+p.opened:p.stage==='Breakout'?'Pending · Next open ₹'+fmt(p.pivot)+'–'+fmt(Math.min(p.pivot*1.03,p.stop/.88)):p.stage==='Dip'?'Await next open':'',p.stop?'SL '+fmt(p.stop):'',p.target?'2R '+fmt(p.target):'',p.ended?p.reason+' '+fmt(p.fill)+' · '+p.ended+' · '+change({prev:p.entry,price:p.fill})+' gross':''].filter(Boolean).join('  ·  '):''
   const pending=valiChartPlan(p)
   const summary=fields+(p?.vali&&p.peakDay&&!rawDesk?.lens?.valiStructure&&!p.structure?' · Update runner for swing history':'')+(pending?.est?' · Est. SL ₹'+fmt(pending.stop)+' · Est. target ₹'+fmt(pending.target)+' at minimum entry':'')
-  set('dyDetail',detail+(summary?'\n'+summary:''))
+  set('dyDetail',detail+(emaInfo(p)?'\n'+p.day+' · '+emaInfo(p):'')+(summary?'\n'+summary:''))
   set('modelName',label)
   const hint=$('tf').value!==tf()?'Return to '+label+' timeframe for drawings':''
   if(!p?.opened||!(p.entry>0)){
    const compact=p?.early?summary:p?.watchOnly?'Watch only · '+p.watchOnly+' · No entry':summary||detail
-   set('levels',hint||compact);return
+   set('levels',hint||[compact,emaInfo(p)].filter(Boolean).join(' · '));return
   }
   const chips=[
    ['Entry date '+p.opened,''],
@@ -3793,6 +3793,7 @@ function installDhanayoga(){
    chips.push([p.reason+' ₹'+fmt(p.fill),p.reason==='Target hit'?'dyTarget':p.reason==='SL hit'?'dyStop':''],
     ['Exit date '+p.ended,''],[change({prev:p.entry,price:p.fill})+' gross',''])
   }
+  if(emaInfo(p))chips.push([p.day+' · '+emaInfo(p),''])
   if(p.vali&&p.retest)chips.push(['Retest '+p.retest,''])
   if(p.baseNo)chips.unshift([p.kind+' · '+p.route,''])
   if(p.vali)chips.push(['Support ₹'+fmt(p.trigger),''])
@@ -3808,6 +3809,12 @@ function installDhanayoga(){
  // Daily records already carry runner pivots. Ask the same runner for
  // historical drawings independently of the (slower) financial checks.
  const phases=new Map()
+ function emaInfo(p){
+  if(!p?.vali)return ''
+  const e=p.ema||legsFor(chosen,p)?.[0]?.ema
+  if(!e||e.day!==p.day)return ''
+  return ['EMA '+e.trend,e.below?'Below EMA20':'',e.event?e.event.name+' · '+e.event.day:''].filter(Boolean).join(' · ')
+ }
  const phaseKey=(s,p)=>[s,p.day,p.peakDay,p.run?.[0]?.[0],p.peak].join('|')
  const legsFor=(s,p)=>p.structure||phases.get(phaseKey(s,p))
  async function loadPhases(s,p){
@@ -4108,7 +4115,7 @@ function installDhanayoga(){
   const date=[p.day,p.rv!=null?fmt(p.rv)+'× vol':'',rally?'Rally +'+fmt(rally.change*100)+'%':p.rise?(p.vali?'Range +':'Prior leg +')+Math.round(p.rise*100)+'%':''].filter(Boolean).join(' · ')
   const levels=[p.trigger?'Support ₹'+fmt(p.trigger):'',p.pivot&&p.pivot!==p.trigger?(p.rs?'EMA20':p.vali?'High':'Pivot')+' ₹'+fmt(p.pivot):''].filter(Boolean)
   const peak=p.early?'Close ₹'+fmt(p.early.close)+' > ₹'+fmt(p.early.level):p.vali&&p.peak?'Peak ₹'+fmt(p.peak)+' · '+p.peakDay+' · Pullback '+Math.round(100*p.depth)+'%':''
-  const lines=[title,date,levels.join(' · '),peak,p.watchOnly?'Watch only · '+p.watchOnly:p.financial?'Financial checks passed':''].filter(Boolean).map(displayDate)
+  const lines=[title,date,levels.join(' · '),peak,emaInfo(p),p.watchOnly?'Watch only · '+p.watchOnly:p.financial?'Financial checks passed':''].filter(Boolean).map(displayDate)
   ctx.save()
   ctx.font='600 12px "Segoe UI", sans-serif'
   const w=Math.ceil(Math.max(...lines.map(t=>ctx.measureText(t).width)))+22,h=lines.length*17+14

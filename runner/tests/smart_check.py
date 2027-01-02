@@ -6,6 +6,20 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_vali_closed_ema(self):
+        import vali
+        b=[[str(i),100,101,99,100,10] for i in range(205)]
+        self.assertIsNone(vali.ema_context(b[:19]))
+        self.assertEqual(vali.ema_context(b[:199])['trend'],'200 unavailable')
+        b[-2][4]=95
+        self.assertEqual(vali.ema_context(b[:-1])['event']['name'],'EMA20 crossed below 50')
+        b[-1][4]=110
+        e=vali.ema_context(b)
+        self.assertEqual(e['trend'],'20 > 50 > 200')
+        self.assertEqual(e['event']['name'],'EMA20 crossed above 50')
+        self.assertEqual(vali.ema_context(b[-30:])['event']['name'],'EMA20 reclaim')
+        self.assertIsNone(vali.ema_context(b+[[str(i),110,110,110,110,1] for i in range(11)])['event'])
+
     def test_fakeout_warnings(self):
         import fakeouts as f
         from types import SimpleNamespace
