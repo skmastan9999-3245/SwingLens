@@ -1,4 +1,5 @@
 import breakout
+import vali
 from options_desk import Desk
 from automate_buy import BuyTrigger
 from manual_orders import Tickets,Blocked,live_app
@@ -219,6 +220,7 @@ async def start_services():
     hub.db=await dbcall(Database,MODE)
     tasks.append(asyncio.create_task(guard('Index scan',recover_service('History',hub.lens.run))))
     tasks.append(asyncio.create_task(geetha.monitor(hub.lens)))
+    tasks.append(asyncio.create_task(vali.monitor(hub.lens, vali_results)))
     if os.getenv('REDIS_URL'):
         import redis.asyncio as redis
         hub.redis=redis.from_url(os.environ['REDIS_URL'],decode_responses=True)
@@ -736,16 +738,30 @@ def _vali_report(symbol,day):
     return {key:report.get(key) for key in ('quarter','filed','basis','salesYoY','profitYoY','eps')}
 
 @app.get('/api/vali')
-async def vali_results(symbol:str,day:str):
+async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str=''):
     lens=hub.lens
+    if feed:
+        result=getattr(lens,'vali_feed',None)
+        if not result or not lens.ready or result['asof']!=lens.last or result['generation']!=lens.geetha_generation:return {'waiting':True}
+        if since==result['revision']+'|'+str(result['done']):return {'unchanged':True}
+        return result
     if not lens or symbol not in lens.caps or not any(row[0]==day for row in lens.hist.get(symbol,())):
         return JSONResponse({'error':'Unknown symbol or session'},400)
     key=(symbol,day)
     async with _vali_lock:
         cached=_vali_cache.get(key)
         if cached and cached[0]>time.monotonic():return cached[1]
+        # A dated filing can be reused after a runner restart.
+        slot='vali:'+symbol+':'+day
+        info=await asyncio.to_thread(lens.scans.read,slot,'vali-v1')
+        if info:
+            result=dict(symbol=symbol,day=day,financial=info)
+            _vali_cache[key]=(time.monotonic()+21600,result)
+            if len(_vali_cache)>1000:_vali_cache.popitem(last=False)
+            return result
         try:
             info=await asyncio.to_thread(_vali_report,symbol,day)
+            if info:await asyncio.to_thread(lens.scans.write,slot,'vali-v1',info)
         except Exception:
             return JSONResponse({'error':'NSE filing unavailable'},503)
         finally:

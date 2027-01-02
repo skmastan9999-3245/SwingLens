@@ -6,6 +6,51 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_vali_monitor(self):
+        import vali
+        from types import SimpleNamespace
+        from datetime import date
+        rows=[]
+        def add(o,h,l,c,v=1000000):
+            rows.append([(date(2026,1,1)+timedelta(days=len(rows))).isoformat(),o,h,l,c,v])
+        for _ in range(40):add(100,101,99,100)
+        add(101,130,100,129)
+        for _ in range(5):add(127,129,122,128)
+        add(121,126,120,124)
+        day=rows[-1][0]
+        add(123,125,122,124)
+        add(124,129,123,128)
+        checked,items=vali.candidates(dict(A=rows,B=rows[:42]),day)
+        self.assertEqual(checked,1)
+        p=items[0]['p']
+        self.assertEqual((p['stage'],p['baseNo'],p['trigger']),('Sweep',1,122))
+        self.assertNotIn('entry',p)
+        self.assertNotIn('reversalDay',vali.replay(rows[:-1],46,p))
+        t=vali.replay(rows,46,p)
+        self.assertEqual(t['reversalDay'],rows[-1][0])
+        self.assertEqual(t['entry'],123)
+        self.assertAlmostEqual(t['stop'],113.16)
+        self.assertAlmostEqual(t['target'],166.05)
+        f=dict(quarter='2025-12-31',filed='2026-02-01',eps=1,salesYoY=10,profitYoY=15)
+        self.assertFalse(vali.eligible(dict(f,filed=day),day))
+        async def run():
+            lens=SimpleNamespace(ready=True,last=rows[-1][0],geetha_generation=1,
+                                 caps=['A','B'],hist=dict(A=rows,B=rows))
+            lookup=AsyncMock(side_effect=[dict(financial=f),dict(financial=dict(f,eps=0))])
+            task=asyncio.create_task(vali.monitor(lens,lookup))
+            try:
+                for _ in range(100):
+                    if getattr(lens,'vali_feed',{}).get('done')==2:break
+                    await asyncio.sleep(.01)
+                self.assertEqual(lens.vali_feed['checked'],2)
+                self.assertEqual([r['s'] for r in lens.vali_feed['rows']],['A'])
+            finally:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+        asyncio.run(run())
+        add(124,170,111,125)
+        self.assertEqual(vali.replay(rows,46,p)['reason'],'SL hit')
+
     def test_interactive_option_reads(self):
         import ema20 as e
         from unittest.mock import Mock

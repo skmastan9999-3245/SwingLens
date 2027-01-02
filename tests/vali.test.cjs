@@ -1,0 +1,51 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
+const src=fs.readFileSync('runner/web/runner.js','utf8')
+const elements={}
+function element(){
+ return {dataset:{},children:[],value:'',classList:{toggle(){},remove(){}},
+  after(...nodes){for(const n of nodes)elements[n.id]=n},prepend(n){this.after(n)},
+  set innerHTML(html){for(const [,id] of html.matchAll(/id="(.*?)"/g))elements[id]=element()},
+  replaceChildren(...nodes){this.children=nodes},append(n){this.children.push(n)},
+  setAttribute(){},addEventListener(){},querySelectorAll(){return []}}
+}
+const $=id=>elements[id]??=element(),alerts=new Map()
+const b=[]
+function add(o,h,l,c){b.push([new Date(Date.UTC(2026,0,b.length+1)).toISOString().slice(0,10),o,h,l,c,1e6])}
+for(let i=0;i<40;i++)add(100,101,99,100)
+add(101,130,100,129)
+for(let i=0;i<5;i++)add(127,129,122,128)
+add(121,126,120,124)
+const feed={revision:'one',done:2,checked:2,total:2,reviews:2,missing:0}
+const env={$,text:(id,t)=>$(id).textContent=t,displayDate:String,fmt:String,Option:class{},book:null,
+ document:{head:element(),createElement:element,querySelector:element,body:element()},
+ epoch:1,connected:true,expandStocks(){},desktop:false,refreshInbox(){},
+ receiveAlert(id,...args){if(alerts.has(id))return false;alerts.set(id,args);return true},
+ ctx:new Proxy({},{get:()=>()=>{}}),slChartInk:{},choose(s){env.chosen=s},draw(){},resetView(){},paint(){},
+ breakout:false,chosen:'',current:null,api:async()=>feed,rawDesk:{lens:{ready:true}}}
+vm.runInNewContext(src.slice(src.indexOf('function valiBases'),src.indexOf('function dyGuideText'))+'\nvar desk=installDhanayoga()',env)
+const sweep=env.valiBases(b).get(46)
+add(123,125,122,124)
+add(124,129,123,128)
+const reversal=env.valiReplay(b,.08,126,.35,new Map([[sweep.day,{}]]),'sequence').last
+assert.equal(reversal.reversalDay,b[48][0])
+feed.asof=env.rawDesk.lens.asof=b[48][0]
+feed.rows=[{s:'SWP',p:{...sweep,day:feed.asof,sweepDay:feed.asof},close:124},{s:'REV',p:{...reversal,baseNo:2},close:128}]
+env.desk.refresh()
+setImmediate(()=>{
+ assert.equal(alerts.size,2)
+ $('valiType').value='sequence';$('valiRange').value='1'
+ $('valiBtn').onclick()
+ for(const [i,s] of [[1,'SWP'],[2,'REV']]){
+  $('valiStages').children[i].onclick()
+  assert.equal($('dyList').children.length,1)
+  assert.equal(env.chosen,s)
+ }
+ const tags=[]
+ env.desk.overlay(new Map(b.map((r,i)=>[r[0],i])),x=>x*5,y=>y,500,400,tags,b)
+ for(const name of ['Sweep','Reversal','Entry','Target','SL'])assert(tags.some(([t])=>t.startsWith(name)),name)
+ $('valiBases').children[1].onclick()
+ assert.equal($('dyList').children.length,0)
+ $('dyClose').onclick()
+ assert(!env.desk.active())
+ console.log('Vali background alerts, base filters, sweep and reversal tabs and drawings passed')
+})
