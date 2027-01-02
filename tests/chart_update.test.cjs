@@ -2,12 +2,16 @@ const vm=require('vm'),fs=require('fs'),assert=require('node:assert/strict')
 const html=fs.readFileSync('runner/web/index.html','utf8'),elements={}
 const graphics=new Proxy({measureText:v=>({width:10}),createLinearGradient:()=>({addColorStop(){}})},{get:(t,k)=>t[k]||(()=>{})})
 const graph={style:{},setPointerCapture(){},getContext:()=>graphics,clientWidth:1000,clientHeight:600}
-function el(){return {checked:false,value:'',style:{},options:[],children:[],dataset:{},setAttribute(){},classList:{toggle(){}},close(){this.open=false},showModal(){this.open=true},removeAttribute(){},addEventListener(){},querySelector:()=>graph,replaceChildren(){},getBoundingClientRect(){return {}}}}
+function el(){return {
+ set innerHTML(markup){for(const [,id] of markup.matchAll(/id="(.*?)"/g))elements[id]=el()},
+ append(...nodes){this.children.push(...nodes);for(const n of nodes)if(n.id)elements[n.id]=n},
+ before(n){this.append(n)},after(n){this.append(n)},prepend(n){this.append(n)},querySelectorAll(){return []},
+ checked:false,value:'',style:{},options:[],children:[],dataset:{},setAttribute(){},classList:{toggle(){},remove(){}},close(){this.open=false},showModal(){this.open=true},removeAttribute(){},addEventListener(){},querySelector:()=>graph,replaceChildren(){},getBoundingClientRect(){return {}}}}
 for(const [,id] of html.matchAll(/id="(.*?)"/g))elements[id]=el()
 elements.menu.dataset.published='3.0.23'
 const window={addEventListener(){}}
 const calls=[]
-const data={structuredClone,window,document:{getElementById(id){assert(elements[id],id);return elements[id]},querySelector(){return null},addEventListener(){},body:el()},location:{origin:'https://swinglens-two.vercel.app',hash:'#runner='+'c'.repeat(64)},history:{replaceState(){}},ResizeObserver:class{observe(){}},setInterval(){},AbortSignal,devicePixelRatio:1,fetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({ok:true,enabled:true,version:2})}}}
+const data={structuredClone,window,document:{createElement:el,head:el(),getElementById(id){assert(elements[id],id);return elements[id]},querySelector(q){return q==='#tracking aside'?el():null},addEventListener(){},body:el()},location:{origin:'https://swinglens-two.vercel.app',hash:'#runner='+'c'.repeat(64)},history:{replaceState(){}},ResizeObserver:class{observe(){}},setInterval(){},AbortSignal,devicePixelRatio:1,fetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({ok:true,enabled:true,version:2})}}}
 vm.createContext(data)
 for(const filename of ['pairing','runner'])vm.runInContext(fs.readFileSync('runner/web/'+filename+'.js','utf8').replace(/\npoll\(\)\s*/,'\n'),data)
 data.location.pathname='/'
@@ -167,7 +171,7 @@ const run=s=>vm.runInContext(s,data)
  graph.onpointermove(event)
  assert(tips.some(t=>t.startsWith('EMA 20  ₹175.00')))
  assert(tips.some(t=>t.startsWith('Trendline  ₹175.00')))
- assert.equal(backgrounds.at(-1),'#fff')
+ assert.equal(backgrounds.at(-1),run('slChartInk.paper'))
  tips.length=0
  elements.ema.checked=false
  graph.onpointermove(event)
@@ -381,7 +385,7 @@ const run=s=>vm.runInContext(s,data)
  root.replaceChildren=(...rows)=>{root.children=rows;root.firstChild=rows[0]}
  root.querySelector=()=>null
  ids.stagePicker.options=Array.from(html.split('id="stagePicker"')[1].split('</select>')[0].matchAll(/option value="(.*?)"/g),m=>({value:m[1]}))
- const doc={...data.document,querySelector:()=>({...graph}),getElementById:id=>ids[id],createElement(){
+ const doc={...data.document,querySelector:q=>q==='#tracking aside'?el():({...graph}),getElementById:id=>ids[id],createElement(){
   const row=el(),pick=el()
   row.firstChild=el();row.lastChild=pick
   pick.firstChild={firstChild:el(),lastChild:el()};pick.children=[pick.firstChild,el(),el()];pick.lastChild=pick.children[2]
@@ -405,4 +409,29 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(ids.listFind.value,'')
  assert.equal(root.firstChild.dataset.s,'STOCK0')
  console.log('Breakout dropdown, row counts, scoped search and stage switch passed')
+}
+
+// Vali: support must predate the sweep. Model trades start only after approval.
+{
+ const bars=Array.from({length:80},(_,i)=>[new Date(Date.UTC(2026,8,i+1)).toISOString().slice(0,10),100,101,99,100,1e6])
+ bars[12][3]=10
+ bars[62][2]=130
+ bars[79].splice(1,4,99,101,97,100)
+ const setup=data.valiSetup(bars,79)
+ assert.equal(setup.trigger,99)
+ assert.equal(setup.floor,97)
+ assert.equal(setup.bars,10)
+ assert(setup.rise>=7)
+ assert.equal(data.valiSetup(bars,79,'short').bars,5)
+ assert(!data.valiOpen(setup,['',106,108,101]))
+ const both=bars.concat([['2026-11-21',100,136,90,100,1e6]])
+ const approved=new Map([[setup.day,{}]])
+ assert.equal(data.valiReplay(both,.08,126,.35,new Map()).log.length,0)
+ const trade=data.valiReplay(both,.08,126,.35,approved).log[0]
+ assert.equal(trade.reason,'SL hit')
+ assert.equal(trade.fill,92)
+ bars[79][4]=98
+ assert.equal(data.valiSetup(bars,79),null)
+ const bounce=bars.concat([['2026-11-21',98,101,98,100,1e6]])
+ assert.equal(data.valiSetup(bounce,80,'bounce').floor,97)
 }

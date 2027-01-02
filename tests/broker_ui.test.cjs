@@ -69,6 +69,9 @@ vm.runInNewContext(src,ctx)
  const desk=fs.readFileSync('runner/web/runner.js','utf8')
  const page=fs.readFileSync('runner/web/index.html','utf8')
  const ids=new Set([...page.matchAll(/id="([^"]+)"/g)].map(m=>m[1]))
+ // Include the tracker, scanner and guide templates mounted by the dashboard.
+ for(const [,markup] of desk.matchAll(/\.innerHTML\s*=\s*`([\s\S]*?)`/g))
+  for(const [,id] of markup.matchAll(/\bid="([^"]+)"/g))ids.add(id)
  for(const [,id] of desk.matchAll(/\$\('([^']+)'\)/g))assert(ids.has(id),'Missing control '+id)
  const scope={}
  vm.runInNewContext(desk.slice(desk.indexOf('function searchKey('),desk.indexOf('async function syncCatalog(')),scope)
