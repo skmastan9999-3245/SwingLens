@@ -2151,7 +2151,7 @@ const chartColors={up:'#089981',down:'#f23645',grid:'#f0f3fa',axis:slChartInk.ax
 function slPlaceTags(tags,rects,end,base,measure){
  const placed=[]
  const clamp=(n,a,b)=>Math.max(a,Math.min(n,b))
- const priority=t=>/^(Entry|Exit|SL|2R|Target|Breakout|Retest|EMA dip|Early breakout|Base [0-9])/.test(t)?0:/^Past /.test(t)?2:1
+ const priority=t=>/^Past Base /.test(t)?1:/^(Entry|Exit|SL|2R|Target|Breakout|Retest|EMA dip|Early breakout|Base [0-9])/.test(t)?0:/^Past /.test(t)?2:1
  const intersects=(q,l,t,r,b)=>q.l<r&&q.r>l&&q.t<b&&q.b>t
  for(const [title,ax,ay,color] of tags.slice().sort((a,b)=>priority(a[0])-priority(b[0])).slice(0,36)){
   if(!Number.isFinite(ax+ay)||ax<0||ay<0||ax>end||ay>base)continue
@@ -3804,7 +3804,7 @@ function installDhanayoga(){
   }
  }
  const rules={
- sequence:'Sweep → Reversal = a later green daily close above the sweep high after the sweep. A skipped open gives no entry. No second entry. Rally ≥20% from a low within 32 sessions, no upper cap. First five bars after peak set support. Near support = close within 2% above support after formation. Sweep up to 4% below support and close back above, or green breakout close above peak with ≥1.5× prior 20-day volume. Breakout takes precedence. Next open 0–3% above the respective level. One signal per base. A close above the peak starts the next leg. After support fails, a 20% recovery to a higher high with five bars holding above old support can also form a base. Reset on two closes below support with either a 30% closing drawdown on both or a 15% drawdown with both closes and SMA50 below SMA200. No time expiry. Average turnover ≥₹2 cr over 20 days. Previous quarter ≤150 days old, filed before signal · sales YoY ≥10%, profit YoY ≥15%, EPS positive. SL 8%, target 35%, time exit 126 sessions. Gaps at open, SL first on ambiguous bars. Gross model results within chosen window.',
+ sequence:'Sweep → Reversal = a later green daily close above the sweep high after the sweep. A skipped open gives no entry. No second entry. Rally ≥20% from a low within 32 sessions, no upper cap. First five bars after peak set support. Near support = close within 2% above support after formation. Sweep up to 4% below support and close back above, or green breakout close above peak with ≥1.5× prior 20-day volume. Breakout takes precedence. Next open 0–3% above the respective level. One signal per base. A close above the peak starts the next leg. After support fails, a 20% recovery to a higher high with five bars holding above old support can also form a base. Reset on two closes below support with either a 30% closing drawdown on both or a 15% drawdown with both closes and SMA50 below SMA200. No time expiry. Levels shows older cycles in muted colors. Past trades are paper replays using locally cached, qualifying filings only. Average turnover ≥₹2 cr over 20 days. Previous quarter ≤150 days old, filed before signal · sales YoY ≥10%, profit YoY ≥15%, EPS positive. SL 8%, target 35%, time exit 126 sessions. Gaps at open, SL first on ambiguous bars. Gross model results within chosen window.',
  V:'Experimental daily model. Rally ≥30% within 252 sessions. A higher peak followed by a 12–40% correction and ≥8% rebound over a combined ≥5 sessions separates rally from recovery. Pullback measured from the recent peak. Pullback 10–35%. Base sweep · 5 or 10 bars within 12%, with two lows near support at least two bars apart. Sweep ≤4% below support and close back above. Low reversal · no base required. First green higher close within 5 bars after a pullback low and within 6% of it. 20-day average turnover ≥₹2 cr. Previous filing only · quarter no older than 150 days · sales YoY ≥10%, profit YoY ≥15%, EPS positive. Next open from support to 8.6% above sweep low. No flat bars. One position at a time per symbol in the chosen window. One entry per peak for sweeps or per new low for reversals. Exit at −8%, +35% or session 126. Gaps at open, SL first on ambiguous bars. Choose history for entries and exits. Type a symbol and press Enter to limit filing requests. Only loaded sessions count. Figures gross. No orders.',
  dip:'First close below EMA20 in a rising trend. Prior 60-bar relative strength ≥75th percentile and positive. At least half of tracked small caps above SMA50. Two of three checks required — shallow dip above EMA50, quiet volume, up-volume ≥55%. Runner peers replace historical index members. Sector check unavailable. Model at next open, exit on close of day 30, no fixed stop. Exit list covers the last 100 bars.',
  D:'Daily bases over 8, 20 or 45 bars. ',
@@ -3855,7 +3855,25 @@ function installDhanayoga(){
  }
  // Daily records already carry runner pivots. Ask the same runner for
  // historical drawings independently of the (slower) financial checks.
- const phases=new Map()
+ const phases=new Map(),cycleCache=new Map()
+ // Only request the selected chart. Panning reuses this snapshot until
+ // an older page is prepended, the runner rescans or a new session closes.
+ function chartCycles(p){
+  if(!rawDesk?.lens?.valiCycles||!current?.bars?.length)return
+  const s=chosen,day=p.day,key=[epoch,s,day,current.bars[0][0],feed?.revision].join('|')
+  const old=cycleCache.get(key)
+  if(old&&(!old.retry||old.retry>Date.now()))return old.data
+  const slot={}
+  if(cycleCache.size>=32)cycleCache.delete(cycleCache.keys().next().value)
+  cycleCache.set(key,slot)
+  api('/api/vali?'+new URLSearchParams({symbol:s,day,cycles:'true'})).then(data=>{
+   if(cycleCache.get(key)!==slot)return
+   if(data.symbol!==s||data.day!==day||!Array.isArray(data.zones))throw Error('Missing cycles')
+   slot.data=data
+   if(active()&&chosen===s&&selected()?.p.day===day)draw()
+  }).catch(()=>{slot.retry=Date.now()+30000})
+ }
+
  function emaInfo(p){
   if(!p?.vali)return ''
   const e=p.ema||legsFor(chosen,p)?.[0]?.ema
@@ -4209,6 +4227,7 @@ function installDhanayoga(){
    const left=pt(p.origin),right=pt(zone?.end||p.day)
    ctx.fillStyle='#3979bc10';ctx.fillRect(left,y(p.pivot),right-left,y(p.bottom)-y(p.pivot))
   }
+  const historicalTags=[]
   function segment(pair,color,label,extend=false){
    if(!pair)return
    const [[d1,v1],[d2,v2]]=pair,x1=pt(d1),x2=pt(d2),y1=y(v1),y2=y(v2)
@@ -4234,22 +4253,70 @@ function installDhanayoga(){
   if(p.vali){
    markEarly(p.early)
    const legs=legsFor(chosen,p)||[],zones=legs[0]?.bases||[]
-   for(const zone of zones){
-    if(zone.number===p.baseNo)continue // active base already has full level labels
+   const archive=chartCycles(p),past=[],details=[]
+   const visible=d=>pos.has(d)&&pt(d)>=0&&pt(d)<=end
+   const known=new Set(zones.map(z=>z.peak))
+   if(p.baseNo)known.add(p.peakDay)
+   for(const [day,close] of archive?.resets||[]){
+    if(!visible(day))continue
+    const xx=pt(day),yy=y(close)
+    ctx.strokeStyle='#9686af';ctx.lineWidth=1;ctx.setLineDash([3,4])
+    ctx.beginPath();ctx.moveTo(xx,0);ctx.lineTo(xx,base);ctx.stroke()
+    past.push(['Cycle reset',xx,yy,'#785e96'])
+   }
+   function drawZone(zone,old){
+    if(!old&&zone.number===p.baseNo)return
+    if(old){
+     for(const pair of [zone.dip,zone.run]){
+      if(!pair||pt(pair[1][0])<0||pt(pair[0][0])>end)continue
+      const rising=pair===zone.run
+      segment(pair,rising?'#68a99e':'#c39372')
+      if(rising&&visible(pair[1][0])&&pt(pair[1][0])-pt(pair[0][0])>55)
+       details.push(['Rally +'+fmt(100*(pair[1][1]/pair[0][1]-1))+'%',pt(pair[1][0]),y(pair[1][1]),'#418578'])
+     }
+    }
     const a=pt(zone.start),z=pt(zone.end)
-    if(!(z>a)||z<0||a>end)continue
-    const top=y(zone.high),bottom=y(zone.low)
-    ctx.fillStyle='#3479be10';ctx.fillRect(a,top,z-a,bottom-top)
-    ctx.strokeStyle='#306aab';ctx.lineWidth=1.25;ctx.setLineDash([4,3])
-    ctx.beginPath();ctx.moveTo(a,top);ctx.lineTo(z,top)
-    ctx.moveTo(a,bottom);ctx.lineTo(z,bottom);ctx.stroke()
-    occupied?.push({l:a,r:z,t:top,b:bottom})
-    tags.push(['Base '+zone.number,(Math.max(0,a)+Math.min(z,end))/2,bottom,'#205ca0'])
-    for(const [date,label,color,col] of [[zone.sweep,'Sweep','#a5531a',3],[zone.breakout,'Breakout','#135aaa',2]]){
+    if(z>a&&z>=0&&a<end){
+     const top=y(zone.high),bottom=y(zone.low)
+     ctx.fillStyle=old?'#7198bd0e':'#3479be10';ctx.fillRect(a,top,z-a,bottom-top)
+     ctx.strokeStyle=old?'#829fbd':'#306aab';ctx.lineWidth=old?1:1.25;ctx.setLineDash([4,3])
+     ctx.beginPath();ctx.moveTo(a,top);ctx.lineTo(z,top)
+     ctx.moveTo(a,bottom);ctx.lineTo(z,bottom);ctx.stroke()
+     occupied?.push({l:a,r:z,t:top,b:bottom})
+     const mid=(Math.max(0,a)+Math.min(z,end))/2
+     if(old&&Math.min(z,end)-Math.max(0,a)>110){
+      details.push(['High '+fmt(zone.high),mid,top,'#597ea4'],['Support '+fmt(zone.low),mid,bottom,'#597ea4'])
+     }
+     ;(old?past:tags).push([old?'Past Base '+zone.number:'Base '+zone.number,mid,bottom,old?'#557a9e':'#205ca0'])
+    }
+    // A signal often falls just outside the rectangle, including on pan.
+    for(const [date,label,color,col] of [[zone.sweep,'Sweep','#a5531a',3],[zone.reversal,'Reversal','#007662',2],[zone.breakout,'Breakout','#135aaa',2]]){
      const candle=visibleBars[pos.get(date)]
-     if(date&&candle)tags.push([label,pt(date),y(candle[col]),color])
+     if(date&&candle&&visible(date))(old?details:tags).push([label,pt(date),y(candle[col]),color])
     }
    }
+   for(const zone of zones)drawZone(zone,false)
+   for(const zone of archive?.zones||[]){
+    if(!known.has(zone.peak))drawZone(zone,true)
+    else if(zone.reversal&&visible(zone.reversal)&&zone.reversal!==p.reversalDay){
+     const candle=visibleBars[pos.get(zone.reversal)]
+     if(candle)details.push(['Reversal',pt(zone.reversal),y(candle[2]),'#007662'])
+    }
+   }
+   const trades=history.filter(r=>r.s===chosen&&r.p.financial).map(r=>r.p)
+   if(numberedMode())for(const t of archive?.trades||[])if(!trades.some(v=>v.day===t.day))trades.push(t)
+   for(const t of trades){
+    const l=pt(t.opened),r=pt(t.ended)
+    if(t.day===p.day||t.ended>p.day||!Number.isFinite(l+r)||r<0||l>end)continue
+    for(const [label,v,color] of [['Entry',t.entry,'#8466ac'],['SL',t.stop,'#bd6374'],['Target',t.target,'#438f7e']]){
+     if(!v)continue
+     ctx.strokeStyle=color;ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath()
+     ctx.moveTo(l,y(v));ctx.lineTo(Math.max(r,l+4),y(v));ctx.stroke()
+     details.push(['Past '+label+' '+fmt(v),Math.max(0,l),y(v),color])
+    }
+    if(visible(t.ended))details.push(['Past Exit '+fmt(t.fill)+' · '+t.reason,r,y(t.fill),'#73598c'])
+   }
+   historicalTags.push(...past,...details)
    for(const leg of legs){
     if(leg.dip)segment(leg.dip,'#975428',zones.length>3?null:'Pullback')
     const color=({Rally:slChartInk.rally,Correction:'#b25a21',Recovery:'#087b60',Pullback:'#8254b5'})[leg.name]
@@ -4307,6 +4374,7 @@ function installDhanayoga(){
    const target=label.startsWith('Exit ')?p.fill:label==='Sweep'||label==='Retest'?candle[3]:candle[2]
    tags.push([label,xx,y(target),color])
   }
+  tags.push(...historicalTags)
   ctx.restore()
  }
  function prices(bars){
@@ -4347,7 +4415,7 @@ function installDhanayoga(){
    return
   }
   if(active()&&!busy&&rawDesk?.lens?.asof&&rawDesk.lens.ready&&(waiting||asof!==rawDesk.lens.asof))scan()
- },clear(){cancel();phases.clear();scannedPlans.clear();feed=null;stamp='';nextPoll=0;valiBtn.setAttribute('aria-pressed','false');cache=[];found=[];history=[];review=null;complete=false;pane.hidden=true;document.body.classList.remove('dyMode');btn.setAttribute('aria-pressed','false')}}
+ },clear(){cancel();cycleCache.clear();phases.clear();scannedPlans.clear();feed=null;stamp='';nextPoll=0;valiBtn.setAttribute('aria-pressed','false');cache=[];found=[];history=[];review=null;complete=false;pane.hidden=true;document.body.classList.remove('dyMode');btn.setAttribute('aria-pressed','false')}}
 }
 
 function dyGuideText(p,mode){

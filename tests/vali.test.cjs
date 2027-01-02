@@ -16,7 +16,7 @@ add(101,130,100,129)
 for(let i=0;i<5;i++)add(127,129,122,128)
 add(121,126,120,124)
 const feed={revision:'one',done:2,checked:2,total:2,reviews:2,missing:0}
-const env={$,text:(id,t)=>$(id).textContent=t,displayDate:String,fmt:String,Option:class{},book:null,
+const env={URLSearchParams,$,text:(id,t)=>$(id).textContent=t,displayDate:String,fmt:String,Option:class{},book:null,
  document:{head:element(),createElement:element,querySelector:element,body:element()},
  epoch:1,connected:true,expandStocks(){},desktop:false,refreshInbox(){},
  receiveAlert(id,...args){if(alerts.has(id))return false;alerts.set(id,args);return true},
@@ -35,7 +35,7 @@ assert.equal(reversal.reversalDay,b[48][0])
 feed.asof=env.rawDesk.lens.asof=b[48][0]
 feed.rows=[{s:'SWP',p:{...sweep,day:feed.asof,sweepDay:feed.asof},close:124},{s:'REV',p:{...reversal,baseNo:2},close:128}]
 env.desk.refresh()
-setImmediate(()=>{
+setImmediate(async()=>{
  assert.equal(alerts.size,2)
  $('valiRange').value='1'
  $('valiBtn').onclick()
@@ -66,6 +66,34 @@ setImmediate(()=>{
  env.desk.overlay(new Map(b.map((r,i)=>[r[0],i])),x=>x*10,y=>y,500,400,zoneTags,b)
  for(let i=1;i<=9;i++)assert(zoneTags.some(([label])=>label.startsWith('Base '+i)))
  assert(!zoneTags.some(([label])=>/^(Entry|SL|Target)/.test(label)))
+ // Historical Base 9 must coexist with active Base 9. Pan off the
+ // rectangle and still show its sweep, reversal and completed paper exit.
+ const originalApi=env.api
+ let calls=0
+ env.rawDesk.lens.valiCycles=true
+ env.current={s:'BASE9',bars:b}
+ env.api=async path=>{
+  calls++
+  assert.match(path,/cycles=true/)
+  return {symbol:'BASE9',day:sweep.day,resets:[[b[18][0],100]],
+   zones:[{number:9,peak:b[3][0],start:b[4][0],end:b[9][0],high:101,low:99,
+    run:[[b[0][0],80],[b[3][0],101]],sweep:b[11][0],reversal:b[13][0]}],
+   trades:[{day:b[11][0],opened:b[12][0],ended:b[16][0],entry:100,stop:92,target:135,fill:92,reason:'SL hit'}]}
+ }
+ function pan(first){
+  const labels=[]
+  env.desk.overlay(new Map(b.map((r,i)=>[r[0],i-first])),x=>x*10,y=>y,500,400,labels,b.slice(first))
+  return labels.map(t=>t[0])
+ }
+ pan(0)
+ await Promise.resolve();await Promise.resolve()
+ assert(pan(0).includes('Past Base 9'))
+ const oldTags=pan(10)
+ assert(!oldTags.includes('Past Base 9'))
+ for(const name of ['Cycle reset','Sweep','Reversal','Past Entry','Past SL','Past Target','Past Exit'])
+  assert(oldTags.some(t=>t.startsWith(name)),name)
+ assert.equal(calls,1)
+ env.api=originalApi;env.rawDesk.lens.valiCycles=false;env.current=null
  feed.technical=[{s:'WATCH',close:129,p:{...sweep,watchOnly:'Financial data unavailable'}}]
  assert.equal(env.valiChartPlan(feed.technical[0].p),null)
  pattern(0)

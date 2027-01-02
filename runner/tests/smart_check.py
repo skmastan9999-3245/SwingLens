@@ -96,6 +96,11 @@ class SmartTests(unittest.TestCase):
         for _ in range(5):bar(128,121,125)
         self.assertEqual(list(vali.bases(rows,1))[0][1]['baseNo'],1)
 
+        snap = vali.chart_cycles(rows, rows[-1][0], lambda d: None)
+        self.assertEqual([z['number'] for z in snap['zones']], [1,2,3,4,5,1])
+        self.assertEqual(snap['resets'], [[rows[-7][0],104]])
+        self.assertFalse(snap['trades'])
+
     def test_vali_phase_history(self):
         import vali
         rows=[]
@@ -112,6 +117,13 @@ class SmartTests(unittest.TestCase):
         add(134,138,133,137)
         add(138,167,137,165,3000000)
         add(165,166,159,161)
+        filing=dict(quarter='001',filed='010',eps=1,salesYoY=10,profitYoY=15)
+        snap=vali.chart_cycles(rows,'056',lambda d:filing)
+        self.assertEqual(snap['zones'][0]['reversal'],'048')
+        self.assertEqual(snap['trades'][0]['ended'],'056')
+        self.assertEqual(snap['trades'][0]['entry'],123)
+        self.assertFalse(vali.chart_cycles(rows,'055',lambda d:filing)['trades'])
+        self.assertFalse(vali.chart_cycles(rows,'056',lambda d:dict(filing,filed=d))['trades'])
         legs=vali.structure(rows,'054','048','039')
         self.assertEqual(legs,vali.structure(rows[:55],'054','048','039'))
         zones=legs[0]['bases']

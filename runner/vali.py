@@ -167,7 +167,7 @@ def structure(rows, day, peak_day, anchor=None):
     return legs
 
 
-def bases(b, lookback=127, zones=None):
+def bases(b, lookback=127, zones=None, archive=None):
     start = number = 0
     k = None
     sums = [0.]
@@ -182,6 +182,8 @@ def bases(b, lookback=127, zones=None):
             pair = max(close, b[i-1][4])
             weak = i >= 199 and max(pair*200, 4*(sums[i+1]-sums[i-49])) < sums[i+1]-sums[i-199]
         if k is not None and pair < swing and (pair <= high*.70 or (weak and pair <= high*.85)):
+            if archive is not None:
+                archive['resets'].append([day, close])
             k, start = None, i
             continue
         if k is None:
@@ -218,6 +220,16 @@ def bases(b, lookback=127, zones=None):
             if zones is not None:
                 zones.append(dict(number=n,peak=b[k][0],start=b[k+1][0],end=day,
                                   high=peak,low=floor,index=k,endIndex=i))
+                if archive is not None:
+                    # Keep references after zones.clear() so later events on
+                    # this same zone survive the next cycle boundary.
+                    begin = zones[-2]['endIndex'] if len(zones)>1 else a
+                    left = min(range(begin,k),key=lambda j:b[j][3],default=a)
+                    zone = zones[-1]
+                    zone['run'] = [[b[left][0],b[left][3]],[b[k][0],peak]]
+                    if len(zones)>1 and left>begin:
+                        zone['dip'] = [[b[begin][0],b[begin][4]],zone['run'][0]]
+                    archive['zones'].append(zone)
         elif close > peak:
             consumed, locked = locked, False
             number, k, support = number+1, i, math.inf
@@ -317,6 +329,52 @@ def eligible(f, day):
             and all(isinstance(f.get(k), (int, float)) and math.isfinite(f[k])
                     for k in ('salesYoY', 'profitYoY', 'eps'))
             and f['salesYoY'] >= 10 and f['profitYoY'] >= 15 and f['eps'] > 0)
+
+
+def chart_cycles(rows, day, filing):
+    """Historical annotations only. Never enqueue alerts or fetch filings."""
+    b = [r for r in rows if r[0] <= day]
+    result = dict(zones=[], resets=[], trades=[])
+    if not b:
+        return result
+    # Only the same strategy history as the daily runner may produce trades.
+    # Older chart pages supply drawings, never inputs to the current scan.
+    recent = b[-1020:]
+    signals = list(bases(recent, len(recent), [], result))
+    if len(b)>len(recent):
+        older = dict(zones=[], resets=[])
+        for _ in bases(b,0,[],older):
+            pass
+        cutoff = recent[0][0]
+        result['zones'][:0] = [z for z in older['zones'] if z['end'] < cutoff]
+        result['resets'][:0] = [r for r in older['resets'] if r[0] < cutoff]
+    for z in result['zones']:
+        z.pop('index')
+        z.pop('endIndex')
+        if z.get('sweep'):
+            i = next(j for j,r in enumerate(b) if r[0]==z['sweep'])
+            for r in b[i+1:]:
+                if r[4] < z['low']:
+                    break
+                if r[4] > max(r[1],b[i][2]):
+                    z['reversal'] = r[0]
+                    break
+    until = ''
+    for i, signal in signals:
+        if signal['day'] <= until or signal['route'] not in ('Sweep','Breakout'):
+            continue
+        trade = replay(recent,i,signal)
+        if not trade or not trade.get('entry'):
+            continue
+        f = filing(signal['day'])
+        if not f or not eligible(f,signal['day']):
+            continue
+        if not trade.get('ended'):
+            break
+        result['trades'].append({k:trade[k] for k in
+                                 ('day','opened','entry','stop','target','ended','fill','reason')})
+        until = trade['ended']
+    return result
 
 
 def candidates(hist, day):

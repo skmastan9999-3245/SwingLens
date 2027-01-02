@@ -741,7 +741,7 @@ def _vali_report(symbol,day):
     return {key:report.get(key) for key in ('quarter','filed','basis','salesYoY','profitYoY','eps')}
 
 @app.get('/api/vali')
-async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str='',peak:str='',anchor:str=''):
+async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str='',peak:str='',anchor:str='',cycles:bool=False):
     lens=hub.lens
     if feed:
         result=getattr(lens,'vali_feed',None)
@@ -750,6 +750,15 @@ async def vali_results(symbol:str='',day:str='',feed:bool=False,since:str='',pea
         return result
     if not lens or symbol not in lens.caps or not any(row[0]==day for row in lens.hist.get(symbol,())):
         return JSONResponse({'error':'Unknown symbol or session'},400)
+    if cycles:
+        rows = list(lens.hist[symbol])
+        archive = lens.chart_archive.get(symbol, [])
+        if archive and rows[0] in archive:
+            rows = [r for r in archive if r[0]<rows[0][0]] + rows
+        def cached_filing(date):
+            return lens.scans.read('vali:'+symbol+':'+date, 'vali-v1')
+        result = await asyncio.to_thread(vali.chart_cycles, rows, day, cached_filing)
+        return dict(symbol=symbol,day=day,**result)
     if peak:
         return dict(symbol=symbol,day=day,peak=peak,
                     structure=vali.structure(lens.hist[symbol],day,peak,anchor))
