@@ -961,7 +961,7 @@ function refreshInbox(){
   const title=document.createElement('strong'),detail=document.createElement('span'),stamp=document.createElement('small')
   title.textContent=a.s+' · '+a.kind
   detail.textContent=displayDate(a.body)
-  stamp.textContent=({ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks',options:'Options',vali:'Vali Strategy'})[a.strategy]+' · '+(a.earlier?'Earlier · receipt time unavailable':displayDate(new Date((a.at+19800)*1000).toISOString().slice(0,10))+' '+time(a.at))
+  stamp.textContent=({ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks',options:'Options',vali:'Vali'})[a.strategy]+' · '+(a.earlier?'Earlier · receipt time unavailable':displayDate(new Date((a.at+19800)*1000).toISOString().slice(0,10))+' '+time(a.at))
   open.append(title,detail,stamp)
   open.title='Open '+a.s+' chart'
   open.onclick=()=>{
@@ -3508,7 +3508,7 @@ function installDhanayoga(){
  const btn=document.createElement('button'),pane=document.createElement('div')
  btn.id='dyBtn';btn.textContent='Dhanayoga';btn.setAttribute('aria-pressed','false')
  const valiBtn=document.createElement('button')
- valiBtn.id='valiBtn';valiBtn.textContent='Vali Strategy';valiBtn.setAttribute('aria-pressed','false')
+ valiBtn.id='valiBtn';valiBtn.textContent='Vali';valiBtn.setAttribute('aria-pressed','false')
  $('breakoutTab').after(btn,valiBtn)
  pane.id='dyPane';pane.hidden=true
  document.querySelector('#tracking aside').prepend(pane)
@@ -3600,7 +3600,7 @@ function installDhanayoga(){
   }
   if(!notices.length)return
   refreshInbox()
-  if(desktop)try{new Notification('SwingLens · Vali Strategy',{body:notices.slice(0,2).join(' / '),tag:'vali-'+data.asof})}catch{}
+  if(desktop)try{new Notification('SwingLens · Vali',{body:notices.slice(0,2).join(' / '),tag:'vali-'+data.asof})}catch{}
  }
  function showFeed(){
   if(!active()||!daily())return
@@ -3641,9 +3641,9 @@ function installDhanayoga(){
  W:'Weekly bases over 6, 14 or 26 bars. The current week waits for Friday or the next week. Dates label the first trading day. '}
  function info(){
   if(!active())return
-  if(busy||waiting||blocked){set("modelName",mode==="V"?"Vali Strategy":"Dhanayoga");set("levels",blocked||"Waiting for daily scan…");return}
+  if(busy||waiting||blocked){set("modelName",mode==="V"?"Vali":"Dhanayoga");set("levels",blocked||"Waiting for daily scan…");return}
   const p=selected()?.p
-  const label=mode==='V'?'Vali Strategy':mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns'
+  const label=mode==='V'?'Vali':mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns'
   const f=p?.financial
   const quality=f?'Q ended '+f.quarter+' · Filed '+f.filed+' · Sales +'+f.salesYoY+'% · Profit +'+f.profitYoY+'% YoY · EPS ₹'+fmt(f.eps):''
   const detail=p?[p.stage,p.kind,p.day,quality,p.vali?'Peak ₹'+fmt(p.peak)+' · '+p.peakDay+' · Pullback −'+Math.round(p.depth*100)+'%':'',p.rv!=null?fmt(p.rv)+'× vol':'',p.rs?'RS '+Math.round(p.rs)+' · Breadth '+Math.round(p.breadth)+'%':p.rise?'Prior leg '+Math.round(100*p.rise)+'%':'',p.reversalDay?'Reversal '+p.reversalDay:'',p.retest?'Retest '+p.retest:''].filter(Boolean).join(' · '):'Select a result to see the annotated chart.'
@@ -3838,7 +3838,7 @@ function installDhanayoga(){
   baseFilter=0;review=null;autoPick=true
   $('valiFilters').hidden=!numberedMode()
   $('dyModes').hidden=mode==='V'
-  set('dyTitle',mode==='V'?'Vali Strategy':'Dhanayoga')
+  set('dyTitle',mode==='V'?'Vali':'Dhanayoga')
   btn.setAttribute('aria-pressed',String(mode!=='V'))
   valiBtn.setAttribute('aria-pressed',String(mode==='V'))
   if(mode!=='V'||!preserve)$('dySearch').value=''
@@ -3998,7 +3998,7 @@ function installDhanayoga(){
  }
  return {active,overlay,info,prices,guide(){
   if(!active())return {title:$('modelName').textContent,plan:[$('levels').textContent,geetha?'Confirmed signal తర్వాతి open pivot నుంచి 3% లోపు ఉంటే model entry. 2R వద్ద సగం exit, మిగతా భాగానికి trailing SL.':'తర్వాతి open వద్ద model entry. Target +14%, SL −7%, గరిష్ఠంగా 30 sessions.'].filter(Boolean).join('\n')}
-  return {title:mode==='V'?'Vali Strategy':mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns',plan:busy||waiting||blocked?blocked||'Scan జరుగుతోంది…':dyGuideText(selected()?.p,mode)}
+  return {title:mode==='V'?'Vali':mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns',plan:busy||waiting||blocked?blocked||'Scan జరుగుతోంది…':dyGuideText(selected()?.p,mode)}
  },openAlert(a){
   valiType='sequence';$('valiRange').value='1'
   openMode('V');autoPick=false

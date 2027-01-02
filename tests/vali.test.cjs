@@ -35,6 +35,7 @@ setImmediate(()=>{
  assert.equal(alerts.size,2)
  $('valiRange').value='1'
  $('valiBtn').onclick()
+ assert.equal($('valiBtn').textContent,'Vali');assert.equal($('dyTitle').textContent,'Vali')
  for(const [i,s] of [[1,'SWP'],[2,'REV']]){
   $('valiStages').children[i].onclick()
   assert.equal($('dyList').children.length,1)
