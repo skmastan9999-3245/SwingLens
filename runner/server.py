@@ -1,5 +1,6 @@
 import breakout
 import vali
+import fakeouts
 from options_desk import Desk
 from automate_buy import BuyTrigger
 from manual_orders import Tickets,Blocked,live_app
@@ -221,6 +222,7 @@ async def start_services():
     tasks.append(asyncio.create_task(guard('Index scan',recover_service('History',hub.lens.run))))
     tasks.append(asyncio.create_task(geetha.monitor(hub.lens)))
     tasks.append(asyncio.create_task(vali.monitor(hub.lens, vali_results)))
+    tasks.append(asyncio.create_task(fakeouts.monitor(hub.lens, IST)))
     if os.getenv('REDIS_URL'):
         import redis.asyncio as redis
         hub.redis=redis.from_url(os.environ['REDIS_URL'],decode_responses=True)

@@ -6,6 +6,7 @@ from datetime import datetime,timedelta
 from statistics import mean
 from feeds import DATA, ROOT
 import nse_daily, nse_caps, nse_archive
+import fakeouts
 from scan_cache import ScanCache,signature
 exchange=nse_daily.Exchange(DATA)
 from market_common import IST,SYMBOL
@@ -574,7 +575,7 @@ class Lens:
             audit={cap:{'state':'Feed error' if self.error or getattr(hub,'error','') else 'Loading history'} for cap in self.groups}
         self.journal(str(clock.date()),coverage)
         plans=[{**r,**coverage[r['s']]} for r in self.rows]
-        return dict(charts=True,breakoutLive=self.breakout_live.view(),dataBudget=self.data_budget(),archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
+        return dict(charts=True,fakeouts=fakeouts.snapshot(self,coverage,today,regular),breakoutLive=self.breakout_live.view(),dataBudget=self.data_budget(),archiveStatus=self.archive.status,capDate=self.capDate,reused=self.restored,audit=audit,logError=self.logError,rows=plans,historySource=self.historySource,exchangeDate=self.exchangeDate,liveEvents=list(self.liveEvents.values()),asof=self.last,status=self.status,error=self.error,ready=self.ready,
                     directoryTicks=directory_ticks,directoryDate=self.directory_date,tracked=len(self.caps.keys() | self.directory.keys()) if self.limit>100 and self.names else len(tracked),total=len(self.names),done=self.done,subscribed=len(self.selected),limit=self.limit,
                     watchError=self.watch_error,watch=[s for s in self.watch if self.known(s)],
                     exits=sorted(self.events.values(),key=lambda e:e['day'],reverse=True)[:50],

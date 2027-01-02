@@ -121,3 +121,16 @@ setImmediate(async()=>{
  assert.deepEqual(calls,['A','A','B'])
  console.log('10-bar, 5-bar and low reversal GET requests and missing filing previews passed')
 })
+
+{
+ const review=vm.runInNewContext(src.slice(src.indexOf('function riskReviews'),src.indexOf('function track(l,now)'))+';riskReviews',{fmt:String})
+ const hit={day:'2026-12-31',level:100,bearish:true,kind:'Resistance sweep',plans:[['ema','2026-12-25']]}
+ const local=new Map([['TEST',[['D','2026-12-27'],['W','2027-01-01']]]])
+ const rows=review({TEST:hit},local)
+ assert.equal(rows.length,2)
+ assert.equal(rows[0].id,review({TEST:hit},local)[0].id)
+ assert.notEqual(rows[0].id,review({TEST:{...hit,provisional:true}},local)[0].id)
+ assert.equal(review({TEST:{...hit,bearish:false}},local).length,0)
+ assert.equal(review({TEST:{...hit,plans:[]}}).length,0)
+ console.log('Risk alert scope, idempotent keys, live and daily states passed')
+}

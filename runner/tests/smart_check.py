@@ -6,6 +6,38 @@ from datetime import timedelta
 from unittest.mock import patch,AsyncMock
 from strategies import eps_for,contiguous,backtest
 class SmartTests(unittest.TestCase):
+    def test_fakeout_warnings(self):
+        import fakeouts as f
+        from types import SimpleNamespace
+        bars=[[str(i),100,102,98,100,100] for i in range(30)]
+        last=['30',102,106,97,99,200]
+        sweep=f.detect(bars+[last])
+        self.assertEqual(sweep['kind'],'Resistance sweep')
+        self.assertEqual(sweep['level'],102)
+        self.assertIsNone(f.detect(bars+[['30',100,106,99,105,100]]))
+        self.assertEqual(f.detect(bars+[['30',98,103,95,102,100]])['kind'],'Support sweep reclaimed')
+        self.assertEqual(f.detect(bars+[['30',100,106,99,105,100],['31',105,105,99,100,120]])['kind'],'Failed breakout')
+        self.assertEqual(f.detect(bars+[['30',100,101,94,95,100],['31',95,101,95,100,120]])['kind'],'Breakdown reclaimed')
+        trend=[[str(i),113,115,112,114,100] for i in range(30)]
+        trend[10][3]=100
+        trend[20][3]=105
+        trend[-1]=['29',111,112,106,107,120]
+        self.assertEqual(f.detect(trend+[['30',109,110,105,106,120]])['kind'],'Trendline rejection')
+        plan=dict(s='A',entry=100,opened='20')
+        state=dict(asof='29',generation=1,rows=[plan])
+        lens=SimpleNamespace(ready=True,last='29',geetha_generation=1,rows=[plan],geetha=state,breakout=state,
+                             vali_feed=dict(state,rows=[dict(s='A',p=plan)]),
+                             fakeout_state=((1,'29'),{},dict(A=sweep)))
+        self.assertFalse(f.snapshot(lens,{},'30',True))
+        quotes=dict(A=dict(live=True,price=99))
+        self.assertFalse(f.snapshot(lens,quotes,'30',False))
+        hit=f.snapshot(lens,quotes,'30',True)['A']
+        self.assertTrue(hit['provisional'])
+        self.assertEqual([mode for mode,opened in hit['plans']],['ema','geetha','breakout','vali'])
+        self.assertEqual(plan,dict(s='A',entry=100,opened='20'))
+        lens.geetha_generation+=1
+        self.assertFalse(f.snapshot(lens,quotes,'30',True))
+
     def test_vali_monitor(self):
         import vali
         from types import SimpleNamespace

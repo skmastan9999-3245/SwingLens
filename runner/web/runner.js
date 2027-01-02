@@ -893,7 +893,7 @@ function restoreAlert(key,value){
  if(value===null){inbox.delete(id);return}
  try{
   const a=JSON.parse(value)
-  if(a.id===id&&typeof a.s==='string'&&typeof a.body==='string'&&Number.isFinite(a.at)&&['ema','geetha','breakout','options','vali'].includes(a.strategy))inbox.set(id,a)
+  if(a.id===id&&typeof a.s==='string'&&typeof a.body==='string'&&Number.isFinite(a.at)&&['ema','geetha','breakout','options','vali','fakeout'].includes(a.strategy))inbox.set(id,a)
  }catch{}
 }
 function earlierAlert(id){
@@ -961,7 +961,7 @@ function refreshInbox(){
   const title=document.createElement('strong'),detail=document.createElement('span'),stamp=document.createElement('small')
   title.textContent=a.s+' · '+a.kind
   detail.textContent=displayDate(a.body)
-  stamp.textContent=({ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks',options:'Options',vali:'Vali'})[a.strategy]+' · '+(a.earlier?'Earlier · receipt time unavailable':displayDate(new Date((a.at+19800)*1000).toISOString().slice(0,10))+' '+time(a.at))
+  stamp.textContent=({ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks',options:'Options',vali:'Vali',fakeout:'Swing risk'})[a.strategy]+' · '+(a.earlier?'Earlier · receipt time unavailable':displayDate(new Date((a.at+19800)*1000).toISOString().slice(0,10))+' '+time(a.at))
   open.append(title,detail,stamp)
   open.title='Open '+a.s+' chart'
   open.onclick=()=>{
@@ -969,6 +969,13 @@ function refreshInbox(){
    setRead(a,true);$('inbox').close();refreshInbox()
    if(a.strategy==='options'){openOptions(a);return}
    if(a.strategy==='vali'){dyDesk.openAlert(a);return}
+   if(a.strategy==='fakeout'){
+    if(dyDesk?.active())$('dyClose').click()
+    $('tf').value='D';$('marks').checked=true
+    resetView();choose(a.s,null,true)
+    if(a.record?.day){focusDay=a.record.day;draw()}
+    return
+   }
    if($('strategy').value!==a.strategy){$('strategy').value=a.strategy;$('strategy').onchange()}
    choose(a.s,null,true)
   }
@@ -1082,6 +1089,22 @@ function liveAlerts(l){
  })
  while(root.rows.length>data.length)root.deleteRow(-1)
 }
+function riskReviews(hits,localPlans){
+ const reviews=[]
+ const names={ema:'EMA20',geetha:'VWAP - Geetha',breakout:'Breakout Stocks',vali:'Vali',dip:'EMA20 dip',D:'Daily patterns',W:'Weekly patterns'}
+ for(const [s,h] of Object.entries(hits||{})){
+  if(!h.bearish||!Number.isFinite(h.level))continue
+  const plans=new Map(h.plans||[])
+  for(const [mode,opened] of localPlans?.get(s)||[])if(opened<=h.day)plans.set(mode,opened)
+  for(const [mode,opened] of plans){
+   const state=h.provisional?'Live · unconfirmed':'Daily close'
+   const id=['risk',s,mode,opened,h.day,h.provisional?'live':'closed'].join(':')
+   const body=[s,names[mode],h.day,state,h.kind+' ₹'+fmt(h.level),'Review early exit · model unchanged'].join(' · ')
+   reviews.push({s,id,body,day:h.day})
+  }
+ }
+ return reviews
+}
 function track(l,now){
  text('sources',[rawDesk?.engine?'Stream engine · '+rawDesk.engine:'',l.historySource,l.archiveStatus].filter(Boolean).join(' · '))
 
@@ -1110,6 +1133,11 @@ function track(l,now){
   }
  }
  const ema=rawDesk?.lens||l
+ for(const {s,id,body,day} of riskReviews(ema.fakeouts,dyDesk?.openPlans?.())){
+  if(receiveAlert(id,s,'fakeout','Early exit review',body,now,{day})){
+   changed=true;alerts.push(body)
+  }
+ }
  for(const e of ema.breakoutLive?.liveEvents||[]){
   if(e.asof!==today||now-e.tick>90||now<e.tick)continue
   const key='live-breakout:'+e.asof+':'+e.s
@@ -2679,6 +2707,20 @@ function draw(){
   }
  }
  dyDesk?.overlay(pos,x,y,end,base,callouts,a)
+ const hit=rawDesk?.lens?.fakeouts?.[r.s]
+ if(hit&&tf==='D'&&$('marks').checked&&pos.has(hit.day)){
+  const j=pos.get(hit.day),start=pos.get(hit.origin)
+  if(j>=0&&j<a.length&&Number.isFinite(start)&&j>start){
+   const color=hit.bearish?'#b42343':'#007861'
+   const first=Math.max(0,start),v=hit.anchor+(hit.level-hit.anchor)*(first-start)/(j-start)
+   const open=hit.plans?.length||dyDesk?.openPlans?.().get(r.s)?.some(([,opened])=>opened<=hit.day)
+   const label=(hit.provisional?'Live? · ':'')+(hit.bearish&&open?'Review exit · ':'')+hit.kind+' '+fmt(hit.level)
+   ctx.save();ctx.beginPath();ctx.rect(0,0,end,base);ctx.clip()
+   line(x(first),y(v),x(j),y(hit.level),color,[5,3])
+   ctx.restore()
+   callouts.push([label,x(j),y(hit.level),color])
+  }
+ }
  if(callouts.length){
   const half=Math.max(2,step*.35)
   const rects=a.map((bar,i)=>{
@@ -3793,6 +3835,7 @@ function installDhanayoga(){
    const closed=history.length,wins=history.filter(x=>x.p.fill>x.p.entry).length
    set('dyStatus',[asof,cache.length+' histories',verified+' verified',found.length-verified+' watch only',msg,done+'/'+items.length+' reviews',missing+' missing',closed?closed+' exits · '+wins+' positive gross':'',diagnostic].filter(Boolean).join(' · '))
    if(review)review=found.concat(history).find(r=>r.s===review.s&&r.p.day===review.p.day)||null
+   if(!left)rememberPlans()
    render(!review&&!$('dySearch').value)
    if(review)draw()
   }
@@ -3841,7 +3884,7 @@ function installDhanayoga(){
   const tested=dips?cache.filter(r=>r.b.length>=62).length:cache.filter(r=>(mode==='W'?dyWeekly(r.b,asof):r.b).length>=(mode==='W'?12:14)).length
   blocked=!cache.length?'No daily histories loaded. No stocks evaluated.':!tested?'Not enough completed candles.':dips&&n<150?'EMA20 needs 150 small-cap peers with 62 bars. Try Daily patterns.':''
   set('dyStatus',[asof+' close',cache.length+' loaded',blocked?'Scan unavailable':tested+' checked',dips?n+' small-cap peers':'',diagnostic].filter(Boolean).join(' · '))
-  render(true)
+  rememberPlans();render(true)
  }
  function switchMode(next,preserve=false){
   valiRun++;mode=next
@@ -4013,7 +4056,24 @@ function installDhanayoga(){
   const plan=valiChartPlan(p)
   return [p.trigger,p.pivot,plan?.entry,plan?.stop,plan?.target].filter(v=>Number.isFinite(v)&&v>0)
  }
- return {active,overlay,info,prices,guide(){
+ const scannedPlans=new Map()
+ function rememberPlans(){
+  const id=mode==='V'?'vali':mode
+  const records=found.filter(({p})=>p.entry&&p.opened&&!p.ended&&!p.watchOnly)
+  scannedPlans.set(mode==='V'?valiType:mode,{asof,id,records})
+ }
+ function openPlans(){
+  const bySymbol=new Map()
+  for(const scan of scannedPlans.values()){
+   if(scan.asof!==rawDesk?.lens?.asof)continue
+   for(const {s,p} of scan.records){
+    if(!bySymbol.has(s))bySymbol.set(s,[])
+    bySymbol.get(s).push([scan.id,p.opened])
+   }
+  }
+  return bySymbol
+ }
+ return {active,overlay,info,prices,openPlans,guide(){
   if(!active())return {title:$('modelName').textContent,plan:[$('levels').textContent,geetha?'Confirmed signal తర్వాతి open pivot నుంచి 3% లోపు ఉంటే model entry. 2R వద్ద సగం exit, మిగతా భాగానికి trailing SL.':'తర్వాతి open వద్ద model entry. Target +14%, SL −7%, గరిష్ఠంగా 30 sessions.'].filter(Boolean).join('\n')}
   return {title:mode==='V'?'Vali':mode==='dip'?'EMA20 dip':mode==='W'?'Weekly patterns':'Daily patterns',plan:busy||waiting||blocked?blocked||'Scan జరుగుతోంది…':dyGuideText(selected()?.p,mode)}
  },openAlert(a){
@@ -4027,7 +4087,7 @@ function installDhanayoga(){
    return
   }
   if(active()&&!busy&&rawDesk?.lens?.asof&&rawDesk.lens.ready&&(waiting||asof!==rawDesk.lens.asof))scan()
- },clear(){cancel();feed=null;stamp='';nextPoll=0;valiBtn.setAttribute('aria-pressed','false');cache=[];found=[];history=[];review=null;complete=false;pane.hidden=true;document.body.classList.remove('dyMode');btn.setAttribute('aria-pressed','false')}}
+ },clear(){cancel();scannedPlans.clear();feed=null;stamp='';nextPoll=0;valiBtn.setAttribute('aria-pressed','false');cache=[];found=[];history=[];review=null;complete=false;pane.hidden=true;document.body.classList.remove('dyMode');btn.setAttribute('aria-pressed','false')}}
 }
 
 function dyGuideText(p,mode){
