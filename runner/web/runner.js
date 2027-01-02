@@ -2934,7 +2934,7 @@ canvas.onpointerup=e=>{
  if(draft&&geometry){
   const item=draft;draft=null
   if(item.type!=='pen')item.points[1]=point(e)
-  edit([...book.items,item]);$('tool').value='pan'
+  edit([...book.items,item])
  }
  draw()
 }

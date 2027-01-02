@@ -202,6 +202,21 @@ const run=s=>vm.runInContext(s,data)
  assert.equal(run('book.items[0].type'),'level')
  elements.undo.onclick();await flush()
  assert.equal(run('book.items.length'),2)
+ data.prompt=()=> 'Test note'
+ for(const tool of ['line','ray','level','date','box','fib','measure','pen','note']){
+  elements.tool.value=tool
+  elements.tool.onchange()
+  for(let n=0;n<2;n++){
+   const to={...event,offsetX:event.offsetX+40,offsetY:event.offsetY+20+n*10}
+   graph.onpointerdown(event);graph.onpointermove(to);graph.onpointerup(to);await flush()
+   assert.equal(elements.tool.value,tool)
+   assert.equal(run('book.items.length'),3+n)
+   assert.equal(run('book.items.at(-1).type'),tool)
+  }
+  elements.undo.onclick();await flush()
+  elements.undo.onclick();await flush()
+ }
+ elements.tool.value='pan';elements.tool.onchange()
  elements.lockInk.checked=true;graph.onpointerdown(event);graph.onpointerup(event)
  assert.equal(elements.inkMenu.hidden,true)
  let count=0
