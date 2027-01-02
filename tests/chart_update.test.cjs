@@ -435,3 +435,49 @@ const run=s=>vm.runInContext(s,data)
  const bounce=bars.concat([['2026-11-21',98,101,98,100,1e6]])
  assert.equal(data.valiSetup(bounce,80,'bounce').floor,97)
 }
+
+// Vali numbers only completed bases, keeping support fixed before a retest.
+{
+ const bars=[]
+ function add(o,h,l,c,v=1e6){
+  bars.push([new Date(Date.UTC(2025,0,bars.length+1)).toISOString().slice(0,10),o,h,l,c,v])
+ }
+ for(let i=0;i<40;i++)add(100,101,99,100)
+ add(101,130,100,129)
+ for(let n=1;n<=5;n++){
+  const peak=120+n*10,level=peak-8
+  for(let j=0;j<5;j++)add(peak-3,peak-1,level,peak-2)
+  const watch=data.valiBases(bars).get(bars.length-1)
+  assert.equal(watch.baseNo,n)
+  assert.equal(watch.stage,'Watching')
+  assert(!data.valiOpen(watch,['',level,peak,level]))
+  add(level+2,peak-1,level,level+1)
+  const idx=bars.length-1
+  assert.equal(data.valiBases(bars).get(idx).stage,'Near support')
+  add(peak-1,peak+10,peak-2,peak+8,3e6)
+  const signals=data.valiBases(bars)
+  assert.equal(signals.get(idx).trigger,level)
+  const breakout=signals.get(idx+1)
+  assert.equal(breakout.stage,'Breakout')
+  assert.equal(breakout.baseNo,n)
+  assert(data.valiOpen(breakout,['',peak+1,peak+2,peak]))
+  assert(!data.valiOpen(breakout,['',peak*1.04,peak*1.05,peak]))
+ }
+ bars.splice(47)
+ add(121,126,120,124)
+ const sweep=data.valiBases(bars).get(47)
+ assert.equal(sweep.stage,'Sweep')
+ assert.equal(sweep.trigger,122)
+ add(123,125,121,124)
+ assert.equal(data.valiReplay(bars,.08,126,.35,new Map(),'sequence').last,null)
+ const approved=new Map([[sweep.day,{}]])
+ const t=data.valiReplay(bars,.08,126,.35,approved,'sequence').last
+ assert.equal(t.entry,123)
+ assert.equal(t.baseNo,1)
+ assert.equal(t.route,'Sweep')
+ add(120,123,85,90)
+ add(90,115,90,114)
+ for(let j=0;j<5;j++)add(110,114,108,111)
+ assert.equal(data.valiBases(bars).get(bars.length-1).baseNo,1)
+ console.log('Vali numbered bases, proximity, sweep, gap, filing gate and reset passed')
+}
